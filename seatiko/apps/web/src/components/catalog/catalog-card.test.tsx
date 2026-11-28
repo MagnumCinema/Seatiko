@@ -49,6 +49,7 @@ function render(props: Partial<Parameters<typeof CatalogCard>[0]> = {}) {
   document.body.appendChild(container);
   root = createRoot(container);
   const onToggleFavorite = vi.fn();
+  const onQuickBook = vi.fn();
   act(() => {
     root!.render(
       createElement(
@@ -63,18 +64,19 @@ function render(props: Partial<Parameters<typeof CatalogCard>[0]> = {}) {
             favorite: false,
             cityName: "Бельцы",
             onToggleFavorite,
+            onQuickBook,
             ...props,
           }),
         ),
       ),
     );
   });
-  return { el: container, onToggleFavorite };
+  return { el: container, onToggleFavorite, onQuickBook };
 }
 
 describe("CatalogCard", () => {
-  it("shows one status pill, one meta line and a small booking action", () => {
-    const { el } = render();
+  it("shows one status pill, one meta line and two actions: quick booking and details", () => {
+    const { el, onQuickBook } = render();
     expect(el.querySelectorAll(".cat-pill")).toHaveLength(1);
     expect(el.querySelector(".cat-pill")?.textContent).toContain("10");
     const meta = el.querySelector(".cat-card-meta")?.textContent ?? "";
@@ -83,8 +85,11 @@ describe("CatalogCard", () => {
     // Two cuisines at most.
     expect(meta).toContain("Молдавская");
     expect(meta).not.toContain("Европейская");
-    const cta = el.querySelector<HTMLAnchorElement>(".cat-card-cta");
-    expect(cta?.getAttribute("href")).toContain("/venues/venue-1?book=1");
+    const quick = el.querySelector<HTMLButtonElement>("button.cat-card-quick");
+    expect(quick?.textContent).toContain("Быстрая бронь");
+    act(() => quick!.click());
+    expect(onQuickBook).toHaveBeenCalledWith(venue);
+    expect(el.querySelector(".cat-card-more")?.getAttribute("href")).toBe("/venues/venue-1");
     // The title link stretches over the card and opens the venue page.
     expect(el.querySelector(".cat-card-link")?.getAttribute("href")).toBe("/venues/venue-1");
   });
@@ -92,8 +97,9 @@ describe("CatalogCard", () => {
   it("offers no booking for a venue without online booking", () => {
     const { el } = render({ bookable: false });
     expect(el.querySelector(".cat-pill")?.className).toContain("is-soon");
-    const cta = el.querySelector<HTMLAnchorElement>(".cat-card-cta");
-    expect(cta?.getAttribute("href")).toBe("/venues/venue-1");
+    expect(el.querySelector(".cat-card-quick")).toBeNull();
+    expect(el.querySelector(".cat-card-actions .cat-card-soon")?.textContent).toContain("Онлайн-бронь скоро");
+    expect(el.querySelector(".cat-card-more")?.getAttribute("href")).toBe("/venues/venue-1");
     expect(el.querySelector('a[href*="book="]')).toBeNull();
   });
 

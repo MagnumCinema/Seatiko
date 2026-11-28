@@ -54,7 +54,8 @@ export function openStatus(place: MapPlace, locale: LocaleCode, now: Date): { op
   return { open: true, label: until ? fill(hm.openUntil, { time: until }) : hm.openNow };
 }
 
-export type PlaceAction = { href: string; label: string; external?: boolean };
+/** A link, or (with `onClick`) a button that acts in place, e.g. the catalog's quick booking. */
+export type PlaceAction = { href: string; label: string; external?: boolean; onClick?: () => void };
 
 /** The two buttons of a place: book + details for partners, directions + call/maps for open data. */
 export function placeActions(place: MapPlace, locale: LocaleCode): { primary: PlaceAction; secondary: PlaceAction | null } {
@@ -80,6 +81,14 @@ function ExternalIcon() {
 
 export function ActionLink({ action, variant, size = "sm", className = "" }: { action: PlaceAction; variant: "primary" | "secondary"; size?: "sm" | "md"; className?: string }) {
   const cls = `btn btn--${variant} btn--${size} ${className}`.trim();
+  if (action.onClick) {
+    const onClick = action.onClick;
+    return (
+      <button type="button" className={cls} aria-haspopup="dialog" onClick={onClick}>
+        {action.label}
+      </button>
+    );
+  }
   if (action.external) {
     return (
       <a className={cls} href={action.href} target="_blank" rel="noreferrer">
@@ -295,7 +304,7 @@ function CloseIcon() {
 
 /** Map popup (M2): photo header with rating + open pills and a clear ×, one-line meta, free tables, two buttons. */
 export function PopupCard({
-  place, cover, locale, now, saved, onClose,
+  place, cover, locale, now, saved, onClose, actions: actionsOverride,
 }: {
   place: MapPlace;
   cover?: string;
@@ -303,11 +312,12 @@ export function PopupCard({
   now: Date;
   saved: ReadonlySet<string>;
   onClose: () => void;
+  actions?: { primary: PlaceAction; secondary: PlaceAction | null };
 }) {
   const { vm, hm } = mapCopy(locale);
   const [broken, setBroken] = useState<string | null>(null);
   const hasCover = Boolean(cover && broken !== cover);
-  const actions = placeActions(place, locale);
+  const actions = actionsOverride ?? placeActions(place, locale);
   const status = openStatus(place, locale, now);
   const meta = placeMeta(place, locale);
   const rating = typeof place.rating === "number" ? `★ ${place.rating.toFixed(1)}` : null;

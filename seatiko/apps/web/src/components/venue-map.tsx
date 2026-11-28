@@ -64,6 +64,7 @@ import {
   createPartnerPin,
   fill,
   mapCopy,
+  placeActions,
 } from "@/components/venue-map-parts";
 
 type MapState = "loading" | "ready" | "error";
@@ -182,6 +183,8 @@ type VenueMapProps = {
   preferences?: DiscoverPreferences;
   /** Catalog map: only these partner venues (the catalog's filtered results), no open-data places. */
   onlyVenueIds?: ReadonlySet<string>;
+  /** Catalog map: "Quick booking" on the cards opens the booking popup instead of the venue page. */
+  onQuickBook?: (venueId: string) => void;
 };
 type AreaStats = { shown: number; total: number; terrace: boolean; loading: boolean };
 
@@ -371,7 +374,7 @@ type AreaProps = VenueMapProps & {
 };
 
 function VenueMapArea({
-  compact = false, preferences, onlyVenueIds, cityId, cityName, bounds, config, externalUrl, query, filters, saved,
+  compact = false, preferences, onlyVenueIds, onQuickBook, cityId, cityName, bounds, config, externalUrl, query, filters, saved,
   comingSoon, onStats, onResetFilters, onShowDefaultCity,
 }: AreaProps) {
   const { locale, t } = useLocale();
@@ -519,6 +522,13 @@ function VenueMapArea({
     [selectedId, places],
   );
   const popupPlace = useMemo(() => (popupId ? places.find((place) => place.id === popupId) ?? null : null), [popupId, places]);
+  /** Card buttons; in the catalog a bookable partner's main button is quick booking in place. */
+  const actionsOf = (place: MapPlace) => {
+    const base = placeActions(place, locale);
+    const venueId = place.in_database && place.bookable ? place.venue_id : undefined;
+    if (!onQuickBook || !venueId) return base;
+    return { ...base, primary: { href: base.primary.href, label: t("venue.quick_book"), onClick: () => onQuickBook(venueId) } };
+  };
   const coverOf = useCallback(
     (place: MapPlace) => place.cover_url ? mediaUrl(place.cover_url) : place.venue_id ? covers[place.venue_id] : undefined,
     [covers],
@@ -1047,14 +1057,14 @@ function VenueMapArea({
           <MapSheet locale={locale} snap={snap} heights={heights} count={listPlaces.length} onSnap={setSnap}>
             {snap === "peek" ? (
               selected ? (
-                <SelectedCard place={selected} cover={coverOf(selected)} locale={locale} now={now} compact />
+                <SelectedCard place={selected} actions={actionsOf(selected)} cover={coverOf(selected)} locale={locale} now={now} compact />
               ) : (
                 <p className="vmap-note">{loading ? vm.loadingVenues : hm.selectHint}</p>
               )
             ) : (
               <>
                 {snap === "half" && selected ? (
-                  <SelectedCard place={selected} cover={coverOf(selected)} locale={locale} now={now} />
+                  <SelectedCard place={selected} actions={actionsOf(selected)} cover={coverOf(selected)} locale={locale} now={now} />
                 ) : null}
                 {listNotes}
                 <div ref={listRef} className="vmap-list" aria-label={hm.railAria}>
@@ -1078,7 +1088,7 @@ function VenueMapArea({
           </div>
           {selected && state === null ? (
             <div className="vmap-dock">
-              <SelectedCard place={selected} cover={coverOf(selected)} locale={locale} now={now} />
+              <SelectedCard place={selected} actions={actionsOf(selected)} cover={coverOf(selected)} locale={locale} now={now} />
             </div>
           ) : null}
         </aside>
@@ -1086,7 +1096,7 @@ function VenueMapArea({
 
       {popupNode && popupPlace && !isPhone
         ? createPortal(
-          <PopupCard place={popupPlace} cover={coverOf(popupPlace)} locale={locale} now={now} saved={saved} onClose={() => setPopupId(null)} />,
+          <PopupCard place={popupPlace} actions={actionsOf(popupPlace)} cover={coverOf(popupPlace)} locale={locale} now={now} saved={saved} onClose={() => setPopupId(null)} />,
           popupNode,
         )
         : null}
@@ -1122,12 +1132,14 @@ export function CatalogVenueMap({
   area,
   venueIds,
   saved,
+  onQuickBook,
 }: {
   /** Where the catalog's venues are (all of the picked city): the map opens on them. */
   area: readonly MapCoordinates[];
   venueIds: ReadonlySet<string>;
   /** The catalog's favourites, so hearts on pins follow the cards at once. */
   saved: ReadonlySet<string>;
+  onQuickBook?: (venueId: string) => void;
 }) {
   const { locale } = useLocale();
   const [config, setConfig] = useState<MapConfig | null | undefined>();
@@ -1155,6 +1167,7 @@ export function CatalogVenueMap({
       ) : (
         <VenueMapArea
           onlyVenueIds={venueIds}
+          onQuickBook={onQuickBook}
           cityId="all"
           cityName={vm.countryName}
           bounds={bounds}

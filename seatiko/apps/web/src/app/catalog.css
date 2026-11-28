@@ -445,21 +445,12 @@ html[data-theme="light"] .cat-main {
   display: none;
 }
 
-.cat-card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--site-border);
-}
-
 .cat-card-addr {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  margin: 2px 0 0;
   color: var(--site-muted);
   font-size: 0.84rem;
 }
@@ -477,36 +468,80 @@ html[data-theme="light"] .cat-main {
   text-overflow: ellipsis;
 }
 
-.btn.cat-card-cta {
+/* Two actions: quick booking (popup) and the venue page; above the card-wide link. */
+.cat-card-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 18px;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--site-border);
+}
+
+.cat-card-actions > * {
   position: relative;
   z-index: 2;
-  flex-shrink: 0;
+  min-width: 0;
   white-space: nowrap;
 }
 
-/* List: photo on the left, the same rows on the right. */
+.cat-card-actions .btn svg {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+}
+
+/* In place of quick booking when the venue has no online booking: a status, not a button. */
+.cat-card-soon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px dashed rgba(246, 211, 148, 0.45);
+  border-radius: 10px;
+  background: rgba(246, 211, 148, 0.08);
+  color: #f6d394;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+
+html[data-theme="light"] .cat-card-soon {
+  border-color: rgba(138, 101, 40, 0.35);
+  background: #fbf4e6;
+  color: #7a5520;
+}
+
+/* List: photo on the left, the same rows and the actions on the right. */
 .cat-grid.is-list {
   grid-template-columns: 1fr;
   gap: 14px;
 }
 
 .cat-grid.is-list .cat-card {
-  flex-direction: row;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
 }
 
 .cat-grid.is-list .cat-card-media {
-  flex: 0 0 260px;
+  grid-row: 1 / span 2;
   aspect-ratio: auto;
-  min-height: 160px;
+  min-height: 170px;
 }
 
 .cat-grid.is-list .cat-card-body {
   justify-content: center;
-  padding: 18px 22px;
+  padding: 18px 22px 12px;
 }
 
-.cat-grid.is-list .cat-card-foot {
-  margin-top: 10px;
+.cat-grid.is-list .cat-card-actions {
+  grid-template-columns: repeat(2, max-content);
+  justify-content: end;
+  margin: 0 22px;
+  padding: 12px 0 16px;
 }
 
 /* —— Skeletons —— */
@@ -536,10 +571,15 @@ html[data-theme="light"] .cat-main {
   height: 12px;
 }
 
-.cat-skel-foot {
-  width: 100%;
-  height: 34px;
-  margin-top: 16px;
+.cat-skel-addr {
+  width: 50%;
+  height: 12px;
+  margin-top: 6px;
+}
+
+.cat-skel-btn {
+  height: 36px;
+  border-radius: 10px;
 }
 
 .cat-map-skeleton {
@@ -733,10 +773,27 @@ html[data-theme="light"] .cat-main {
     border-radius: 16px;
   }
 
+  /* Phone list: thumbnail + text on top, the two actions across the whole card below. */
+  .cat-grid.is-list .cat-card {
+    grid-template-columns: 112px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
   .cat-grid.is-list .cat-card-media {
-    flex: 0 0 112px;
-    align-self: stretch;
+    grid-row: 1;
     min-height: 112px;
+  }
+
+  .cat-grid.is-list .cat-card-actions {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 0 12px;
+    padding: 10px 0 12px;
+  }
+
+  .cat-card-actions {
+    margin: 0 14px;
+    padding: 10px 0 14px;
   }
 
   .cat-grid.is-list .cat-pill {
@@ -784,27 +841,12 @@ html[data-theme="light"] .cat-main {
     font-weight: 700;
   }
 
-  .cat-grid.is-list .cat-card-foot {
-    margin-top: 8px;
-    padding-top: 8px;
-  }
-
   .cat-grid.is-list .cat-card-addr {
     font-size: 0.78rem;
   }
 
   .cat-map-skeleton {
     height: 70vh;
-  }
-}
-
-@media (max-width: 380px) {
-  .cat-grid.is-list .cat-card-addr {
-    display: none;
-  }
-
-  .cat-grid.is-list .cat-card-foot {
-    justify-content: flex-end;
   }
 }
 

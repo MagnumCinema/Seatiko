@@ -11,6 +11,7 @@ import { Button, ButtonLink } from "@/components/ui/button";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { CatalogCard, CatalogCardSkeleton } from "@/components/catalog/catalog-card";
 import { CatalogFilterSheet, type SheetDraft } from "@/components/catalog/catalog-filter-sheet";
+import { useCatalogQuickBook } from "@/components/catalog/catalog-quick-book";
 import { CatalogVenueMap } from "@/components/venue-map";
 import { SearchIcon, SparklesIcon } from "@/components/venue-icons";
 import { getSiteCopy } from "@/lib/site-copy";
@@ -215,6 +216,14 @@ function VenuesCatalogContent() {
   const [shownCount, setShownCount] = useState(CATALOG_PAGE_SIZE);
   const favorites = useVenueFavorites();
   const loadFavorites = favorites.load;
+  // After a booking the free-table counts change: reload the list quietly (no skeletons).
+  const quickBook = useCatalogQuickBook(() => {
+    fetchVenues("all")
+      .then(setVenues)
+      .catch(() => {
+        /* keep the last list */
+      });
+  });
 
   // URL → state: adopt external URL changes (back/forward, links), but not our own writes,
   // so text typed while a write is in flight is not overwritten.
@@ -515,7 +524,12 @@ function VenuesCatalogContent() {
     if (viewMode === "map") {
       return (
         <section className="cat-map" aria-label={copy.mapAria}>
-          <CatalogVenueMap area={mapArea} venueIds={resultIds} saved={favoriteIds} />
+          <CatalogVenueMap
+            area={mapArea}
+            venueIds={resultIds}
+            saved={favoriteIds}
+            onQuickBook={quickBook.open}
+          />
         </section>
       );
     }
@@ -530,6 +544,8 @@ function VenuesCatalogContent() {
               favorite={favorites.has(venue.id)}
               cityName={cityName(venue.city_id)}
               onToggleFavorite={toggleFavorite}
+              onQuickBook={(item) => quickBook.open(item.id)}
+              quickLoading={quickBook.loadingId === venue.id}
             />
           ))}
         </div>
@@ -650,6 +666,8 @@ function VenuesCatalogContent() {
 
         {renderResults()}
       </main>
+
+      {quickBook.popup}
 
       <CatalogFilterSheet<SortOption>
         open={sheetOpen}

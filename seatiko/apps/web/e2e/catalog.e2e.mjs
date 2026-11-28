@@ -4,7 +4,7 @@
 // PLAYWRIGHT_DIR=/path/with/playwright E2E_BASE_URL=http://localhost:3000 node e2e/catalog.e2e.mjs [screens-dir]
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { BASE, api, assert, launch, messages, newPage, registerGuest, runSteps } from "./lib.mjs";
+import { BASE, api, assert, launch, messages, newPage, registerGuest, runSteps, uniqueEmail } from "./lib.mjs";
 
 const ru = messages.ru;
 const NO_TABLES = process.env.E2E_VENUE_EMPTY || "venue-9";
@@ -33,6 +33,21 @@ const card = (page, id) => page.locator(`.cat-card[data-venue-id="${id}"]:visibl
 // Next keeps a previous visit of /venues hidden in the DOM, so look only at what is shown.
 const chip = (page, text) => page.locator(".cat-chips:visible .chip", { hasText: text }).first();
 const viewBtn = (page, view) => page.locator(`.cat-view.is-desktop:visible .cat-view-btn[data-view="${view}"]`);
+
+function hm(iso) {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Quick booking popup: next day, third free time, then the main button. Returns the time. */
+async function pickSlot(modal) {
+  await modal.locator(".day-picker-cards .chip").nth(1).click();
+  const slot = modal.locator(".booking-slot-times .chip:not([disabled])").nth(2);
+  const time = (await slot.textContent()).trim();
+  await slot.click();
+  await modal.locator(".bk-cta").click();
+  return time;
+}
 
 async function shot(page, name) {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
@@ -128,14 +143,80 @@ const ok = await runSteps([
       await openCatalog(page);
       const empty = card(page, NO_TABLES);
       await empty.scrollIntoViewIfNeeded();
-      assert((await empty.locator('a[href*="book="]').count()) === 0, "no booking link");
+      assert((await empty.locator('a[href*="book="], .cat-card-quick').count()) === 0, "no booking action");
+      assert((await empty.locator(".cat-card-actions .cat-card-soon").textContent()).includes(ru["venue.booking_soon_badge"]), "'soon' in the booking slot");
       assert((await empty.locator(".cat-pill.is-soon").textContent()).includes(ru["venue.booking_soon_badge"]), "soon pill on the photo");
-      assert((await empty.locator(".cat-card-cta").getAttribute("href")) === `/venues/${NO_TABLES}`, "'Details' opens the venue");
+      assert((await empty.locator(".cat-card-more").getAttribute("href")) === `/venues/${NO_TABLES}`, "'Details' opens the venue");
       await shot(page, "no-tables-card");
       // "Free tables" never lists it.
       await openCatalog(page, "?free=1");
       assert((await card(page, NO_TABLES).count()) === 0, "not under free tables");
-      assert((await card(page, BOOKABLE).locator('.cat-card-cta[href*="book="]').count()) === 1, "bookable card keeps 'Book'");
+      // Every card under "free tables" can be booked: quick booking + details.
+      const freeCard = page.locator(".cat-card:visible").first();
+      const freeId = await freeCard.getAttribute("data-venue-id");
+      assert((await freeCard.locator(".cat-card-quick").count()) === 1, "bookable card has quick booking");
+      assert((await freeCard.locator(".cat-card-more").getAttribute("href")) === `/venues/${freeId}`, "and 'Details'");
+      await page.context().close();
+    },
+  ],
+  [
+    "quick booking from a card while signed out: popup on /venues, inline sign-up, booked",
+    async () => {
+      const page = await newPage(browser, { pickerMode: "cards" });
+      await openCatalog(page);
+      await card(page, BOOKABLE).locator(".cat-card-quick").click();
+      const modal = page.locator(".mshell.booking-modal:visible");
+      await modal.waitFor({ timeout: 15_000 });
+      assert(new URL(page.url()).pathname === "/venues", "stays on /venues");
+      const time = await pickSlot(modal);
+      await modal.locator(".bk-slot-pill").waitFor();
+      await shot(page, "quick-book-sign-in");
+      await modal.locator('input[autocomplete="given-name"]').fill("E2E");
+      await modal.locator('input[autocomplete="family-name"]').fill("Catalog");
+      await modal.locator('input[type="email"]').fill(uniqueEmail("catalog-quick"));
+      await modal.locator('input[type="password"]').fill("Passw0rd!e2e");
+      await modal.locator("form.booking-popup-auth button[type=submit]").click();
+      await modal.locator(".booking-done").waitFor({ timeout: 20_000 });
+      const token = await page.evaluate(() => localStorage.getItem("fa_token"));
+      const { reservations } = await api("/api/v1/reservations", { token });
+      const booked = reservations.find((r) => r.status !== "CANCELLED");
+      assert(booked && booked.venue_id === BOOKABLE, `booked at ${BOOKABLE}`);
+      assert(hm(booked.reserved_for) === time.slice(0, 5), `at ${time} (got ${hm(booked.reserved_for)})`);
+      await page.keyboard.press("Escape");
+      await modal.waitFor({ state: "detached" });
+      assert(new URL(page.url()).pathname === "/venues" && !page.url().includes("book="), "back on the catalog");
+      assert(page.errors.length === 0, page.errors.join("; "));
+      await page.context().close();
+    },
+  ],
+  [
+    "quick booking from the catalog while signed in (card and map card)",
+    async () => {
+      const guest = await registerGuest("catalog-quick-in");
+      const page = await newPage(browser, { token: guest.token, pickerMode: "cards" });
+      await openCatalog(page);
+      await card(page, BOOKABLE).locator(".cat-card-quick").click();
+      const modal = page.locator(".mshell.booking-modal:visible");
+      await modal.waitFor({ timeout: 15_000 });
+      await shot(page, "quick-book-popup");
+      const time = await pickSlot(modal);
+      await modal.locator(".booking-done").waitFor({ timeout: 20_000 });
+      const { reservations } = await api("/api/v1/reservations", { token: guest.token });
+      const booked = reservations.find((r) => r.status !== "CANCELLED");
+      assert(booked && booked.venue_id === BOOKABLE && hm(booked.reserved_for) === time.slice(0, 5), "booked from the card");
+      await page.keyboard.press("Escape");
+      await modal.waitFor({ state: "detached" });
+      // Map view: the selected venue card has the same quick booking (popup opens, no navigation).
+      await viewBtn(page, "map").click();
+      await page.locator(".cat-map .vmap-dock").waitFor({ timeout: 20_000 });
+      const quick = page.locator(".cat-map .vmap-dock .vmap-actions button", { hasText: ru["venue.quick_book"] });
+      await quick.click();
+      await modal.waitFor({ timeout: 15_000 });
+      assert(new URL(page.url()).pathname === "/venues", "map quick booking stays on /venues");
+      await page.keyboard.press("Escape");
+      await modal.waitFor({ state: "detached" });
+      await viewBtn(page, "grid").click();
+      assert(page.errors.length === 0, page.errors.join("; "));
       await page.context().close();
     },
   ],

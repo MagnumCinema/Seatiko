@@ -61,6 +61,7 @@ const ONE_LINE = [
   ".cat-card-rating",
   ".cat-count",
   ".cat-sheet-label",
+  ".cat-card-soon",
 ].join(",");
 
 function collect() {
@@ -147,6 +148,10 @@ for (const locale of LOCALES) {
         const views = () => page.locator(".cat-view:visible .cat-view-btn");
         await open(page, "/venues", ".cat-card:not(.is-skeleton)");
         await check(page, at("/venues catalog"), report);
+        await page.locator('.cat-card:visible .cat-card-quick').first().click();
+        await page.locator(".mshell.booking-modal").waitFor({ timeout: 15_000 });
+        await check(page, at("/venues quick booking popup"), report);
+        await closeModal(page);
         const chips = page.locator(".cat-chips:visible .chip");
         await chips.nth(1).click();
         await chips.nth(4).click();

@@ -2,13 +2,12 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ButtonLink, IconButton } from "@/components/ui/button";
-import { HeartIcon, MapPinIcon } from "@/components/venue-icons";
+import { Button, ButtonLink, IconButton } from "@/components/ui/button";
+import { BoltIcon, HeartIcon, MapPinIcon } from "@/components/venue-icons";
 import { useLocale } from "@/components/locale-provider";
 import { useCurrency } from "@/components/currency-provider";
 import { getSiteCopy } from "@/lib/site-copy";
 import { formatBudgetAmount } from "@/lib/discover-preferences";
-import { venueBookingHref } from "@/lib/booking-link";
 import { mediaUrl, pickLocale, priceLevelLabel, type Venue } from "@/lib/api";
 
 function fill(template: string, params: Record<string, string | number>): string {
@@ -18,28 +17,34 @@ function fill(template: string, params: Record<string, string | number>): string
   );
 }
 
-function ArrowIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M5 12h14M13 6l6 6-6 6" />
-    </svg>
-  );
-}
-
 type CatalogCardProps = {
   venue: Venue;
   bookable: boolean;
   favorite: boolean;
   cityName: string | null;
   onToggleFavorite: (venue: Venue) => void;
+  /** Opens the quick-booking popup for this venue (only offered when it is bookable). */
+  onQuickBook: (venue: Venue) => void;
+  /** The venue and its tables are loading for the popup. */
+  quickLoading?: boolean;
 };
 
 /**
  * One venue: photo with a single status pill and the heart, then name + rating, one meta
- * line (open · price · cuisines), and address + one small action. The whole card opens
- * the venue page; the heart and the action stay their own buttons.
+ * line (open · price · cuisines) and the address, and two actions: "Quick booking" (the
+ * booking popup, right here) and "Details" (the venue page). Without online booking the
+ * first slot says "Online booking soon". The whole card opens the venue page too; the
+ * heart and the actions are their own buttons above that link.
  */
-export function CatalogCard({ venue, bookable, favorite, cityName, onToggleFavorite }: CatalogCardProps) {
+export function CatalogCard({
+  venue,
+  bookable,
+  favorite,
+  cityName,
+  onToggleFavorite,
+  onQuickBook,
+  quickLoading = false,
+}: CatalogCardProps) {
   const { locale, t } = useLocale();
   const { currency } = useCurrency();
   const site = getSiteCopy(locale);
@@ -113,25 +118,41 @@ export function CatalogCard({ venue, bookable, favorite, cityName, onToggleFavor
           ))}
         </p>
 
-        <div className="cat-card-foot">
-          {address ? (
-            <span className="cat-card-addr">
-              <MapPinIcon />
-              <span>{address}</span>
-            </span>
-          ) : (
-            <span />
-          )}
-          {bookable ? (
-            <ButtonLink href={venueBookingHref(venue.id)} size="sm" className="cat-card-cta" rightIcon={<ArrowIcon />}>
-              {copy.bookShort}
-            </ButtonLink>
-          ) : (
-            <ButtonLink href={href} variant="secondary" size="sm" className="cat-card-cta">
-              {copy.details}
-            </ButtonLink>
-          )}
-        </div>
+        {address ? (
+          <p className="cat-card-addr">
+            <MapPinIcon />
+            <span>{address}</span>
+          </p>
+        ) : null}
+      </div>
+
+      <div className="cat-card-actions">
+        {bookable ? (
+          <Button
+            size="sm"
+            className="cat-card-quick"
+            leftIcon={<BoltIcon />}
+            loading={quickLoading}
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              event.stopPropagation();
+              onQuickBook(venue);
+            }}
+          >
+            {t("venue.quick_book")}
+          </Button>
+        ) : (
+          <span className="cat-card-soon">{t("venue.booking_soon_badge")}</span>
+        )}
+        <ButtonLink
+          href={href}
+          variant="secondary"
+          size="sm"
+          className="cat-card-more"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {copy.details}
+        </ButtonLink>
       </div>
     </article>
   );
@@ -147,7 +168,11 @@ export function CatalogCardSkeleton() {
       <div className="cat-card-body">
         <span className="cat-skel cat-skel-title" />
         <span className="cat-skel cat-skel-meta" />
-        <span className="cat-skel cat-skel-foot" />
+        <span className="cat-skel cat-skel-addr" />
+      </div>
+      <div className="cat-card-actions">
+        <span className="cat-skel cat-skel-btn" />
+        <span className="cat-skel cat-skel-btn" />
       </div>
     </div>
   );
