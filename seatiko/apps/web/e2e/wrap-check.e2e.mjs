@@ -55,12 +55,12 @@ const ONE_LINE = [
   ".vmap-badge",
   ".vmap-selected-status span",
   ".vloc-hours span",
-  // /venues catalog: badges on the photo, the "online booking soon" status, the city line.
-  ".catalog-status-badge",
-  ".catalog-tables-badge",
-  ".catalog-price-badge",
-  ".catalog-card-soon",
-  ".catalog-city-pill",
+  // /venues catalog: eyebrow, the status pill on the photo, rating, count, filter sheet labels.
+  ".cat-eyebrow",
+  ".cat-pill",
+  ".cat-card-rating",
+  ".cat-count",
+  ".cat-sheet-label",
 ].join(",");
 
 function collect() {
@@ -144,17 +144,29 @@ for (const locale of LOCALES) {
     const at = (name) => `${locale} ${width}px ${name}`;
     try {
       if (PAGES.has("catalog")) {
-        await open(page, "/venues", ".catalog-card");
+        const views = () => page.locator(".cat-view:visible .cat-view-btn");
+        await open(page, "/venues", ".cat-card:not(.is-skeleton)");
         await check(page, at("/venues catalog"), report);
-        await page.locator(".catalog-chip").first().click();
-        await page.locator(".catalog-chip").nth(3).click();
-        await page.locator(".catalog-chip").nth(5).click();
+        const chips = page.locator(".cat-chips:visible .chip");
+        await chips.nth(1).click();
+        await chips.nth(4).click();
+        await chips.nth(6).click();
         await check(page, at("/venues free tables + 2 cuisines"), report);
-        await page.locator(".catalog-view-btn").nth(1).click();
+        await views().nth(1).click();
         await check(page, at("/venues list view"), report);
-        await page.locator(".catalog-view-btn").nth(0).click();
-        await open(page, "/venues", ".catalog-card-soon");
-        await page.locator(".catalog-card-soon").scrollIntoViewIfNeeded();
+        await views().nth(2).click();
+        await page.locator(".cat-map .vmap-canvas").waitFor({ timeout: 20_000 });
+        await check(page, at("/venues map view"), report);
+        await views().nth(0).click();
+        if (width <= 720) {
+          await page.locator(".cat-filters-btn").click();
+          await page.locator(".mshell.cat-sheet").waitFor();
+          await check(page, at("/venues filter sheet"), report);
+          await closeModal(page);
+        }
+        await open(page, "/venues?q=zzzzqqq", ".cat-empty");
+        await check(page, at("/venues nothing found"), report);
+        await open(page, "/venues?cuisine=wine", '.cat-card[data-bookable="false"]');
         await check(page, at("/venues no-tables card"), report);
       }
       if (!PAGES.has("home") && !PAGES.has("venue")) throw null;

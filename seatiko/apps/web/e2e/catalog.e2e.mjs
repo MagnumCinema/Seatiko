@@ -1,5 +1,6 @@
 // /venues catalog: favorites (guest and account), a venue without tables, currency, combined
-// filters and the remembered grid/list view, against a running site + API.
+// filters, the remembered view, "Show more", the map view, the phone filter sheet and the
+// clickable card, against a running site + API.
 // PLAYWRIGHT_DIR=/path/with/playwright E2E_BASE_URL=http://localhost:3000 node e2e/catalog.e2e.mjs [screens-dir]
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -8,18 +9,30 @@ import { BASE, api, assert, launch, messages, newPage, registerGuest, runSteps }
 const ru = messages.ru;
 const NO_TABLES = process.env.E2E_VENUE_EMPTY || "venue-9";
 const BOOKABLE = process.env.E2E_VENUE || "venue-12";
+const PAGE_SIZE = 8;
 const SHOTS = process.argv[2] || "";
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 const browser = await launch();
 
-async function openCatalog(page, query = "") {
-  await page.goto(`${BASE}/venues${query}`, { waitUntil: "domcontentloaded" });
-  await page.locator(".catalog-card").first().waitFor({ timeout: 20_000 });
-  await page.waitForTimeout(300);
+/** The catalog shows 8 cards at first: open every page so any venue can be found. */
+async function showAll(page) {
+  for (let i = 0; i < 10 && (await page.locator(".cat-more .btn").count()); i += 1) {
+    await page.locator(".cat-more .btn").click();
+  }
 }
 
-const card = (page, id) => page.locator(`.catalog-card[data-venue-id="${id}"]`);
+async function openCatalog(page, query = "", { all = true } = {}) {
+  await page.goto(`${BASE}/venues${query}`, { waitUntil: "domcontentloaded" });
+  await page.locator(".cat-card:not(.is-skeleton), .cat-empty, .cat-map").first().waitFor({ timeout: 20_000 });
+  await page.waitForTimeout(300);
+  if (all) await showAll(page);
+}
+
+const card = (page, id) => page.locator(`.cat-card[data-venue-id="${id}"]:visible`);
+// Next keeps a previous visit of /venues hidden in the DOM, so look only at what is shown.
+const chip = (page, text) => page.locator(".cat-chips:visible .chip", { hasText: text }).first();
+const viewBtn = (page, view) => page.locator(`.cat-view.is-desktop:visible .cat-view-btn[data-view="${view}"]`);
 
 async function shot(page, name) {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
@@ -31,14 +44,16 @@ const ok = await runSteps([
     async () => {
       const page = await newPage(browser);
       await openCatalog(page);
-      const heart = card(page, BOOKABLE).locator(".catalog-card-fav-btn");
+      const heart = card(page, BOOKABLE).locator(".cat-fav");
       await heart.click();
       assert((await heart.getAttribute("aria-pressed")) === "true", "heart on");
+      assert(!page.url().includes(`/venues/${BOOKABLE}`), "heart does not open the venue");
       await page.locator(".toast-region .toast").first().waitFor();
       const stored = await page.evaluate(() => localStorage.getItem("fa-guest-prefs:guest-local"));
       assert(stored && stored.includes(BOOKABLE), "saved in the browser list");
       await page.reload({ waitUntil: "domcontentloaded" });
-      await card(page, BOOKABLE).waitFor();
+      await page.locator(".cat-card:not(.is-skeleton)").first().waitFor();
+      await showAll(page);
       await page.waitForTimeout(300);
       assert((await heart.getAttribute("aria-pressed")) === "true", "still on after reload");
       await heart.click();
@@ -60,8 +75,8 @@ const ok = await runSteps([
       const guest = await registerGuest("catalog-fav");
       const page = await newPage(browser, { token: guest.token });
       await openCatalog(page);
-      const heart = card(page, BOOKABLE).locator(".catalog-card-fav-btn");
-      const other = card(page, "venue-1").locator(".catalog-card-fav-btn");
+      const heart = card(page, BOOKABLE).locator(".cat-fav");
+      const other = card(page, "venue-1").locator(".cat-fav");
       // Two quick taps on different cards: both must land on the account.
       await heart.click();
       await other.click();
@@ -72,7 +87,7 @@ const ok = await runSteps([
       const fresh = await newPage(browser, { token: guest.token });
       await openCatalog(fresh);
       await fresh.waitForTimeout(500);
-      assert((await card(fresh, BOOKABLE).locator(".catalog-card-fav-btn").getAttribute("aria-pressed")) === "true", "account list shown on a new browser");
+      assert((await card(fresh, BOOKABLE).locator(".cat-fav").getAttribute("aria-pressed")) === "true", "account list shown on a new browser");
       await fresh.context().close();
       await heart.click();
       await page.locator(".toast .toast-action").first().waitFor();
@@ -102,25 +117,37 @@ const ok = await runSteps([
       await page.locator(".toast .toast-action").first().click();
       assert((await heart.getAttribute("aria-pressed")) === "true", "Undo turns it back on");
       await openCatalog(page);
-      assert((await card(page, BOOKABLE).locator(".catalog-card-fav-btn").getAttribute("aria-pressed")) === "true", "catalog shows it");
+      assert((await card(page, BOOKABLE).locator(".cat-fav").getAttribute("aria-pressed")) === "true", "catalog shows it");
       await page.context().close();
     },
   ],
   [
-    "venue without tables: no active booking, 'online booking soon'",
+    "venue without tables: no booking action, 'online booking soon'",
     async () => {
       const page = await newPage(browser);
       await openCatalog(page);
       const empty = card(page, NO_TABLES);
       await empty.scrollIntoViewIfNeeded();
       assert((await empty.locator('a[href*="book="]').count()) === 0, "no booking link");
-      assert((await empty.locator(".catalog-card-soon").textContent()).includes(ru["venue.booking_soon_badge"]), "soon status");
-      assert((await empty.locator(".catalog-tables-badge.soon").count()) === 1, "soon badge on the photo");
+      assert((await empty.locator(".cat-pill.is-soon").textContent()).includes(ru["venue.booking_soon_badge"]), "soon pill on the photo");
+      assert((await empty.locator(".cat-card-cta").getAttribute("href")) === `/venues/${NO_TABLES}`, "'Details' opens the venue");
       await shot(page, "no-tables-card");
       // "Free tables" never lists it.
       await openCatalog(page, "?free=1");
       assert((await card(page, NO_TABLES).count()) === 0, "not under free tables");
-      assert((await card(page, BOOKABLE).locator(".btn--primary").count()) === 1, "bookable card keeps its button");
+      assert((await card(page, BOOKABLE).locator('.cat-card-cta[href*="book="]').count()) === 1, "bookable card keeps 'Book'");
+      await page.context().close();
+    },
+  ],
+  [
+    "the whole card opens the venue page",
+    async () => {
+      const page = await newPage(browser);
+      await openCatalog(page);
+      await card(page, "venue-1").scrollIntoViewIfNeeded();
+      const box = await card(page, "venue-1").locator(".cat-card-media").boundingBox();
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height - 20);
+      await page.waitForURL("**/venues/venue-1", { timeout: 10_000 });
       await page.context().close();
     },
   ],
@@ -129,11 +156,11 @@ const ok = await runSteps([
     async () => {
       const page = await newPage(browser);
       await openCatalog(page);
-      const price = card(page, BOOKABLE).locator(".catalog-price-badge");
+      const price = card(page, BOOKABLE).locator(".cat-card-price");
       assert((await price.textContent()).includes("MDL"), "MDL by default");
       const mdl = Number((await price.textContent()).match(/~\s*(\d+)/)[1]);
       // Switch in the header: the cards follow at once, without a reload.
-      await page.locator(`.site-pref-trigger[aria-label="Валюта"]`).click();
+      await page.locator('.site-pref-trigger[aria-label="Валюта"]').click();
       await page.locator(".site-pref-menu button", { hasText: "EUR" }).click();
       await page.waitForTimeout(200);
       const text = await price.textContent();
@@ -141,73 +168,161 @@ const ok = await runSteps([
       assert(Number(text.match(/~\s*(\d+)/)[1]) === Math.max(1, Math.round(mdl / 20)), "converted amount");
       await shot(page, "currency-eur");
       await page.reload({ waitUntil: "domcontentloaded" });
-      await card(page, BOOKABLE).waitFor();
+      await page.locator(".cat-card:not(.is-skeleton)").first().waitFor();
+      await showAll(page);
       await page.waitForTimeout(300);
       assert((await price.textContent()).includes("EUR"), "currency kept after reload");
       await page.context().close();
     },
   ],
   [
-    "free tables combine with cuisines; URL keeps them",
+    "free tables combine with cuisines and price; URL keeps them",
     async () => {
       const page = await newPage(browser);
       await openCatalog(page);
-      await page.locator(".catalog-chip", { hasText: "Свободные столы" }).click();
-      await page.locator(".catalog-chip", { hasText: "Молдавская" }).click();
-      await page.locator(".catalog-chip", { hasText: "Гриль" }).click();
+      await chip(page, "Свободные столы").click();
+      await chip(page, "Молдавская").click();
+      await chip(page, "Гриль & Мясо").click();
       await page.waitForTimeout(600);
-      const url = new URL(page.url());
+      let url = new URL(page.url());
       assert(url.searchParams.get("free") === "1", "free in the URL");
       assert(url.searchParams.get("cuisine") === "moldovan,grill", `cuisines in the URL (got ${url.searchParams.get("cuisine")})`);
-      assert((await page.locator(".catalog-chip", { hasText: "Все кухни" }).getAttribute("aria-pressed")) === "false", "all cuisines off");
-      const shown = await page.locator(".catalog-card").count();
+      assert((await chip(page, "Все кухни").getAttribute("aria-pressed")) === "false", "all cuisines off");
       const { venues } = await api("/api/v1/venues?city_id=all");
-      const expected = venues.filter(
-        (v) => v.free_tables > 0 && v.id !== NO_TABLES && v.cuisine.some((c) => ["moldovan", "grill", "meat", "pub", "steak"].includes(c)),
-      ).length;
-      assert(shown === expected, `combined filter shows ${expected} (got ${shown})`);
+      const groups = ["moldovan", "grill", "meat", "pub", "steak"];
+      const expected = venues.filter((v) => v.free_tables > 0 && v.id !== NO_TABLES && v.cuisine.some((c) => groups.includes(c)));
+      await showAll(page);
+      assert((await page.locator(".cat-card:visible").count()) === expected.length, `combined filter shows ${expected.length}`);
+      // Price from the toolbar select: €€ only.
+      await page.locator(".cat-select.is-desktop").nth(0).locator("button").first().click();
+      await page.locator('[role="option"]', { hasText: /^€€$/ }).click();
+      await page.waitForTimeout(600);
+      url = new URL(page.url());
+      assert(url.searchParams.get("price") === "2", `price in the URL (${url.search})`);
+      await showAll(page);
+      const withPrice = expected.filter((v) => (v.price_level || 1) === 2).length;
+      const shown = await page.locator(".cat-card:visible").count();
+      assert(shown === withPrice, `price narrows to ${withPrice} (got ${shown})`);
       await shot(page, "filters-combined");
-      // Sort stays independent of the filters.
       await page.reload({ waitUntil: "domcontentloaded" });
-      await page.locator(".catalog-card, .catalog-empty-card").first().waitFor();
-      assert((await page.locator(".catalog-chip", { hasText: "Свободные столы" }).getAttribute("aria-pressed")) === "true", "filters restored from the URL");
-      await page.locator(".catalog-chip", { hasText: "Все кухни" }).click();
-      assert((await page.locator(".catalog-chip", { hasText: "Свободные столы" }).getAttribute("aria-pressed")) === "true", "All cuisines keeps free tables");
+      await page.locator(".cat-card:not(.is-skeleton), .cat-empty").first().waitFor();
+      assert((await chip(page, "Свободные столы").getAttribute("aria-pressed")) === "true", "filters restored from the URL");
+      await chip(page, "Все кухни").click();
+      assert((await chip(page, "Свободные столы").getAttribute("aria-pressed")) === "true", "All cuisines keeps free tables");
       await page.context().close();
     },
   ],
   [
-    "list view is remembered across navigation",
+    "8 cards at first, 'Show N more' adds the rest",
+    async () => {
+      const page = await newPage(browser);
+      await openCatalog(page, "", { all: false });
+      const { venues } = await api("/api/v1/venues?city_id=all");
+      if (venues.length <= PAGE_SIZE) return;
+      assert((await page.locator(".cat-card:visible").count()) === PAGE_SIZE, "first page");
+      const more = page.locator(".cat-more .btn");
+      const rest = Math.min(PAGE_SIZE, venues.length - PAGE_SIZE);
+      assert((await more.textContent()).includes(String(rest)), `'Show ${rest} more'`);
+      assert((await page.locator(".cat-count").textContent()).includes(`${PAGE_SIZE}`), "shown of total");
+      await more.click();
+      assert((await page.locator(".cat-card:visible").count()) === Math.min(venues.length, PAGE_SIZE * 2), "next page added");
+      await page.context().close();
+    },
+  ],
+  [
+    "list and map views are remembered; the map shows the catalog's results",
     async () => {
       const page = await newPage(browser);
       await openCatalog(page);
-      await page.locator(".catalog-view-btn").nth(1).click();
-      assert((await page.locator(".catalog-view-btn").nth(1).getAttribute("aria-pressed")) === "true", "list pressed");
-      await card(page, BOOKABLE).locator(".catalog-card-title a").click();
+      await viewBtn(page, "list").click();
+      assert((await viewBtn(page, "list").getAttribute("aria-pressed")) === "true", "list pressed");
+      await card(page, BOOKABLE).locator(".cat-card-link").click();
       await page.waitForURL(`**/venues/${BOOKABLE}`);
       await page.goBack();
-      await page.locator(".catalog-venues-grid.list-view").waitFor({ timeout: 10_000 });
+      await page.locator(".cat-grid.is-list").waitFor({ timeout: 10_000 });
+      // Map view inside /venues (no jump to the home map), with the current filters.
+      await chip(page, "Молдавская").click();
+      await viewBtn(page, "map").click();
+      await page.locator(".cat-map .vmap-canvas").waitFor({ timeout: 20_000 });
+      assert(new URL(page.url()).pathname === "/venues", "stays on /venues");
+      await page.locator(".cat-map .vmap-row-wrap").first().waitFor({ timeout: 20_000 });
+      await page.waitForTimeout(800);
+      const rows = await page.locator(".cat-map .vmap-row-wrap").count();
+      const { venues } = await api("/api/v1/venues?city_id=all");
+      const moldovan = venues.filter((v) => v.cuisine.includes("moldovan")).length;
+      assert(rows === moldovan, `map rail lists the ${moldovan} filtered venues (got ${rows})`);
+      await shot(page, "map-view");
       await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
-      await openCatalog(page);
-      assert((await page.locator(".catalog-venues-grid.list-view").count()) === 1, "list after a fresh visit");
-      await page.locator(".catalog-view-btn").nth(0).click();
+      await page.goto(`${BASE}/venues`, { waitUntil: "domcontentloaded" });
+      await page.locator(".cat-map").waitFor({ timeout: 20_000 });
+      assert((await viewBtn(page, "map").getAttribute("aria-pressed")) === "true", "map after a fresh visit");
+      await viewBtn(page, "grid").click();
       await page.context().close();
     },
   ],
   [
-    "city line does not claim Bălți for the whole country; chips row has no clipped chip",
+    "nothing found: reset, or open the map",
     async () => {
+      const page = await newPage(browser);
+      await openCatalog(page, "?q=zzzzqqq");
+      await page.locator(".cat-empty").waitFor();
+      await page.locator(".cat-empty .btn", { hasText: "Открыть карту" }).click();
+      await page.locator(".cat-map .vmap-canvas").waitFor({ timeout: 20_000 });
+      assert((await page.locator(".cat-search input").inputValue()) === "", "search cleared for the full map");
+      await viewBtn(page, "grid").click();
+      await page.context().close();
+    },
+  ],
+  [
+    "phone: one search row, filters sheet with city / price / sort",
+    async () => {
+      const page = await newPage(browser, { width: 390, height: 844 });
+      await openCatalog(page, "", { all: false });
+      assert(await page.locator(".cat-filters-btn").isVisible(), "Filters button");
+      assert(!(await page.locator(".cat-select").first().isVisible()), "no desktop selects");
+      // The first card's photo starts on the first screen.
+      const first = await page.locator(".cat-card").first().boundingBox();
+      assert(first.y < 500, `first card on the first screen (y=${Math.round(first.y)})`);
+      await page.locator(".cat-filters-btn").click();
+      const sheet = page.locator(".mshell.cat-sheet");
+      await sheet.waitFor();
+      await sheet.locator(".chip", { hasText: /^€€€$/ }).click();
+      await sheet.locator(".chip", { hasText: "По рейтингу" }).click();
+      const apply = sheet.locator(".mshell-foot .btn").last();
+      const count = Number((await apply.textContent()).match(/\d+/)[0]);
+      await shot(page, "phone-filter-sheet");
+      await apply.click();
+      await sheet.waitFor({ state: "detached" });
+      await page.waitForTimeout(600);
+      const url = new URL(page.url());
+      assert(url.searchParams.get("price") === "3" && url.searchParams.get("sort") === "rating", "applied to the URL");
+      assert((await page.locator(".cat-filters-count").textContent()) === "2", "badge counts sheet filters");
+      await showAll(page);
+      assert((await page.locator(".cat-card:visible").count()) === count, `sheet count matches (${count})`);
+      // Closing without "Show" changes nothing.
+      await page.locator(".cat-filters-btn").click();
+      await sheet.waitFor();
+      await sheet.locator(".chip", { hasText: "Любой чек" }).click();
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(400);
+      assert(new URL(page.url()).searchParams.get("price") === "3", "draft discarded");
+      await page.context().close();
+    },
+  ],
+  [
+    "eyebrow names the city or the country; chips row fades instead of clipping",
+    async () => {
+      const { venues } = await api("/api/v1/venues?city_id=all");
+      const cityCount = new Set(venues.map((v) => v.city_id)).size;
       for (const locale of ["ru", "en", "ro"]) {
         const page = await newPage(browser, { locale, width: 390, height: 844 });
-        await openCatalog(page);
-        const pill = await page.locator(".catalog-city-pill").textContent();
-        const { venues } = await api("/api/v1/venues?city_id=all");
-        const cityCount = new Set(venues.map((v) => v.city_id)).size;
-        if (cityCount > 1) assert(!/Бельц|Bălți/.test(pill), `${locale}: no Bălți for several cities (${pill})`);
-        assert(!/Бельц|Bălți/.test(await page.locator(".catalog-title").textContent()), `${locale}: neutral title`);
-        const fade = page.locator(".catalog-chips.sfade");
+        await openCatalog(page, "", { all: false });
+        const eyebrow = await page.locator(".cat-eyebrow").textContent();
+        if (cityCount > 1) assert(!/Бельц|Bălți/.test(eyebrow), `${locale}: no Bălți for several cities (${eyebrow})`);
+        assert(!/Бельц|Bălți/.test(await page.locator(".cat-title").textContent()), `${locale}: neutral title`);
+        const fade = page.locator(".cat-chips.sfade");
         assert((await fade.getAttribute("class")).includes("can-forward"), `${locale}: fade shows more chips`);
-        if (locale === "ru") await shot(page, "phone-ru-chips");
+        if (locale === "ru") await shot(page, "phone-ru");
         await page.context().close();
       }
     },
