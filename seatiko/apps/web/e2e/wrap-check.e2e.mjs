@@ -6,6 +6,8 @@ import { BASE, launch, newPage } from "./lib.mjs";
 
 const WIDTHS = (process.env.WRAP_WIDTHS || "360,390,768,1024,1280,1440").split(",").map(Number);
 const LOCALES = (process.env.WRAP_LOCALES || "ru,en,ro").split(",");
+/** Which pages to check: home, venue (/venues/[id] with its popups), catalog (/venues). */
+const PAGES = new Set((process.env.WRAP_PAGES || "home,venue,catalog").split(","));
 const BOOKABLE = process.env.E2E_VENUE || "venue-12";
 const WITH_OCCUPIED = process.env.E2E_VENUE_OCCUPIED || "venue-1";
 const NO_TABLES = process.env.E2E_VENUE_EMPTY || "venue-9";
@@ -53,6 +55,12 @@ const ONE_LINE = [
   ".vmap-badge",
   ".vmap-selected-status span",
   ".vloc-hours span",
+  // /venues catalog: badges on the photo, the "online booking soon" status, the city line.
+  ".catalog-status-badge",
+  ".catalog-tables-badge",
+  ".catalog-price-badge",
+  ".catalog-card-soon",
+  ".catalog-city-pill",
 ].join(",");
 
 function collect() {
@@ -135,6 +143,21 @@ for (const locale of LOCALES) {
     const page = await newPage(browser, { locale, width, height: width < 720 ? 844 : 900, pickerMode: "cards" });
     const at = (name) => `${locale} ${width}px ${name}`;
     try {
+      if (PAGES.has("catalog")) {
+        await open(page, "/venues", ".catalog-card");
+        await check(page, at("/venues catalog"), report);
+        await page.locator(".catalog-chip").first().click();
+        await page.locator(".catalog-chip").nth(3).click();
+        await page.locator(".catalog-chip").nth(5).click();
+        await check(page, at("/venues free tables + 2 cuisines"), report);
+        await page.locator(".catalog-view-btn").nth(1).click();
+        await check(page, at("/venues list view"), report);
+        await page.locator(".catalog-view-btn").nth(0).click();
+        await open(page, "/venues", ".catalog-card-soon");
+        await page.locator(".catalog-card-soon").scrollIntoViewIfNeeded();
+        await check(page, at("/venues no-tables card"), report);
+      }
+      if (!PAGES.has("home") && !PAGES.has("venue")) throw null;
       await open(page, "/", ".site-header");
       await check(page, at("/"), report);
       await page.locator(".footer-legal-btn").first().click();
@@ -181,6 +204,10 @@ for (const locale of LOCALES) {
       await open(page, `/venues/${NO_TABLES}`, ".venue-booking-soon");
       await check(page, at("/venues (no tables)"), report);
     } catch (error) {
+      if (error === null) {
+        await page.context().close();
+        continue;
+      }
       report.push({ state: at("ERROR"), error: String(error?.message ?? error) });
       console.log(`! ${at("error")}: ${String(error?.message ?? error).split("\n")[0]}`);
     }

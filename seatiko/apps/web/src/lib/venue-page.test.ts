@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isMostlyCyrillic,
+  isCatalogVenueBookable,
   isVenueBookable,
   reviewTimeLabel,
   reviewsForLocale,
@@ -69,5 +70,20 @@ describe("toggleFavoriteId", () => {
   it("adds a missing venue and removes a saved one", () => {
     expect(toggleFavoriteId(["a"], "b")).toEqual(["a", "b"]);
     expect(toggleFavoriteId(["a", "b", "c"], "b")).toEqual(["a", "c"]);
+  });
+});
+
+describe("isCatalogVenueBookable", () => {
+  it("follows the API flag first", () => {
+    expect(isCatalogVenueBookable({ id: "v", bookable: false }, new Set(["v"]))).toBe(false);
+    expect(isCatalogVenueBookable({ id: "v", bookable: true }, null)).toBe(true);
+    expect(isCatalogVenueBookable({ id: "v", bookable: true, table_count: 0 }, null)).toBe(false);
+  });
+  it("uses the map's bookable ids until the API sends the flag", () => {
+    expect(isCatalogVenueBookable({ id: "venue-9" }, new Set(["venue-1"]))).toBe(false);
+    expect(isCatalogVenueBookable({ id: "venue-1" }, new Set(["venue-1"]))).toBe(true);
+  });
+  it("keeps booking on when nothing is known", () => {
+    expect(isCatalogVenueBookable({ id: "v" }, null)).toBe(true);
   });
 });

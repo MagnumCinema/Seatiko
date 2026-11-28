@@ -6,30 +6,38 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { SelectMenu } from "@/components/ui/select-menu";
+import { ScrollerFade } from "@/components/ui/scroller-fade";
+import { useCurrency } from "@/components/currency-provider";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { getSiteCopy } from "@/lib/site-copy";
 import {
+  fetchCities,
+  fetchMapPlaces,
   fetchMe,
   fetchVenues,
   getToken,
   mediaUrl,
   pickLocale,
   priceLevelLabel,
+  type City,
   type Venue,
 } from "@/lib/api";
 import {
-  addFavoriteVenue,
-  loadGuestLocalPrefs,
-  removeFavoriteVenue,
-  saveGuestLocalPrefs,
-} from "@/lib/guest-local-prefs";
-import {
-  VENUE_FILTER_IDS,
-  isVenueFilter,
-  matchesVenueFilter,
+  CATALOG_CUISINE_IDS,
+  EMPTY_CATALOG_FILTERS,
+  hasCatalogFilters,
+  matchesCatalogFilters,
   matchesVenueQuery,
-  type VenueFilter,
+  readCatalogFilters,
+  toggleCatalogCuisine,
+  writeCatalogFilters,
+  type CatalogFilters,
 } from "@/lib/venue-filters";
+import { isCatalogVenueBookable } from "@/lib/venue-page";
+import { useVenueFavorites } from "@/lib/use-venue-favorites";
+import { readCatalogView, saveCatalogView, type CatalogView } from "@/lib/catalog-view";
+import { formatBudgetAmount } from "@/lib/discover-preferences";
+import { AUTH_CHANGE_EVENT } from "@/lib/header-auth";
 import { venueBookingHref } from "@/lib/booking-link";
 import { SearchIcon, SparklesIcon } from "@/components/venue-icons";
 
@@ -49,10 +57,10 @@ function isSortOption(value: string | null): value is SortOption {
 
 const SEARCH_URL_DEBOUNCE_MS = 300;
 
-function catalogParams(query: string, filter: VenueFilter, sort: SortOption): string {
+function catalogParams(query: string, filters: CatalogFilters, sort: SortOption): string {
   const params = new URLSearchParams();
   if (query.trim()) params.set("q", query.trim());
-  if (filter !== "all") params.set("filter", filter);
+  writeCatalogFilters(filters, params);
   if (sort !== "recommended") params.set("sort", sort);
   return params.toString();
 }
@@ -138,33 +146,33 @@ function VenuesCatalogContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { locale } = useLocale();
-  const copy = getSiteCopy(locale).catalog;
+  const { locale, t } = useLocale();
+  const { currency } = useCurrency();
+  const siteCopy = getSiteCopy(locale);
+  const copy = siteCopy.catalog;
   const cuisineLabels: Record<string, string> = copy.cuisines;
 
   const paramsKey = searchParams.toString();
   const readQuery = () => searchParams.get("q") ?? "";
-  const readFilter = (): VenueFilter => {
-    const value = searchParams.get("filter");
-    return isVenueFilter(value) ? value : "all";
-  };
   const readSort = (): SortOption => {
     const value = searchParams.get("sort");
     return isSortOption(value) ? value : "recommended";
   };
 
   const [venues, setVenues] = useState<Venue[]>([]);
+  /** Venues with online booking (from the map) until GET /venues sends `bookable` (№60). */
+  const [bookableIds, setBookableIds] = useState<ReadonlySet<string> | null>(null);
+  const [cities, setCities] = useState<City[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [searchQuery, setSearchQuery] = useState(readQuery);
-  const [activeFilter, setActiveFilter] = useState<VenueFilter>(readFilter);
+  const [filters, setFilters] = useState<CatalogFilters>(() => readCatalogFilters(searchParams));
   const [sortBy, setSortBy] = useState<SortOption>(readSort);
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [userId, setUserId] = useState<string>("guest-local");
-  const [favorites, setFavorites] = useState<string[]>([]);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<CatalogView>("grid");
   const [brokenPhotos, setBrokenPhotos] = useState<ReadonlySet<string>>(() => new Set());
+  const favorites = useVenueFavorites();
+  const loadFavorites = favorites.load;
 
   // URL → state: adopt external URL changes (back/forward, links), but not our own writes,
   // so text typed while a write is in flight is not overwritten.
@@ -174,46 +182,73 @@ function VenuesCatalogContent() {
     setSyncedParamsKey(paramsKey);
     if (paramsKey !== lastWrittenKey) {
       setSearchQuery(readQuery());
-      setActiveFilter(readFilter());
+      setFilters(readCatalogFilters(searchParams));
       setSortBy(readSort());
     }
   }
 
   // State → URL
   useEffect(() => {
-    const next = catalogParams(searchQuery, activeFilter, sortBy);
+    const next = catalogParams(searchQuery, filters, sortBy);
     if (next === paramsKey) return;
     const timer = setTimeout(() => {
       setLastWrittenKey(next);
       router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
     }, SEARCH_URL_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [searchQuery, activeFilter, sortBy, paramsKey, pathname, router]);
+  }, [searchQuery, filters, sortBy, paramsKey, pathname, router]);
 
-  // Load user and favorites
+  // The grid / list choice is remembered in this browser.
   useEffect(() => {
-    let alive = true;
-    const resolveUserId = getToken()
-      ? fetchMe().then((u) => u.id).catch(() => null)
-      : Promise.resolve(null);
-    void resolveUserId.then((id) => {
-      if (!alive) return;
-      if (id) setUserId(id);
-      const prefs = loadGuestLocalPrefs(id ?? "guest-local");
-      setFavorites(prefs.favorites.map((fav) => fav.venueId));
-    });
-    return () => {
-      alive = false;
-    };
+    const stored = readCatalogView();
+    queueMicrotask(() => setViewMode(stored));
   }, []);
 
-  // Fetch venues
+  const changeView = (view: CatalogView) => {
+    setViewMode(view);
+    saveCatalogView(view);
+  };
+
+  // Signed in: favorites on the account (PATCH /me); signed out: this browser's list.
   useEffect(() => {
     let alive = true;
-    fetchVenues("all")
-      .then((data) => {
+    const sync = () => {
+      const resolveUser = getToken() ? fetchMe().catch(() => null) : Promise.resolve(null);
+      void resolveUser.then((user) => {
+        if (alive) loadFavorites(user);
+      });
+    };
+    sync();
+    window.addEventListener(AUTH_CHANGE_EVENT, sync);
+    return () => {
+      alive = false;
+      window.removeEventListener(AUTH_CHANGE_EVENT, sync);
+    };
+  }, [loadFavorites]);
+
+  // Venues, plus which of them take online bookings and the city names (both optional).
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      fetchVenues("all"),
+      // Only the `bookable` flags are read, so the language of names does not matter.
+      fetchMapPlaces("all", { includeGoogle: false, locale: "ru" })
+        .then(
+          (data) =>
+            new Set(
+              data.places.flatMap((place) =>
+                place.in_database && place.bookable && place.venue_id ? [place.venue_id] : [],
+              ),
+            ) as ReadonlySet<string>,
+        )
+        .catch(() => null),
+      fetchCities().catch(() => [] as City[]),
+    ])
+      .then(([data, bookable, cityList]) => {
         if (!alive) return;
         setVenues(data);
+        setBookableIds(bookable);
+        setCities(cityList);
         setLoadError(false);
       })
       .catch(() => {
@@ -236,77 +271,67 @@ function VenuesCatalogContent() {
     setReloadKey((key) => key + 1);
   };
 
-  // Toggle favorite
-  const handleToggleFavorite = (venue: Venue) => {
-    const isFav = favorites.includes(venue.id);
-    const prefs = loadGuestLocalPrefs(userId);
-    const venueName = pickLocale(venue.name, locale);
+  const isBookable = (venue: Venue) => isCatalogVenueBookable(venue, bookableIds);
 
-    if (isFav) {
-      const updated = removeFavoriteVenue(prefs, venue.id);
-      saveGuestLocalPrefs(userId, updated);
-      setFavorites(updated.favorites.map((f) => f.venueId));
-      showToast(fill(copy.toastRemoved, { name: venueName }));
-    } else {
-      const updated = addFavoriteVenue(prefs, {
-        venueId: venue.id,
-        name: venueName,
-      });
-      saveGuestLocalPrefs(userId, updated);
-      setFavorites(updated.favorites.map((f) => f.venueId));
-      showToast(fill(copy.toastAdded, { name: venueName }));
-    }
+  const cityName = (cityId: string): string | null => {
+    const city = cities.find((item) => item.id === cityId);
+    return city ? pickLocale(city.name, locale) : null;
   };
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 2800);
+  // One city in the list → its name; several (or unknown) → the country.
+  const catalogPlace = (() => {
+    const ids = new Set(venues.map((venue) => venue.city_id));
+    const [only] = Array.from(ids);
+    return (ids.size === 1 && cityName(only)) || copy.countryName;
+  })();
+
+  const toggleFavorite = (venue: Venue) => {
+    const name = pickLocale(venue.name, locale);
+    favorites.toggle(
+      { id: venue.id, name },
+      {
+        added: fill(copy.toastAdded, { name }),
+        removed: fill(copy.toastRemoved, { name }),
+      },
+    );
   };
 
   // Filter & Sort Venues
   const filteredVenues = useMemo(() => {
+    const bookable = (venue: Venue) => isCatalogVenueBookable(venue, bookableIds);
+    const freeTables = (venue: Venue) => (bookable(venue) ? venue.free_tables : -1);
     const filtered = venues.filter(
-      (venue) => matchesVenueFilter(venue, activeFilter) && matchesVenueQuery(venue, searchQuery),
+      (venue) =>
+        matchesCatalogFilters(venue, filters, bookable) && matchesVenueQuery(venue, searchQuery),
     );
 
-    // Sorting
     return [...filtered].sort((a, b) => {
-      if (sortBy === "rating") {
-        return b.rating - a.rating;
-      }
-      if (sortBy === "check_asc") {
-        return a.average_check - b.average_check;
-      }
-      if (sortBy === "check_desc") {
-        return b.average_check - a.average_check;
-      }
-      if (sortBy === "tables") {
-        return b.free_tables - a.free_tables;
-      }
+      if (sortBy === "rating") return b.rating - a.rating;
+      if (sortBy === "check_asc") return a.average_check - b.average_check;
+      if (sortBy === "check_desc") return b.average_check - a.average_check;
+      if (sortBy === "tables") return freeTables(b) - freeTables(a);
       // recommended: prioritize available tables + high rating
-      const scoreA = a.rating * 10 + (a.free_tables > 0 ? 5 : 0);
-      const scoreB = b.rating * 10 + (b.free_tables > 0 ? 5 : 0);
+      const scoreA = a.rating * 10 + (freeTables(a) > 0 ? 5 : 0);
+      const scoreB = b.rating * 10 + (freeTables(b) > 0 ? 5 : 0);
       return scoreB - scoreA;
     });
-  }, [venues, searchQuery, activeFilter, sortBy]);
+  }, [venues, bookableIds, searchQuery, filters, sortBy]);
 
   const clearFilters = () => {
     setSearchQuery("");
-    setActiveFilter("all");
+    setFilters(EMPTY_CATALOG_FILTERS);
     setSortBy("recommended");
   };
+
+  const activeFilterLabels = [
+    filters.free ? copy.filters.available : null,
+    filters.topRated ? copy.filters.top_rated : null,
+    ...filters.cuisines.map((id) => copy.filters[id]),
+  ].filter(Boolean);
 
   return (
     <div className="catalog-page">
       <SiteHeader />
-
-      {toastMsg && (
-        <div className="catalog-floating-toast" role="status">
-          <span>{toastMsg}</span>
-        </div>
-      )}
 
       <main className="catalog-main">
         {/* Hero Section */}
@@ -315,7 +340,7 @@ function VenuesCatalogContent() {
             <span className="catalog-city-pill">
               {loading || loadError
                 ? copy.cityPillLoading
-                : fill(copy.cityPill, { count: venues.length })}
+                : fill(copy.cityPill, { city: catalogPlace, count: venues.length })}
             </span>
           </div>
 
@@ -354,20 +379,54 @@ function VenuesCatalogContent() {
             </Link>
           </div>
 
-          {/* Category Chips Bar */}
-          <div className="catalog-chips-bar" role="group" aria-label={copy.filtersAria}>
-            {VENUE_FILTER_IDS.map((id) => (
+          {/* Chips: availability / rating toggles, then cuisines (several at once). */}
+          <ScrollerFade className="catalog-chips" trackClassName="catalog-chips-track">
+            <div className="catalog-chip-group" role="group" aria-label={copy.quickFiltersAria}>
               <button
-                key={id}
                 type="button"
-                className={`chip catalog-chip${activeFilter === id ? " is-active" : ""}`}
-                aria-pressed={activeFilter === id}
-                onClick={() => setActiveFilter(id)}
+                className={`chip catalog-chip${filters.free ? " is-active" : ""}`}
+                aria-pressed={filters.free}
+                onClick={() => setFilters((f) => ({ ...f, free: !f.free }))}
               >
-                {copy.filters[id]}
+                {copy.filters.available}
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                className={`chip catalog-chip${filters.topRated ? " is-active" : ""}`}
+                aria-pressed={filters.topRated}
+                onClick={() => setFilters((f) => ({ ...f, topRated: !f.topRated }))}
+              >
+                {copy.filters.top_rated}
+              </button>
+            </div>
+            <span className="catalog-chip-divider" aria-hidden="true" />
+            <div className="catalog-chip-group" role="group" aria-label={copy.filtersAria}>
+              <button
+                type="button"
+                className={`chip catalog-chip${filters.cuisines.length === 0 ? " is-active" : ""}`}
+                aria-pressed={filters.cuisines.length === 0}
+                onClick={() => setFilters((f) => ({ ...f, cuisines: [] }))}
+              >
+                {copy.allCuisines}
+              </button>
+              {CATALOG_CUISINE_IDS.map((id) => {
+                const on = filters.cuisines.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`chip catalog-chip${on ? " is-active" : ""}`}
+                    aria-pressed={on}
+                    onClick={() =>
+                      setFilters((f) => ({ ...f, cuisines: toggleCatalogCuisine(f.cuisines, id) }))
+                    }
+                  >
+                    {copy.filters[id]}
+                  </button>
+                );
+              })}
+            </div>
+          </ScrollerFade>
 
           {/* Sub-bar: Results count, sorting, view toggle */}
           <div className="catalog-meta-bar">
@@ -404,7 +463,7 @@ function VenuesCatalogContent() {
                   type="button"
                   className={`seg-item catalog-view-btn${viewMode === "grid" ? " is-active" : ""}`}
                   aria-pressed={viewMode === "grid"}
-                  onClick={() => setViewMode("grid")}
+                  onClick={() => changeView("grid")}
                   title={copy.viewGrid}
                   aria-label={copy.viewGrid}
                 >
@@ -414,7 +473,7 @@ function VenuesCatalogContent() {
                   type="button"
                   className={`seg-item catalog-view-btn${viewMode === "list" ? " is-active" : ""}`}
                   aria-pressed={viewMode === "list"}
-                  onClick={() => setViewMode("list")}
+                  onClick={() => changeView("list")}
                   title={copy.viewList}
                   aria-label={copy.viewList}
                 >
@@ -446,28 +505,30 @@ function VenuesCatalogContent() {
             <h3>{copy.emptyTitle}</h3>
             <p>
               {fill(copy.emptyBody, {
-                query: searchQuery.trim() || copy.filters[activeFilter] || activeFilter,
+                query:
+                  searchQuery.trim() ||
+                  activeFilterLabels.join(", ") ||
+                  copy.filters.all,
               })}
             </p>
-            <button
-              type="button"
-              className="btn btn--primary btn--md"
-              onClick={clearFilters}
-            >
-              {copy.emptyReset}
-            </button>
+            {searchQuery.trim() || hasCatalogFilters(filters) ? (
+              <button type="button" className="btn btn--primary btn--md" onClick={clearFilters}>
+                {copy.emptyReset}
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className={`catalog-venues-grid ${viewMode === "list" ? "list-view" : ""}`}>
             {filteredVenues.map((venue) => {
               const venueName = pickLocale(venue.name, locale);
               const venueDesc = pickLocale(venue.description, locale);
-              const venueAddr = pickLocale(venue.address, locale);
-              const isFav = favorites.includes(venue.id);
+              const venueAddr = pickLocale(venue.address, locale) || cityName(venue.city_id);
+              const isFav = favorites.has(venue.id);
+              const bookable = isBookable(venue);
               const photoUrl = mediaUrl(venue.image_url || venue.photo_urls?.[0] || "");
 
               return (
-                <article key={venue.id} className="catalog-card">
+                <article key={venue.id} className="catalog-card" data-venue-id={venue.id}>
                   {/* Photo Container */}
                   <div className="catalog-card-media">
                     {photoUrl && !brokenPhotos.has(photoUrl) ? (
@@ -496,7 +557,11 @@ function VenuesCatalogContent() {
                         {venue.open_now ? copy.open : copy.closed}
                       </span>
 
-                      {venue.free_tables > 0 ? (
+                      {!bookable ? (
+                        <span className="catalog-tables-badge soon">
+                          {t("venue.booking_soon_badge")}
+                        </span>
+                      ) : venue.free_tables > 0 ? (
                         <span className="catalog-tables-badge available">
                           ●{" "}
                           {fill(pluralForm(locale, venue.free_tables, copy.freeTables), {
@@ -515,7 +580,7 @@ function VenuesCatalogContent() {
                       type="button"
                       className={`btn btn--secondary btn--sm btn--icon catalog-card-fav-btn${isFav ? " is-on" : ""}`}
                       aria-pressed={isFav}
-                      onClick={() => handleToggleFavorite(venue)}
+                      onClick={() => toggleFavorite(venue)}
                       aria-label={isFav ? copy.favRemove : copy.favAdd}
                       title={isFav ? copy.favRemove : copy.favAdd}
                     >
@@ -525,7 +590,9 @@ function VenuesCatalogContent() {
                     {/* Price Level Badge Overlay */}
                     <div className="catalog-media-badges-bottom">
                       <span className="catalog-price-badge">
-                        {priceLevelLabel(venue.price_level)} · ~{venue.average_check} MDL
+                        {priceLevelLabel(venue.price_level)} · ~
+                        {formatBudgetAmount(venue.average_check, currency)}{" "}
+                        {siteCopy.discover.budgetCurrencies[currency]}
                       </span>
                     </div>
                   </div>
@@ -559,19 +626,27 @@ function VenuesCatalogContent() {
                     <p className="catalog-card-desc">{venueDesc}</p>
 
                     <div className="catalog-card-footer">
-                      <div className="catalog-card-address">
-                        <MapPinIcon />
-                        <span>{venueAddr || copy.addressFallback}</span>
-                      </div>
+                      {venueAddr ? (
+                        <div className="catalog-card-address">
+                          <MapPinIcon />
+                          <span>{venueAddr}</span>
+                        </div>
+                      ) : null}
 
                       <div className="catalog-card-actions">
-                        <Link
-                          href={venueBookingHref(venue.id)}
-                          className="btn btn--primary btn--md"
-                        >
-                          <span>{copy.bookAction}</span>
-                          <span aria-hidden="true">→</span>
-                        </Link>
+                        {bookable ? (
+                          <Link
+                            href={venueBookingHref(venue.id)}
+                            className="btn btn--primary btn--md"
+                          >
+                            <span>{copy.bookAction}</span>
+                            <span aria-hidden="true">→</span>
+                          </Link>
+                        ) : (
+                          <span className="catalog-card-soon">
+                            {t("venue.booking_soon_badge")}
+                          </span>
+                        )}
                         <Link
                           href={`/venues/${venue.id}`}
                           className="btn btn--secondary btn--md"

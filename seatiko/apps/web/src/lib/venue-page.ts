@@ -13,6 +13,20 @@ export function isVenueBookable(
   return tables.length > 0;
 }
 
+/**
+ * Catalog cards do not load tables. Until `GET /venues` sends `bookable` (№60) the catalog
+ * takes it from `GET /map/places` (`bookableIds`, venues with at least one table).
+ * Unknown (that request failed) keeps booking on: the venue page still shows "soon".
+ */
+export function isCatalogVenueBookable(
+  venue: Pick<Venue, "id" | "bookable" | "table_count">,
+  bookableIds: ReadonlySet<string> | null,
+): boolean {
+  if (typeof venue.bookable === "boolean") return venue.bookable && venue.table_count !== 0;
+  if (bookableIds) return bookableIds.has(venue.id);
+  return true;
+}
+
 const CYRILLIC = /[Ѐ-ӿ]/g;
 const LETTER = /\p{L}/gu;
 

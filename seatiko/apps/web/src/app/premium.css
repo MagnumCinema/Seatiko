@@ -10277,35 +10277,6 @@ html[data-theme="light"] .login-forgot-hint {
   padding: 36px 24px 60px;
 }
 
-.catalog-floating-toast {
-  position: fixed;
-  bottom: 28px;
-  right: 28px;
-  z-index: 9999;
-  padding: 12px 20px;
-  border-radius: 12px;
-  background: rgba(18, 46, 36, 0.96);
-  border: 1px solid rgba(52, 211, 153, 0.35);
-  color: #a7f3d0;
-  font-size: 0.88rem;
-  font-weight: 650;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
-  animation: slideToastUp 220ms ease;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-@keyframes slideToastUp {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 /* Hero Section */
 .catalog-hero {
   margin-bottom: 30px;
@@ -10425,18 +10396,23 @@ html[data-theme="light"] .login-forgot-hint {
 }
 
 
-/* Chips Bar */
-.catalog-chips-bar {
+/* Chips: toggles | cuisines, in a ScrollerFade so the row never ends mid-word */
+.catalog-chips-track {
+  align-items: center;
+  gap: 8px;
+}
+
+.catalog-chip-group {
   display: flex;
   align-items: center;
   gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
 }
 
-.catalog-chips-bar::-webkit-scrollbar {
-  display: none;
+.catalog-chip-divider {
+  align-self: stretch;
+  width: 1px;
+  margin: 6px 2px;
+  background: var(--site-border);
 }
 
 
@@ -10728,6 +10704,14 @@ html[data-theme="light"] .catalog-card-img-fallback span {
   border: 1px solid rgba(255, 255, 255, 0.15);
 }
 
+/* No online booking yet (no tables in Seatiko): same amber "soon" as /venues/[id] */
+.catalog-tables-badge.soon {
+  background: rgba(0, 0, 0, 0.68);
+  color: #f6d394;
+  border: 1px solid rgba(246, 211, 148, 0.4);
+  white-space: nowrap;
+}
+
 
 /* Favourite heart sits on the photo: same .btn icon, frosted dark disc in every theme */
 .catalog-card-fav-btn {
@@ -10896,6 +10880,29 @@ html[data-theme="light"] .catalog-card-img-fallback span {
 
 .catalog-card-actions .btn {
   flex: 1 1 auto;
+}
+
+/* In place of "Book a table" when the venue has no online booking: a status, not a button */
+.catalog-card-soon {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px dashed rgba(246, 211, 148, 0.45);
+  background: rgba(246, 211, 148, 0.08);
+  color: #f6d394;
+  font-size: 0.875rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+html[data-theme="light"] .catalog-card-soon {
+  background: #fbf4e6;
+  border-color: rgba(138, 101, 40, 0.35);
+  color: #7a5520;
 }
 
 
@@ -15511,13 +15518,6 @@ html[data-theme="light"] .site-header:not(.transparent) .site-mobile-drawer {
 
 
 @media (max-width: 640px) {
-  .catalog-floating-toast {
-    left: 14px;
-    right: 14px;
-    bottom: max(14px, env(safe-area-inset-bottom, 0px));
-    text-align: center;
-  }
-
   .catalog-card-body {
     padding: 16px;
   }
