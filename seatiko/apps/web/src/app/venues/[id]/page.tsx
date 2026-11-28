@@ -43,8 +43,8 @@ import {
   isVenueBookable,
   reviewTimeLabel,
   reviewsForLocale,
-  toggleFavoriteId,
 } from "@/lib/venue-page";
+import { useVenueFavorites } from "@/lib/use-venue-favorites";
 import {
   ApiError,
   fetchMe,
@@ -56,23 +56,14 @@ import {
   mediaUrl,
   pickLocale,
   priceLevelLabel,
-  updateMe,
   watchTable,
   type Table,
   type User,
   type Venue,
   type VenuePlaces,
 } from "@/lib/api";
-import {
-  addFavoriteVenue,
-  loadGuestLocalPrefs,
-  removeFavoriteVenue,
-  saveGuestLocalPrefs,
-} from "@/lib/guest-local-prefs";
 
 const TABLES_POLL_MS = 30_000;
-/** Favorites of a guest who is not signed in (same storage as the /venues catalog). */
-const GUEST_FAVORITES_ID = "guest-local";
 
 type LoadError = "not_found" | "load_failed";
 
@@ -122,9 +113,8 @@ export default function VenuePage() {
   const [myReservationIds, setMyReservationIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [favoriteIds, setFavoriteIds] = useState<readonly string[]>([]);
-  const [favoriteBusy, setFavoriteBusy] = useState(false);
-  const favorited = favoriteIds.includes(venueId);
+  const favorites = useVenueFavorites(setUser);
+  const favorited = favorites.has(venueId);
   const [pendingAuth, setPendingAuth] = useState<PendingAuth | null>(null);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const selectedTable = tables.find((table) => table.id === selectedTableId) ?? null;
@@ -175,11 +165,7 @@ export default function VenuePage() {
   function applyUser(u: User | null) {
     setUser(u);
     // Signed in: favorites live on the account (PATCH /me); otherwise in this browser only.
-    setFavoriteIds(
-      u
-        ? (u.favorite_venues ?? [])
-        : loadGuestLocalPrefs(GUEST_FAVORITES_ID).favorites.map((f) => f.venueId),
-    );
+    favorites.load(u);
     if (!u) {
       setMyReservationIds(new Set());
       return;
@@ -281,51 +267,12 @@ export default function VenuePage() {
   // A table is always selected, so the inspector opens on its day instead of an empty panel.
   const shownTable = selectedTable ?? defaultTable(tables, zones);
 
-  /** Keep a browser favorites list in step with the heart on this page. */
-  function syncLocalFavorite(storageId: string, adding: boolean) {
+  function toggleFavorite() {
     if (!venue) return;
-    const prefs = loadGuestLocalPrefs(storageId);
-    saveGuestLocalPrefs(
-      storageId,
-      adding
-        ? addFavoriteVenue(prefs, { venueId: venue.id, name: pickLocale(venue.name, locale) })
-        : removeFavoriteVenue(prefs, venue.id),
+    favorites.toggle(
+      { id: venue.id, name: pickLocale(venue.name, locale) },
+      { added: t("hero.fav_added"), removed: t("hero.fav_removed") },
     );
-  }
-
-  async function toggleFavorite(undo = false) {
-    if (!venue || favoriteBusy) return;
-    const previous = favoriteIds;
-    const next = toggleFavoriteId(previous, venue.id);
-    const adding = next.length > previous.length;
-    setFavoriteIds(next);
-    const announce = () => {
-      if (undo) return;
-      toast.show(
-        adding
-          ? { message: t("hero.fav_added"), tone: "success", duration: 2500 }
-          : { message: t("hero.fav_removed"), actionLabel: t("booking.undo"), onAction: () => void toggleFavorite(true) },
-      );
-    };
-    if (!user) {
-      syncLocalFavorite(GUEST_FAVORITES_ID, adding);
-      announce();
-      return;
-    }
-    setFavoriteBusy(true);
-    try {
-      const updated = await updateMe({ favorite_venues: next });
-      setUser(updated);
-      setFavoriteIds(updated.favorite_venues ?? next);
-      // /account shows its cached list (with names) first, so keep it in step.
-      syncLocalFavorite(updated.id, adding);
-      announce();
-    } catch {
-      setFavoriteIds(previous);
-      toast.show({ message: t("hero.fav_failed"), tone: "error" });
-    } finally {
-      setFavoriteBusy(false);
-    }
   }
 
   async function shareVenue() {
@@ -631,7 +578,7 @@ export default function VenuePage() {
                 label={favoriteLabel}
                 aria-pressed={favorited}
                 icon={<HeartIcon filled={favorited} />}
-                onClick={() => void toggleFavorite()}
+                onClick={toggleFavorite}
               />
               <IconButton
                 variant="secondary"
@@ -699,7 +646,7 @@ export default function VenuePage() {
                 label={favoriteLabel}
                 aria-pressed={favorited}
                 icon={<HeartIcon filled={favorited} />}
-                onClick={() => void toggleFavorite()}
+                onClick={toggleFavorite}
               />
               <IconButton
                 variant="secondary"

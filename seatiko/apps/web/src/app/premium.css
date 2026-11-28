@@ -416,7 +416,6 @@ html[data-theme="light"] {
 /* Fallback for legacy cta class */
 
 
-
 .site-header.transparent .site-prefs,
 .site-header.transparent .site-lang {
   border-left-color: rgba(255, 255, 255, 0.15);
@@ -587,12 +586,6 @@ html[data-theme="light"] {
   gap: 10px;
 }
 .landing-ctas-secondary .btn { flex: 1 1 auto; white-space: nowrap; }
-
-
-
-
-
-
 
 
 .hero-trust {
@@ -788,12 +781,6 @@ html[data-theme="light"] {
   font-size: 0.72rem;
   font-weight: 750;
 }
-
-
-
-
-
-
 
 
 .landing-features { padding-top: 40px; padding-bottom: 96px; max-width: 1280px; margin-left: auto; margin-right: auto; padding-left: max(24px, calc((100vw - 1280px) / 2)); padding-right: max(24px, calc((100vw - 1280px) / 2)); }
@@ -2372,10 +2359,6 @@ html[data-theme="light"] {
 /* Guest web demo — same visual language as the Android application */
 
 
-
-
-
-
 .fa-bottom-nav { background: rgba(255,253,248,.97); box-shadow: 0 -10px 30px rgba(28,57,46,.08); }
 .fa-bottom-nav button { color: #7c897f; }
 .fa-bottom-nav button.active { color: #1f6848; }
@@ -3733,14 +3716,11 @@ html[data-theme="light"] select option {
 }
 
 
-
-
 html[data-theme="light"] .floor-zone-tabs {
   background: #ffffff;
   border-color: rgba(33, 68, 54, 0.14);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
 }
-
 
 
 .floor-editor-actions {
@@ -3783,16 +3763,11 @@ html[data-theme="light"] .floor-zone-tabs {
 }
 
 
-
-
-
 html[data-theme="light"] .floor-actions-group {
   background: #ffffff;
   border-color: rgba(33, 68, 54, 0.14);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
 }
-
-
 
 
 .floor-pill-seats-icon {
@@ -6172,7 +6147,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
 .discover-budget {
   display: grid;
   gap: 0.75rem;
@@ -6388,9 +6362,6 @@ html[data-theme="light"] .owner-nav button.active {
   line-height: 1.2;
   white-space: nowrap;
 }
-
-
-
 
 
 .discover-stepper-nav {
@@ -6723,7 +6694,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
 .discover-chat-log {
   display: flex;
   flex-direction: column;
@@ -6972,7 +6942,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
 .discover-filter-chip.soft {
   cursor: default;
   border-style: dashed;
@@ -7114,7 +7083,6 @@ html[data-theme="light"] .owner-nav button.active {
   font-weight: 600;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
-
 
 
 /* Guest Profile Root */
@@ -7481,9 +7449,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
-
-
 .guest-tab-count {
   display: inline-flex;
   align-items: center;
@@ -7642,8 +7607,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
-
 .guest-subtab-badge {
   display: inline-flex;
   align-items: center;
@@ -7699,7 +7662,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
 /* History Card & Rebook */
 .guest-history-card {
   opacity: 0.92;
@@ -7738,7 +7700,6 @@ html[data-theme="light"] .owner-nav button.active {
   flex-wrap: wrap;
   margin-top: 2px;
 }
-
 
 
 /* Empty State */
@@ -7888,8 +7849,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
-
 .guest-field-hint {
   font-size: 0.75rem;
   color: var(--site-muted);
@@ -7968,15 +7927,9 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
 .guest-fav-heart-btn {
   flex-shrink: 0;
 }
-
-
-
-
-
 
 
 .guest-favorite-badges {
@@ -8095,10 +8048,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
-
-
-
 .guest-age-status-badge {
   padding: 5px 12px;
   border-radius: 999px;
@@ -8114,7 +8063,6 @@ html[data-theme="light"] .owner-nav button.active {
   background: rgba(239, 68, 68, 0.05);
   margin-top: 10px;
 }
-
 
 
 /* Guest Email Input Group */
@@ -8332,7 +8280,6 @@ html[data-theme="light"] .owner-nav button.active {
   color: var(--site-muted);
   margin: 2px 0 0;
 }
-
 
 
 .guest-modal-body {
@@ -8677,7 +8624,6 @@ html[data-theme="light"] .owner-nav button.active {
 /* Outline Buttons */
 
 
-
 /* Top-Right Booking Meta & Cancel Trigger */
 .guest-booking-top-meta {
   display: flex;
@@ -8685,11 +8631,6 @@ html[data-theme="light"] .owner-nav button.active {
   align-items: flex-end;
   gap: 8px;
 }
-
-
-
-
-
 
 
 /* Danger Button for Modals */
@@ -8785,8 +8726,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
-
 .guest-history-footer-bar {
   display: flex;
   align-items: center;
@@ -8803,8 +8742,6 @@ html[data-theme="light"] .owner-nav button.active {
   font-size: 0.80rem;
   color: var(--site-muted);
 }
-
-
 
 
 .guest-modal-icon-badge.guest-modal-icon-danger {
@@ -8871,8 +8808,6 @@ html[data-theme="light"] .owner-nav button.active {
   margin-top: 6px;
   flex-wrap: wrap;
 }
-
-
 
 
 /* Avatar Modal Details */
@@ -9004,7 +8939,6 @@ html[data-theme="light"] .owner-nav button.active {
 }
 
 
-
 .guest-avatar-task-notice {
   padding: 12px 14px;
   border-radius: 11px;
@@ -9078,30 +9012,16 @@ html[data-theme="light"] .guest-favorite-card.is-unfavorited {
 }
 
 
-
-
-
-
-
-
-
 html[data-theme="light"] .guest-stat-box.active {
   background: rgba(36, 96, 70, 0.08);
   border-color: #246046;
 }
 
 
-
 html[data-theme="light"] .guest-tab-count {
   background: #ffffff;
   color: #173f31;
 }
-
-
-
-
-
-
 
 
 html[data-theme="light"] .guest-cancel-confirm-box {
@@ -9116,7 +9036,6 @@ html[data-theme="light"] .guest-cancel-prompt {
 html[data-theme="light"] .guest-readonly-input {
   background: #f2f5f2 !important;
 }
-
 
 
 html[data-theme="light"] .guest-security-card {
@@ -9188,7 +9107,6 @@ html[data-theme="light"] .guest-history-count-badge {
 }
 
 
-
 html[data-theme="light"] .guest-history-footer-bar {
   background: #fbfdfb;
   border-color: rgba(26, 36, 32, 0.1);
@@ -9199,7 +9117,6 @@ html[data-theme="light"] .guest-modal-icon-badge.guest-modal-icon-danger {
   border-color: rgba(239, 68, 68, 0.25);
   color: #dc2626;
 }
-
 
 
 html[data-theme="light"] .guest-avatar-edit-badge {
@@ -9317,10 +9234,6 @@ html[data-theme="light"] .guest-avatar-task-tag {
 /* Guided Discovery Banner (Compact Assistant Strip) */
 
 
-
-
-
-
 /* Toolbar & Live Search */
 
 /* Filter Pills */
@@ -9331,8 +9244,6 @@ html[data-theme="light"] .guest-avatar-task-tag {
 }
 
 /* Meta Bar & View Switcher */
-
-
 
 
 /* Venue Cards Grid - 3 Columns on Desktop */
@@ -9362,9 +9273,6 @@ html[data-theme="light"] .guest-avatar-task-tag {
 /* Quick Time Slots */
 
 /* Card Action Footer */
-
-
-
 
 
 /* Horizontal List View Mode */
@@ -9523,7 +9431,6 @@ html[data-theme="light"] .guest-avatar-task-tag {
    ========================================================================== */
 
 
-
 html[data-theme="light"] .rating-star {
   color: #b87b28;
 }
@@ -9531,10 +9438,6 @@ html[data-theme="light"] .rating-star {
 html[data-theme="light"] .rating-count {
   color: #6d867b;
 }
-
-
-
-
 
 
 /* =====================================================================
@@ -9749,9 +9652,6 @@ html[data-theme="light"] .rating-count {
 }
 
 
-
-
-
 .auth-social-btn.google svg,
 .auth-social-btn.apple svg {
   flex-shrink: 0;
@@ -9939,7 +9839,6 @@ html[data-theme="light"] .rating-count {
 }
 
 
-
 /* Form Fields */
 .login-card .field label {
   color: var(--auth-card-muted);
@@ -9969,13 +9868,7 @@ html[data-theme="light"] .rating-count {
 /* Submit Action Button - Calm Matte Gold */
 
 
-
 /* Restaurant Register Secondary Button */
-
-
-
-
-
 
 
 /* Demo Fast-Fill Chip */
@@ -10064,9 +9957,6 @@ html[data-theme="light"] .rating-count {
 }
 
 
-
-
-
 html[data-theme="light"] .login-sub-actions {
   border-top-color: rgba(26, 36, 32, 0.1);
 }
@@ -10076,15 +9966,12 @@ html[data-theme="light"] .login-sub-prompt {
 }
 
 
-
 @media (max-width: 480px) {
   .login-sub-actions {
     grid-template-columns: 1fr;
     gap: 14px;
   }
 }
-
-
 
 
 /* Error Alert */
@@ -10190,9 +10077,6 @@ html[data-theme="light"] .login-header-badge {
 }
 
 
-
-
-
 html[data-theme="light"] .login-demo-details {
   background: #f7faf7;
   border-color: rgba(26, 36, 32, 0.1);
@@ -10215,7 +10099,6 @@ html[data-theme="light"] .guest-mode-tab.active {
 }
 
 
-
 html[data-theme="light"] .auth-social-notice {
   background: rgba(36, 96, 70, 0.08);
   border-color: rgba(36, 96, 70, 0.22);
@@ -10233,7 +10116,6 @@ html[data-theme="light"] .login-session-badge {
   color: #173f31;
   border-color: rgba(36, 96, 70, 0.25);
 }
-
 
 
 html[data-theme="light"] .login-forgot-hint {
@@ -10269,70 +10151,9 @@ html[data-theme="light"] .login-forgot-hint {
     var(--site-bg);
 }
 
-.catalog-main {
-  flex: 1;
-  max-width: 1240px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 36px 24px 60px;
-}
-
-.catalog-floating-toast {
-  position: fixed;
-  bottom: 28px;
-  right: 28px;
-  z-index: 9999;
-  padding: 12px 20px;
-  border-radius: 12px;
-  background: rgba(18, 46, 36, 0.96);
-  border: 1px solid rgba(52, 211, 153, 0.35);
-  color: #a7f3d0;
-  font-size: 0.88rem;
-  font-weight: 650;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
-  animation: slideToastUp 220ms ease;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-@keyframes slideToastUp {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 
 /* Hero Section */
-.catalog-hero {
-  margin-bottom: 30px;
-}
 
-.catalog-hero-topline {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-}
-
-.catalog-city-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 750;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  background: rgba(233, 185, 110, 0.12);
-  color: var(--site-accent);
-  border: 1px solid color-mix(in srgb, var(--site-accent) 24%, transparent);
-}
 
 .catalog-search-row {
   display: flex;
@@ -10359,30 +10180,9 @@ html[data-theme="light"] .login-forgot-hint {
   }
   }
 
-.catalog-title {
-  font-family: var(--font-display), Georgia, serif;
-  font-size: 2.35rem;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  margin: 0 0 10px;
-  color: var(--site-fg);
-}
-
-.catalog-lead {
-  font-size: 0.98rem;
-  line-height: 1.55;
-  color: var(--site-muted);
-  margin: 0;
-  max-width: 680px;
-}
 
 /* Toolbar */
-.catalog-toolbar {
-  margin-bottom: 32px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
+
 
 .catalog-search-wrap {
   position: relative;
@@ -10425,478 +10225,37 @@ html[data-theme="light"] .login-forgot-hint {
 }
 
 
-/* Chips Bar */
-.catalog-chips-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
-
-.catalog-chips-bar::-webkit-scrollbar {
-  display: none;
-}
+/* Chips: toggles | cuisines, in a ScrollerFade so the row never ends mid-word */
 
 
 /* Meta Bar */
-.catalog-meta-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 12px 18px;
-  border-radius: 13px;
-  background: rgba(0, 0, 0, 0.14);
-  border: 1px solid var(--site-border);
-}
-
-.catalog-count-label {
-  font-size: 0.86rem;
-  color: var(--site-muted);
-}
-
-.catalog-count-label strong {
-  color: var(--site-fg);
-  font-weight: 750;
-}
-
-.catalog-meta-actions {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.catalog-sort-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.82rem;
-  color: var(--site-muted);
-}
-
-.catalog-sort-wrap select {
-  height: 36px;
-  padding: 0 34px 0 12px;
-  border-radius: 9px;
-  border: 1px solid var(--site-border);
-  appearance: none;
-  -webkit-appearance: none;
-  background-color: var(--input-bg);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239aa89a' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  color: var(--input-fg);
-  font-size: 0.82rem;
-  font-family: inherit;
-  cursor: pointer;
-  outline: none;
-}
-
-.catalog-sort-wrap select:focus {
-  border-color: var(--site-accent);
-}
-
-@media (max-width: 640px) {
-  .catalog-meta-actions {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .catalog-sort-wrap {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .catalog-sort-wrap label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-
-  .catalog-sort-wrap select,
-  .catalog-sort-wrap .select-menu {
-    flex: 1;
-    min-width: 0;
-    width: 100%;
-    text-overflow: ellipsis;
-  }
-}
 
 
 /* Loading & Empty States */
-.catalog-loading-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 340px;
-  gap: 14px;
-  color: var(--site-muted);
-}
 
-.catalog-empty-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 56px 24px;
-  border-radius: 20px;
-  border: 1px solid var(--site-border);
-  background: var(--auth-card-bg);
-  gap: 12px;
-  margin: 20px 0;
-}
-
-.catalog-empty-icon {
-  font-size: 2.8rem;
-  margin-bottom: 4px;
-}
-
-.catalog-empty-card h3 {
-  font-family: var(--font-display), Georgia, serif;
-  font-size: 1.45rem;
-  font-weight: 600;
-  margin: 0;
-  color: var(--site-fg);
-}
-
-.catalog-empty-card p {
-  font-size: 0.9rem;
-  color: var(--site-muted);
-  max-width: 440px;
-  margin: 0 0 12px;
-  line-height: 1.5;
-}
 
 /* Venues Grid */
-.catalog-venues-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(350px, 100%), 1fr));
-  gap: 24px;
-}
+
 
 /* List View Override */
-.catalog-venues-grid.list-view {
-  grid-template-columns: 1fr;
-  gap: 18px;
-}
+
 
 /* Venue Catalog Card */
-.catalog-card {
-  display: flex;
-  flex-direction: column;
-  border-radius: 20px;
-  border: 1px solid var(--site-border);
-  background: var(--auth-card-bg);
-  overflow: hidden;
-  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.2);
-  transition: transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease;
-  position: relative;
-}
 
-.catalog-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.32);
-  border-color: color-mix(in srgb, var(--site-accent) 35%, var(--site-border));
-}
-
-.catalog-venues-grid.list-view .catalog-card {
-  flex-direction: row;
-  align-items: stretch;
-  min-height: 200px;
-}
 
 /* Card Media */
-.catalog-card-media {
-  position: relative;
-  width: 100%;
-  height: 215px;
-  overflow: hidden;
-  background: #141c16;
-}
 
-.catalog-venues-grid.list-view .catalog-card-media {
-  width: 290px;
-  min-width: 290px;
-  height: auto;
-}
 
-.catalog-card-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: transform 380ms ease;
-}
-
-.catalog-card:hover .catalog-card-img {
-  transform: scale(1.05);
-}
-
-.catalog-card-img-fallback {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--site-accent) 22%, transparent), transparent 60%),
-    linear-gradient(135deg, #1b2a21, #101712);
-}
-
-.catalog-card-img-fallback span {
-  font-family: var(--font-display), Georgia, serif;
-  font-size: 3.4rem;
-  font-weight: 600;
-  color: color-mix(in srgb, var(--site-accent) 70%, #ffffff);
-  opacity: 0.85;
-}
-
-html[data-theme="light"] .catalog-card-img-fallback {
-  background:
-    radial-gradient(circle at 30% 20%, rgba(36, 96, 70, 0.18), transparent 60%),
-    linear-gradient(135deg, #e7efe9, #d5e2d9);
-}
-
-html[data-theme="light"] .catalog-card-img-fallback span {
-  color: #1e5240;
-}
-
-.catalog-media-badges-top {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  z-index: 2;
-}
-
-.catalog-status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 750;
-  background: rgba(0, 0, 0, 0.68);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: #fff;
-}
-
-.catalog-status-badge.closed {
-  color: #9aa89a;
-}
-
-.catalog-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 6px #34d399;
-}
-
-.catalog-status-badge.closed .catalog-dot {
-  background: #9aa89a;
-  box-shadow: none;
-}
-
-.catalog-tables-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 750;
-  background: rgba(18, 46, 36, 0.88);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: #a7f3d0;
-  border: 1px solid rgba(52, 211, 153, 0.35);
-}
-
-.catalog-tables-badge.full {
-  background: rgba(0, 0, 0, 0.68);
-  color: #9aa89a;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-}
+/* No online booking yet (no tables in Seatiko): same amber "soon" as /venues/[id] */
 
 
 /* Favourite heart sits on the photo: same .btn icon, frosted dark disc in every theme */
-.catalog-card-fav-btn {
-  --btn-secondary-bg: rgba(0, 0, 0, 0.58);
-  --btn-secondary-bg-hover: rgba(0, 0, 0, 0.78);
-  --btn-secondary-fg: #ffffff;
-  --btn-secondary-border: rgba(255, 255, 255, 0.24);
-  --btn-secondary-border-hover: rgba(255, 255, 255, 0.5);
-  --btn-focus-ring: #f6d394;
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 2;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
 
-.catalog-card .catalog-card-fav-btn.btn {
-  font-size: 1.1rem;
-}
-
-.catalog-card-fav-btn.is-on {
-  --btn-secondary-fg: #f87171;
-  --btn-secondary-bg: rgba(60, 10, 10, 0.62);
-  --btn-secondary-border: rgba(248, 113, 113, 0.75);
-  --btn-secondary-border-hover: #f87171;
-}
-
-.catalog-media-badges-bottom {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  z-index: 2;
-}
-
-.catalog-price-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 7px;
-  font-size: 0.72rem;
-  font-weight: 750;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: #e9b96e;
-}
 
 /* Card Body */
-.catalog-card-body {
-  padding: 22px 22px 20px;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-}
 
-.catalog-venues-grid.list-view .catalog-card-body {
-  justify-content: space-between;
-}
 
-.catalog-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
-.catalog-card-title {
-  font-family: var(--font-display), Georgia, serif;
-  font-size: 1.35rem;
-  font-weight: 600;
-  margin: 0;
-  line-height: 1.25;
-  letter-spacing: -0.015em;
-}
-
-.catalog-card-title a {
-  color: var(--site-fg);
-  text-decoration: none;
-  transition: color 150ms ease;
-}
-
-.catalog-card-title a:hover {
-  color: var(--site-accent);
-}
-
-.catalog-card-rating {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.86rem;
-  font-weight: 750;
-  color: #f59e0b;
-  flex-shrink: 0;
-}
-
-.catalog-rating-count {
-  font-size: 0.76rem;
-  color: var(--site-muted);
-  font-weight: 600;
-}
-
-.catalog-card-cuisines {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-
-.catalog-cuisine-tag {
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 0.69rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--site-muted);
-}
-
-.catalog-card-desc {
-  font-size: 0.86rem;
-  line-height: 1.5;
-  min-height: 2.9em;
-  color: var(--site-muted);
-  margin: 0 0 14px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.catalog-card-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-top: auto;
-}
-
-.catalog-card-address {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 0.78rem;
-  color: var(--site-muted);
-}
-
-.catalog-card-address span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.catalog-card-address svg {
-  color: var(--site-accent);
-  flex-shrink: 0;
-}
-
-.catalog-card-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.catalog-card-actions .btn {
-  flex: 1 1 auto;
-}
+/* In place of "Book a table" when the venue has no online booking: a status, not a button */
 
 
 /* Light Theme Overrides for Catalog */
@@ -10907,46 +10266,6 @@ html[data-theme="light"] .catalog-page {
     var(--site-bg);
 }
 
-html[data-theme="light"] .catalog-card,
-html[data-theme="light"] .catalog-empty-card {
-  background: #ffffff;
-  border-color: rgba(26, 36, 32, 0.12);
-  box-shadow: 0 14px 38px rgba(36, 96, 70, 0.08);
-}
-
-html[data-theme="light"] .catalog-meta-bar {
-  background: #eef3ee;
-  border-color: rgba(26, 36, 32, 0.1);
-}
-
-
-html[data-theme="light"] .catalog-cuisine-tag {
-  background: rgba(36, 96, 70, 0.08);
-  color: #1e5240;
-}
-
-
-@media (max-width: 840px) {
-  .catalog-main {
-    padding: 24px 16px 44px;
-  }
-  .catalog-title {
-    font-size: 1.85rem;
-  }
-  .catalog-venues-grid.list-view .catalog-card {
-    flex-direction: column;
-  }
-  .catalog-venues-grid.list-view .catalog-card-media {
-    width: 100%;
-    height: 190px;
-  }
-}
-
-@media (max-width: 380px) {
-  .catalog-card-actions {
-    flex-direction: column;
-  }
-}
 
 /* ==========================================================================
    ENHANCED BOOKING, ANTI-SPAM GUARD & CUSTOM EVENT CELEBRATIONS
@@ -12184,7 +11503,6 @@ html[data-theme="light"] .venue-review-avatar {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 12px;
 }
-
 
 
 /* Sheen sweep on hover (bright on the gold button, soft gold on the outline) */
@@ -15153,9 +14471,9 @@ html {
 :where(
   .landing-hero h1,
   .business-hero-copy h1,
+  .cat-title,
   .section-heading h2,
   .venue-section-head h2,
-  .catalog-title,
   .qb-hero h1,
   .discover-hero h1,
   .menu-hero-copy h1
@@ -15166,7 +14484,7 @@ html {
 :where(
   .landing-lead,
   .business-hero-copy > p,
-  .catalog-lead,
+  .cat-lead,
   .qb-lead,
   .discover-hero p
 ) {
@@ -15511,16 +14829,7 @@ html[data-theme="light"] .site-header:not(.transparent) .site-mobile-drawer {
 
 
 @media (max-width: 640px) {
-  .catalog-floating-toast {
-    left: 14px;
-    right: 14px;
-    bottom: max(14px, env(safe-area-inset-bottom, 0px));
-    text-align: center;
-  }
-
-  .catalog-card-body {
-    padding: 16px;
-  }
+  
 
   .discover-stepper {
     padding: 1.15rem 1rem;
@@ -15686,19 +14995,6 @@ html[data-theme="light"] .site-header:not(.transparent) .site-mobile-drawer {
   }
 }
 
-
-
-@media (max-width: 420px) {
-  .catalog-card-actions {
-    flex-direction: column;
-  }
-
-  .catalog-card-actions .btn {
-    width: 100%;
-  }
-
-  }
-
 /* Unified Site Container & Flush Navbar-to-Section Alignment */
 :root {
   --site-container-max: 1240px;
@@ -15721,7 +15017,7 @@ html[data-theme="light"] .site-header:not(.transparent) .site-mobile-drawer {
   .site-header-inner,
   .landing-map-section,
   .landing-features,
-  .catalog-main,
+  .cat-main,
   .venue-page-wrap,
   .discover-main,
   .business-benefits,

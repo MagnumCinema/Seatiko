@@ -6,6 +6,8 @@ import { BASE, launch, newPage } from "./lib.mjs";
 
 const WIDTHS = (process.env.WRAP_WIDTHS || "360,390,768,1024,1280,1440").split(",").map(Number);
 const LOCALES = (process.env.WRAP_LOCALES || "ru,en,ro").split(",");
+/** Which pages to check: home, venue (/venues/[id] with its popups), catalog (/venues). */
+const PAGES = new Set((process.env.WRAP_PAGES || "home,venue,catalog").split(","));
 const BOOKABLE = process.env.E2E_VENUE || "venue-12";
 const WITH_OCCUPIED = process.env.E2E_VENUE_OCCUPIED || "venue-1";
 const NO_TABLES = process.env.E2E_VENUE_EMPTY || "venue-9";
@@ -53,6 +55,13 @@ const ONE_LINE = [
   ".vmap-badge",
   ".vmap-selected-status span",
   ".vloc-hours span",
+  // /venues catalog: eyebrow, the status pill on the photo, rating, count, filter sheet labels.
+  ".cat-eyebrow",
+  ".cat-pill",
+  ".cat-card-rating",
+  ".cat-count",
+  ".cat-sheet-label",
+  ".cat-card-soon",
 ].join(",");
 
 function collect() {
@@ -135,6 +144,37 @@ for (const locale of LOCALES) {
     const page = await newPage(browser, { locale, width, height: width < 720 ? 844 : 900, pickerMode: "cards" });
     const at = (name) => `${locale} ${width}px ${name}`;
     try {
+      if (PAGES.has("catalog")) {
+        const views = () => page.locator(".cat-view:visible .cat-view-btn");
+        await open(page, "/venues", ".cat-card:not(.is-skeleton)");
+        await check(page, at("/venues catalog"), report);
+        await page.locator('.cat-card:visible .cat-card-quick').first().click();
+        await page.locator(".mshell.booking-modal").waitFor({ timeout: 15_000 });
+        await check(page, at("/venues quick booking popup"), report);
+        await closeModal(page);
+        const chips = page.locator(".cat-chips:visible .chip");
+        await chips.nth(1).click();
+        await chips.nth(4).click();
+        await chips.nth(6).click();
+        await check(page, at("/venues free tables + 2 cuisines"), report);
+        await views().nth(1).click();
+        await check(page, at("/venues list view"), report);
+        await views().nth(2).click();
+        await page.locator(".cat-map .vmap-canvas").waitFor({ timeout: 20_000 });
+        await check(page, at("/venues map view"), report);
+        await views().nth(0).click();
+        if (width <= 720) {
+          await page.locator(".cat-filters-btn").click();
+          await page.locator(".mshell.cat-sheet").waitFor();
+          await check(page, at("/venues filter sheet"), report);
+          await closeModal(page);
+        }
+        await open(page, "/venues?q=zzzzqqq", ".cat-empty");
+        await check(page, at("/venues nothing found"), report);
+        await open(page, "/venues?cuisine=wine", '.cat-card[data-bookable="false"]');
+        await check(page, at("/venues no-tables card"), report);
+      }
+      if (!PAGES.has("home") && !PAGES.has("venue")) throw null;
       await open(page, "/", ".site-header");
       await check(page, at("/"), report);
       await page.locator(".footer-legal-btn").first().click();
@@ -181,6 +221,10 @@ for (const locale of LOCALES) {
       await open(page, `/venues/${NO_TABLES}`, ".venue-booking-soon");
       await check(page, at("/venues (no tables)"), report);
     } catch (error) {
+      if (error === null) {
+        await page.context().close();
+        continue;
+      }
       report.push({ state: at("ERROR"), error: String(error?.message ?? error) });
       console.log(`! ${at("error")}: ${String(error?.message ?? error).split("\n")[0]}`);
     }
