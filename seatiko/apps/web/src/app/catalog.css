@@ -1,0 +1,825 @@
+/* ==========================================================================
+   /venues catalog (app/venues/page.tsx, components/catalog/*)
+   Compact hero, two-row toolbar (search · city · price · sort / chips), cards
+   with one status pill + heart on the photo and a 4-row body, skeletons,
+   "Show more", and the home map as a third view. Dark default, light below.
+   Phone (≤ 720px): search + "Filters" sheet, chips + icon view switch.
+   ========================================================================== */
+
+.cat-main {
+  --cat-card-bg: #151c17;
+  --cat-gold: #e9b96e;
+  --cat-open: #5fcf90;
+  --cat-skel: rgba(255, 255, 255, 0.06);
+  --cat-skel-hi: rgba(255, 255, 255, 0.11);
+  --cat-shadow: 0 18px 44px rgba(0, 0, 0, 0.32);
+
+  /* Width and side gutters come from the shared page container rule (premium.css). */
+  flex: 1;
+  padding-block: 32px 64px;
+}
+
+html[data-theme="light"] .cat-main {
+  --cat-card-bg: #fffdf8;
+  --cat-gold: #9b602e;
+  --cat-open: #17744f;
+  --cat-skel: rgba(23, 63, 49, 0.07);
+  --cat-skel-hi: rgba(23, 63, 49, 0.12);
+  --cat-shadow: 0 18px 44px rgba(20, 46, 36, 0.1);
+}
+
+/* —— Hero: eyebrow, title, one-line lead · taste match + view switch —— */
+
+.cat-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+
+.cat-hero-text {
+  min-width: 0;
+}
+
+.cat-eyebrow {
+  margin: 0 0 6px;
+  color: var(--cat-gold);
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.cat-title {
+  margin: 0 0 6px;
+  color: var(--site-fg);
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 2.35rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+}
+
+.cat-lead {
+  margin: 0;
+  color: var(--site-muted);
+  font-size: 0.98rem;
+  line-height: 1.5;
+}
+
+.cat-hero-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.cat-hero-actions .btn {
+  white-space: nowrap;
+}
+
+/* —— View switch: Grid | List | Map (labels on desktop, icons on phones) —— */
+
+.cat-view {
+  flex-shrink: 0;
+}
+
+.cat-view .cat-view-btn {
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* —— Toolbar —— */
+
+.cat-toolbar {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--site-border);
+  border-radius: 22px;
+  background: var(--cat-card-bg);
+  box-shadow: var(--cat-shadow);
+}
+
+.cat-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cat-search {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.cat-search > svg {
+  position: absolute;
+  inset-inline-start: 15px;
+  color: var(--site-muted);
+  pointer-events: none;
+}
+
+.cat-search input {
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  padding: 0 46px 0 44px;
+  border: 1px solid var(--input-border, var(--site-border));
+  border-radius: 14px;
+  background: var(--input-bg, var(--site-surface));
+  color: var(--site-fg);
+  font: inherit;
+  font-size: 0.95rem;
+  transition: border-color 160ms, box-shadow 160ms;
+}
+
+.cat-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.cat-search input::placeholder {
+  color: var(--site-muted);
+  opacity: 0.9;
+}
+
+.cat-search input:focus {
+  outline: none;
+  border-color: var(--site-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--site-accent) 22%, transparent);
+}
+
+.cat-search .cat-search-clear {
+  position: absolute;
+  inset-inline-end: 6px;
+}
+
+.cat-select {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.cat-select .select-menu-trigger {
+  min-height: 48px;
+  border-radius: 14px;
+  white-space: nowrap;
+}
+
+.cat-filters-btn.btn {
+  flex-shrink: 0;
+  min-height: 48px;
+  min-block-size: 48px;
+  border-radius: 14px;
+  white-space: nowrap;
+}
+
+.cat-filters-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--site-accent);
+  color: var(--site-bg);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.cat-toolbar-row.is-chips > .cat-chips {
+  flex: 1 1 auto;
+}
+
+.cat-chips-track {
+  align-items: center;
+  gap: 8px;
+}
+
+.cat-chip-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cat-chip-divider {
+  align-self: stretch;
+  width: 1px;
+  margin: 6px 2px;
+  background: var(--site-border);
+}
+
+.cat-count-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 4px 12px;
+}
+
+.cat-count {
+  margin: 0;
+  color: var(--site-muted);
+  font-size: 0.88rem;
+}
+
+/* —— Cards —— */
+
+.cat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 20px;
+}
+
+.cat-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--site-border);
+  border-radius: 20px;
+  background: var(--cat-card-bg);
+  box-shadow: var(--cat-shadow);
+  transition: border-color 160ms, transform 160ms, box-shadow 160ms;
+}
+
+.cat-card:not(.is-skeleton):hover {
+  border-color: color-mix(in srgb, var(--cat-gold) 55%, transparent);
+  transform: translateY(-2px);
+}
+
+.cat-card:has(.cat-card-link:focus-visible) {
+  outline: 2.5px solid var(--btn-focus-ring, var(--cat-gold));
+  outline-offset: 2px;
+}
+
+.cat-card-media {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--cat-skel);
+}
+
+.cat-card-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 300ms ease;
+}
+
+.cat-card:hover .cat-card-img {
+  transform: scale(1.03);
+}
+
+.cat-card-img.is-fallback {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #1f6848, #10261e);
+  color: rgba(255, 255, 255, 0.85);
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 3rem;
+}
+
+/* One status pill top-left; it never runs under the heart. */
+.cat-pill {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 72px);
+  padding: 5px 11px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(8, 12, 10, 0.72);
+  color: #e7e3da;
+  font-size: 0.75rem;
+  font-weight: 750;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.cat-pill i {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.cat-pill.is-free {
+  border-color: rgba(95, 207, 144, 0.4);
+  background: rgba(16, 52, 36, 0.86);
+  color: #a7f3d0;
+}
+
+.cat-pill.is-full i {
+  opacity: 0.6;
+}
+
+.cat-pill.is-soon {
+  border-color: rgba(246, 211, 148, 0.45);
+  color: #f6d394;
+}
+
+/* Heart: the shared icon button on a frosted dark disc in every theme. */
+.btn.cat-fav {
+  --btn-secondary-bg: rgba(0, 0, 0, 0.55);
+  --btn-secondary-bg-hover: rgba(0, 0, 0, 0.75);
+  --btn-secondary-fg: #ffffff;
+  --btn-secondary-border: rgba(255, 255, 255, 0.24);
+  --btn-secondary-border-hover: rgba(255, 255, 255, 0.5);
+  --btn-focus-ring: #f6d394;
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.btn.cat-fav svg {
+  width: 17px;
+  height: 17px;
+}
+
+.btn.cat-fav.is-on {
+  --btn-secondary-bg: #c2413b;
+  --btn-secondary-bg-hover: #a83632;
+  --btn-secondary-border: rgba(255, 255, 255, 0.35);
+  --btn-secondary-fg: #ffffff;
+}
+
+.cat-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 18px 16px;
+}
+
+.cat-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cat-card-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--site-fg);
+  font-size: 1.14rem;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cat-card-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.cat-card-link:focus-visible {
+  outline: none;
+}
+
+/* The whole card opens the venue page; the heart and the action sit above this layer. */
+.cat-card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.cat-card-rating {
+  flex-shrink: 0;
+  color: var(--cat-gold);
+  font-size: 0.9rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.cat-card-meta {
+  margin: 0;
+  overflow: hidden;
+  color: var(--site-muted);
+  font-size: 0.86rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cat-card-meta > span + span::before {
+  content: "·";
+  margin: 0 6px;
+  color: var(--site-muted);
+  font-weight: 400;
+}
+
+.cat-card-meta .is-open {
+  color: var(--cat-open);
+  font-weight: 750;
+}
+
+.cat-card-meta .is-closed {
+  font-weight: 700;
+}
+
+.cat-card-meta .cat-card-meta-free {
+  display: none;
+}
+
+.cat-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--site-border);
+}
+
+.cat-card-addr {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--site-muted);
+  font-size: 0.84rem;
+}
+
+.cat-card-addr svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--cat-gold);
+}
+
+.cat-card-addr span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.btn.cat-card-cta {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* List: photo on the left, the same rows on the right. */
+.cat-grid.is-list {
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.cat-grid.is-list .cat-card {
+  flex-direction: row;
+}
+
+.cat-grid.is-list .cat-card-media {
+  flex: 0 0 260px;
+  aspect-ratio: auto;
+  min-height: 160px;
+}
+
+.cat-grid.is-list .cat-card-body {
+  justify-content: center;
+  padding: 18px 22px;
+}
+
+.cat-grid.is-list .cat-card-foot {
+  margin-top: 10px;
+}
+
+/* —— Skeletons —— */
+
+.cat-skel {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(100deg, var(--cat-skel) 30%, var(--cat-skel-hi) 50%, var(--cat-skel) 70%);
+  background-size: 300% 100%;
+  animation: cat-shimmer 1.4s ease-in-out infinite;
+}
+
+.cat-skel-photo {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.cat-skel-title {
+  width: 62%;
+  height: 18px;
+  margin-bottom: 6px;
+}
+
+.cat-skel-meta {
+  width: 84%;
+  height: 12px;
+}
+
+.cat-skel-foot {
+  width: 100%;
+  height: 34px;
+  margin-top: 16px;
+}
+
+.cat-map-skeleton {
+  height: 620px;
+  border-radius: 24px;
+}
+
+@keyframes cat-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* —— Empty / error, show more, map —— */
+
+.cat-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 44px 24px;
+  border: 1px dashed var(--site-border);
+  border-radius: 22px;
+  background: var(--cat-card-bg);
+  text-align: center;
+}
+
+.cat-empty h3 {
+  margin: 0;
+  color: var(--site-fg);
+  font-size: 1.25rem;
+}
+
+.cat-empty p {
+  max-width: 52ch;
+  margin: 0;
+  color: var(--site-muted);
+  line-height: 1.5;
+}
+
+.cat-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.cat-empty-actions .btn {
+  white-space: nowrap;
+}
+
+.cat-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 26px;
+}
+
+.cat-more .btn {
+  white-space: nowrap;
+}
+
+.cat-map .vmap {
+  box-shadow: var(--cat-shadow);
+}
+
+/* —— Phone filter sheet —— */
+
+.cat-sheet .mshell-body {
+  display: grid;
+  gap: 18px;
+}
+
+.cat-sheet-label {
+  margin: 0 0 8px;
+  color: var(--site-muted);
+  font-size: 0.8rem;
+  font-weight: 750;
+}
+
+.cat-sheet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cat-sheet .mshell-foot-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+}
+
+.cat-sheet .mshell-foot-actions .btn {
+  white-space: nowrap;
+}
+
+/* —— Desktop / phone split —— */
+
+@media (min-width: 721px) {
+  .cat-main .is-phone {
+    display: none;
+  }
+}
+
+@media (max-width: 1024px) {
+  .cat-lead {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .cat-hero {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+}
+
+@media (max-width: 720px) {
+  .cat-main {
+    padding-block: 18px 44px;
+  }
+
+  .cat-main .is-desktop {
+    display: none;
+  }
+
+  .cat-hero {
+    margin-bottom: 12px;
+  }
+
+  .cat-hero-actions {
+    display: none;
+  }
+
+  .cat-title {
+    font-size: 1.85rem;
+  }
+
+  .cat-toolbar {
+    gap: 10px;
+    padding: 10px;
+    border-radius: 18px;
+  }
+
+  .cat-toolbar-row {
+    gap: 8px;
+  }
+
+  .cat-search input {
+    height: 44px;
+    font-size: 16px; /* no iOS zoom on focus */
+  }
+
+  .cat-filters-btn.btn {
+    min-height: 44px;
+    min-block-size: 44px;
+    padding-inline: 12px;
+  }
+
+  .cat-view .cat-view-btn {
+    min-width: 40px;
+    padding-inline: 10px;
+  }
+
+  .cat-view .cat-view-label {
+    display: none;
+  }
+
+  .cat-count-row {
+    margin: 12px 2px 10px;
+  }
+
+  .cat-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .cat-card-body {
+    padding: 12px 14px 14px;
+  }
+
+  /* Phone list: 112 px thumbnail, no pill on the photo (the count joins the meta line). */
+  .cat-grid.is-list {
+    gap: 10px;
+  }
+
+  .cat-grid.is-list .cat-card {
+    border-radius: 16px;
+  }
+
+  .cat-grid.is-list .cat-card-media {
+    flex: 0 0 112px;
+    align-self: stretch;
+    min-height: 112px;
+  }
+
+  .cat-grid.is-list .cat-pill {
+    display: none;
+  }
+
+  .cat-grid.is-list .btn.cat-fav {
+    top: 6px;
+    right: 6px;
+  }
+
+  .cat-grid.is-list .cat-card-body {
+    gap: 3px;
+    padding: 10px 12px;
+  }
+
+  .cat-grid.is-list .cat-card-title {
+    font-size: 1rem;
+  }
+
+  /* Phones: the meta line may take two lines; each item stays whole. */
+  .cat-card-meta {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  /* Inline blocks give the line a break point between items (none sits in the markup). */
+  .cat-card-meta > span {
+    display: inline-block;
+    white-space: nowrap;
+  }
+
+  .cat-grid.is-list .cat-card-meta {
+    font-size: 0.8rem;
+  }
+
+  .cat-grid.is-list .cat-card-meta .cat-card-meta-free {
+    display: inline-block;
+  }
+
+  .cat-grid.is-list .cat-card-meta-free.is-free {
+    color: var(--cat-open);
+    font-weight: 700;
+  }
+
+  .cat-grid.is-list .cat-card-foot {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  .cat-grid.is-list .cat-card-addr {
+    font-size: 0.78rem;
+  }
+
+  .cat-map-skeleton {
+    height: 70vh;
+  }
+}
+
+@media (max-width: 380px) {
+  .cat-grid.is-list .cat-card-addr {
+    display: none;
+  }
+
+  .cat-grid.is-list .cat-card-foot {
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cat-skel {
+    animation: none;
+  }
+
+  .cat-card,
+  .cat-card-img {
+    transition: none;
+  }
+
+  .cat-card:not(.is-skeleton):hover,
+  .cat-card:hover .cat-card-img {
+    transform: none;
+  }
+}
