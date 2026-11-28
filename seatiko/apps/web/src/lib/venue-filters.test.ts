@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Venue } from "./api";
 import {
   EMPTY_CATALOG_FILTERS,
+  countCatalogFilters,
   TOP_RATED_MIN,
   hasCatalogFilters,
   isVenueFilter,
@@ -76,8 +77,8 @@ describe("catalog filters", () => {
 
   it("reads toggles and several cuisines from the URL in chip order", () => {
     expect(readCatalogFilters(params("free=1&cuisine=grill,moldovan,sushi"))).toEqual({
+      ...EMPTY_CATALOG_FILTERS,
       free: true,
-      topRated: false,
       cuisines: ["moldovan", "grill"],
     });
     expect(readCatalogFilters(params(""))).toEqual(EMPTY_CATALOG_FILTERS);
@@ -91,9 +92,17 @@ describe("catalog filters", () => {
 
   it("writes only what is on and round-trips", () => {
     const out = new URLSearchParams();
-    const filters = { free: true, topRated: true, cuisines: ["pizza", "wine"] as const };
+    const filters = {
+      ...EMPTY_CATALOG_FILTERS,
+      open: true,
+      free: true,
+      topRated: true,
+      cuisines: ["pizza", "wine"] as const,
+      price: 2 as const,
+      city: "city-balti",
+    };
     writeCatalogFilters(filters, out);
-    expect(out.toString()).toBe("free=1&top=1&cuisine=pizza%2Cwine");
+    expect(out.toString()).toBe("city=city-balti&open=1&free=1&top=1&cuisine=pizza%2Cwine&price=2");
     expect(readCatalogFilters(out)).toEqual(filters);
     const empty = new URLSearchParams();
     writeCatalogFilters(EMPTY_CATALOG_FILTERS, empty);
@@ -111,7 +120,7 @@ describe("catalog filters", () => {
     const freePizza = venue({ free_tables: 2 });
     const fullPizza = venue({ free_tables: 0 });
     const freeWine = venue({ free_tables: 3, cuisine: ["wine"] });
-    const filters = { free: true, topRated: false, cuisines: ["pizza"] as const };
+    const filters = { ...EMPTY_CATALOG_FILTERS, free: true, cuisines: ["pizza"] as const };
     expect(matchesCatalogFilters(freePizza, filters)).toBe(true);
     expect(matchesCatalogFilters(fullPizza, filters)).toBe(false);
     expect(matchesCatalogFilters(freeWine, filters)).toBe(false);
@@ -121,5 +130,27 @@ describe("catalog filters", () => {
   it("does not count a venue without online booking as having free tables", () => {
     const filters = { ...EMPTY_CATALOG_FILTERS, free: true };
     expect(matchesCatalogFilters(venue({ free_tables: 4 }), filters, () => false)).toBe(false);
+  });
+});
+
+describe("catalog filters: open now, price, city", () => {
+  it("ignores bad price and city values in the URL", () => {
+    const read = readCatalogFilters(new URLSearchParams("price=9&city=<x>"));
+    expect(read.price).toBe(0);
+    expect(read.city).toBe("all");
+  });
+
+  it("filters by open now, price level and city together", () => {
+    const filters = { ...EMPTY_CATALOG_FILTERS, open: true, price: 2 as const, city: "city-balti" };
+    expect(matchesCatalogFilters(venue({ open_now: true, price_level: 2 }), filters)).toBe(true);
+    expect(matchesCatalogFilters(venue({ open_now: false, price_level: 2 }), filters)).toBe(false);
+    expect(matchesCatalogFilters(venue({ open_now: true, price_level: 3 }), filters)).toBe(false);
+    expect(matchesCatalogFilters(venue({ open_now: true, price_level: 2, city_id: "city-chisinau" }), filters)).toBe(false);
+  });
+
+  it("counts filters, optionally only some kinds", () => {
+    const filters = { ...EMPTY_CATALOG_FILTERS, open: true, cuisines: ["wine", "pizza"] as const, price: 1 as const };
+    expect(countCatalogFilters(filters)).toBe(4);
+    expect(countCatalogFilters(filters, ["price", "city"])).toBe(1);
   });
 });
