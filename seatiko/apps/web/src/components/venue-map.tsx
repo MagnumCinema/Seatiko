@@ -177,7 +177,12 @@ function useVenueCovers(cityId: string): Record<string, string> {
   return covers;
 }
 
-type VenueMapProps = { compact?: boolean; preferences?: DiscoverPreferences };
+type VenueMapProps = {
+  compact?: boolean;
+  preferences?: DiscoverPreferences;
+  /** Catalog map: only these partner venues (the catalog's filtered results), no open-data places. */
+  onlyVenueIds?: ReadonlySet<string>;
+};
 type AreaStats = { shown: number; total: number; terrace: boolean; loading: boolean };
 
 export function VenueMap(props: VenueMapProps) {
@@ -366,8 +371,8 @@ type AreaProps = VenueMapProps & {
 };
 
 function VenueMapArea({
-  compact = false, preferences, cityId, cityName, bounds, config, externalUrl, query, filters, saved, comingSoon,
-  onStats, onResetFilters, onShowDefaultCity,
+  compact = false, preferences, onlyVenueIds, cityId, cityName, bounds, config, externalUrl, query, filters, saved,
+  comingSoon, onStats, onResetFilters, onShowDefaultCity,
 }: AreaProps) {
   const { locale, t } = useLocale();
   const router = useRouter();
@@ -416,7 +421,7 @@ function VenueMapArea({
   const useGoogle = Boolean(googleKey) && !googleFailed;
   const bookableOnly = filters.has("bookable");
   // Without a Google key the API still adds open-data places (OpenStreetMap, Overture).
-  const includeGoogle = (useGoogle ? googleReady : true) && !bookableOnly;
+  const includeGoogle = (useGoogle ? googleReady : true) && !bookableOnly && !onlyVenueIds;
   const validViewport = validBounds(viewport) ? viewport : undefined;
   const encodedPrefs = preferences ? encodePreferences(preferences) : "";
   const near = preferences?.practical.includes("nearby") ? userGeo : null;
@@ -456,10 +461,12 @@ function VenueMapArea({
     return filterAndRankPlaces(visible, preferences, { userLat: userGeo?.lat, userLng: userGeo?.lng });
   }, [data, preferences, userGeo]);
   const totalCount = ranked.length;
-  const places = useMemo(
-    () => applyQuickFilters(ranked.map((r) => r.place), filters, saved),
-    [ranked, filters, saved],
-  );
+  const places = useMemo(() => {
+    const filtered = applyQuickFilters(ranked.map((r) => r.place), filters, saved);
+    return onlyVenueIds
+      ? filtered.filter((place) => Boolean(place.venue_id && onlyVenueIds.has(place.venue_id)))
+      : filtered;
+  }, [ranked, filters, saved, onlyVenueIds]);
   const terraceAvailable = useMemo(() => terraceFilterAvailable(data?.places ?? []), [data]);
 
   useEffect(() => {
@@ -837,7 +844,7 @@ function VenueMapArea({
           : null;
   const showSheet = isPhone && state === null;
   const sheetHeight = showSheet ? heights[snap] : 0;
-  const showSearchArea = !useGoogle && mapState === "ready" && areaDirty && !loading && state === null;
+  const showSearchArea = !useGoogle && !onlyVenueIds && mapState === "ready" && areaDirty && !loading && state === null;
 
   const applySearchArea = () => {
     const map = mapRef.current;
@@ -1083,6 +1090,85 @@ function VenueMapArea({
           popupNode,
         )
         : null}
+    </div>
+  );
+}
+
+const NO_QUICK_FILTERS: ReadonlySet<QuickFilter> = new Set();
+const noop = () => {};
+
+/** Map area around a set of points, with a margin, never tighter than a few streets. */
+export function catalogMapBounds(points: readonly MapCoordinates[]): MapBounds | null {
+  const valid = points.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng) && (p.lat || p.lng));
+  if (!valid.length) return null;
+  const lats = valid.map((p) => p.lat);
+  const lngs = valid.map((p) => p.lng);
+  const pad = (min: number, max: number) => Math.max((max - min) * 0.12, 0.01);
+  const [south, north] = [Math.min(...lats), Math.max(...lats)];
+  const [west, east] = [Math.min(...lngs), Math.max(...lngs)];
+  return {
+    south: south - pad(south, north),
+    north: north + pad(south, north),
+    west: west - pad(west, east),
+    east: east + pad(west, east),
+  };
+}
+
+/**
+ * The home map inside the /venues catalog ("Map" view): the same canvas, pins, popups, rail
+ * and phone sheet, but only for the catalog's current results (its search and filters).
+ */
+export function CatalogVenueMap({
+  area,
+  venueIds,
+  saved,
+}: {
+  /** Where the catalog's venues are (all of the picked city): the map opens on them. */
+  area: readonly MapCoordinates[];
+  venueIds: ReadonlySet<string>;
+  /** The catalog's favourites, so hearts on pins follow the cards at once. */
+  saved: ReadonlySet<string>;
+}) {
+  const { locale } = useLocale();
+  const [config, setConfig] = useState<MapConfig | null | undefined>();
+  const fitted = useMemo(() => catalogMapBounds(area), [area]);
+
+  useEffect(() => {
+    let active = true;
+    fetchMapConfig()
+      .then((result) => { if (active) setConfig(result); })
+      .catch(() => { if (active) setConfig(null); });
+    return () => { active = false; };
+  }, []);
+
+  const { vm } = mapCopy(locale);
+  const bounds = fitted ?? config?.country_bounds ?? MOLDOVA_BOUNDS;
+
+  return (
+    <div className="vmap is-catalog">
+      {config === undefined ? (
+        <div className="vmap-shell">
+          <div className="vmap-canvas" role="status">
+            <div className="vmap-loading"><span /><p>{vm.loadingMap}</p></div>
+          </div>
+        </div>
+      ) : (
+        <VenueMapArea
+          onlyVenueIds={venueIds}
+          cityId="all"
+          cityName={vm.countryName}
+          bounds={bounds}
+          config={config}
+          externalUrl={googleMapSearch(`${vm.food} ${vm.countryName}`)}
+          query=""
+          filters={NO_QUICK_FILTERS}
+          saved={saved}
+          comingSoon={false}
+          onStats={noop}
+          onResetFilters={noop}
+          onShowDefaultCity={noop}
+        />
+      )}
     </div>
   );
 }
