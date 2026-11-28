@@ -2026,6 +2026,8 @@ const copy = {
       freeShort: "{count} своб.",
       noFree: "Нет свободных",
       details: "Подробнее",
+      /** The booking slot of a card without online booking (the photo pill has the full text). */
+      bookingSoonShort: "Бронь скоро",
       loading: "Загрузка каталога ресторанов…",
       emptyTitle: "Ничего не найдено",
       emptyBody: "По запросу «{query}» заведений не найдено. Снимите один из фильтров или откройте карту города.",
@@ -4341,6 +4343,8 @@ const copy = {
       freeShort: "{count} free",
       noFree: "Fully booked",
       details: "Details",
+      /** The booking slot of a card without online booking (the photo pill has the full text). */
+      bookingSoonShort: "Booking soon",
       loading: "Loading restaurant catalog…",
       emptyTitle: "Nothing found",
       emptyBody: "No venues match “{query}”. Clear a filter or open the city map.",
@@ -6656,6 +6660,8 @@ const copy = {
       freeShort: "{count} lib.",
       noFree: "Fără mese libere",
       details: "Detalii",
+      /** The booking slot of a card without online booking (the photo pill has the full text). */
+      bookingSoonShort: "Rezervări în curând",
       loading: "Se încarcă catalogul restaurantelor…",
       emptyTitle: "Nu s-a găsit nimic",
       emptyBody: "Niciun local pentru „{query}”. Scoate un filtru sau deschide harta orașului.",

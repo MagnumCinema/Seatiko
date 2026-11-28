@@ -478,6 +478,11 @@ html[data-theme="light"] .cat-main {
   border-top: 1px solid var(--site-border);
 }
 
+/* Without online booking the status takes the room "Details" does not need. */
+.cat-card-actions:has(.cat-card-soon) {
+  grid-template-columns: minmax(0, 1fr) max-content;
+}
+
 .cat-card-actions > * {
   position: relative;
   z-index: 2;

@@ -142,7 +142,9 @@ export function CatalogCard({
             {t("venue.quick_book")}
           </Button>
         ) : (
-          <span className="cat-card-soon">{t("venue.booking_soon_badge")}</span>
+          <span className="cat-card-soon" title={t("venue.booking_soon_badge")}>
+            {copy.bookingSoonShort}
+          </span>
         )}
         <ButtonLink
           href={href}

@@ -98,7 +98,7 @@ describe("CatalogCard", () => {
     const { el } = render({ bookable: false });
     expect(el.querySelector(".cat-pill")?.className).toContain("is-soon");
     expect(el.querySelector(".cat-card-quick")).toBeNull();
-    expect(el.querySelector(".cat-card-actions .cat-card-soon")?.textContent).toContain("Онлайн-бронь скоро");
+    expect(el.querySelector(".cat-card-actions .cat-card-soon")?.textContent).toContain("Бронь скоро");
     expect(el.querySelector(".cat-card-more")?.getAttribute("href")).toBe("/venues/venue-1");
     expect(el.querySelector('a[href*="book="]')).toBeNull();
   });

@@ -144,7 +144,7 @@ const ok = await runSteps([
       const empty = card(page, NO_TABLES);
       await empty.scrollIntoViewIfNeeded();
       assert((await empty.locator('a[href*="book="], .cat-card-quick').count()) === 0, "no booking action");
-      assert((await empty.locator(".cat-card-actions .cat-card-soon").textContent()).includes(ru["venue.booking_soon_badge"]), "'soon' in the booking slot");
+      assert((await empty.locator(".cat-card-actions .cat-card-soon").textContent()).includes("Бронь скоро"), "'soon' in the booking slot");
       assert((await empty.locator(".cat-pill.is-soon").textContent()).includes(ru["venue.booking_soon_badge"]), "soon pill on the photo");
       assert((await empty.locator(".cat-card-more").getAttribute("href")) === `/venues/${NO_TABLES}`, "'Details' opens the venue");
       await shot(page, "no-tables-card");
