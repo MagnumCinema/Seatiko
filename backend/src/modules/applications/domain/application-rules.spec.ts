@@ -1,4 +1,4 @@
-import { applicationComplete, applyPatch, type Profile, validPatch, validWebsite } from './application-rules.js';
+import { applicationComplete, applyPatch, canReview, type Profile, validChangeRequest, validPatch, validWebsite, venueChanges } from './application-rules.js';
 
 const t = (s: string) => ({ ru: s, en: s, ro: s });
 const empty: Profile = {
@@ -42,5 +42,26 @@ describe('application rules', () => {
     expect(applicationComplete(full)).toBe(true);
     expect(applicationComplete({ ...full, photoUrls: [] })).toBe(false);
     expect(applicationComplete({ ...full, lat: 52.5, lng: 13.4 })).toBe(false);
+  });
+
+  it('reviews only submitted applications that are not published yet', () => {
+    for (const status of ['SUBMITTED', 'UNDER_REVIEW', 'APPROVED']) expect(canReview(status), status).toBe(true);
+    for (const status of ['DRAFT', 'REJECTED', 'PUBLISHED']) expect(canReview(status), status).toBe(false);
+  });
+
+  it('checks change requests like edits and keeps name, address and phone filled', () => {
+    const known = (id: string) => id === 'city-balti';
+    expect(validChangeRequest({ hours_text: 'Пн–Вс 11:00–23:00' }, empty, known)).toBe(true);
+    expect(validChangeRequest({ website: 'javascript:alert(1)' }, empty, known)).toBe(false);
+    expect(validChangeRequest({ price_level: 99 }, empty, known)).toBe(false);
+    expect(validChangeRequest({ city_id: 'city-nowhere' }, empty, known)).toBe(false);
+    expect(validChangeRequest({ name: t('') }, empty, known)).toBe(false);
+    expect(validChangeRequest({ address: t(' ') }, empty, known)).toBe(false);
+    expect(validChangeRequest({ phone: '' }, empty, known)).toBe(false);
+  });
+
+  it('gives the live venue only the fields a change request changed', () => {
+    const { next, changed } = applyPatch({ ...empty, phone: '+373 1' }, { hours_text: 'Пн–Вс 11:00–23:00', email: 'new@oliva.md', lat: 47.7 });
+    expect(venueChanges(next, changed)).toEqual({ hoursText: 'Пн–Вс 11:00–23:00', lat: 47.7 });
   });
 });

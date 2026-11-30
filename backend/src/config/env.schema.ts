@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { DEFAULT_QR_SECRET } from '../core/qr/qr-token.js';
+
+/** JWT secrets published in this repository (.env.example, docker-compose defaults): anyone can sign admin tokens with them. */
+const PUBLIC_JWT_SECRETS = new Set(['dev-seatiko-change-me']);
 
 /**
  * Environment of the API. Same variable names as the Go service, so the
@@ -13,7 +17,7 @@ export const envSchema = z.object({
   DATABASE_URL: z.url(),
   UPLOAD_DIR: z.string().default(process.env.VERCEL ? '/tmp/uploads' : './data/uploads'),
   /** HMAC key of table QR codes; the Go API's default keeps printed codes valid. */
-  QR_SECRET: z.string().default('seatiko-qr-dev-secret'),
+  QR_SECRET: z.string().default(DEFAULT_QR_SECRET),
 
   S3_ENDPOINT: z.string().optional(),
   S3_REGION: z.string().default('us-east-1'),
@@ -88,7 +92,17 @@ export const envSchema = z.object({
     ),
   /** Google's signing keys; only tests change it. */
   GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
-});
+})
+  .superRefine((env, ctx) => {
+    // Production refuses settings that are only safe on a developer machine.
+    if (env.APP_ENV !== 'production') return;
+    if (PUBLIC_JWT_SECRETS.has(env.JWT_SECRET.trim())) {
+      ctx.addIssue({ code: 'custom', path: ['JWT_SECRET'], message: 'JWT_SECRET is the public example value; set your own secret in production' });
+    }
+    if (env.SEED_DEMO_ON_EMPTY_DB) {
+      ctx.addIssue({ code: 'custom', path: ['SEED_DEMO_ON_EMPTY_DB'], message: 'demo data (accounts with published passwords) is never seeded in production' });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 

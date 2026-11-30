@@ -1,17 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import type { Env } from '../../config/env.schema.js';
 import { badRequest, conflict, forbidden, notFound } from '../../core/errors/domain-error.js';
-import { signQr } from '../../core/qr/qr-token.js';
+import { randomQr } from '../../core/qr/qr-token.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import type { ApplicationPatch } from '../../database/schema/restaurant.js';
 import { photoJpeg } from '../../integrations/storage/image.js';
 import { MediaStorage } from '../../integrations/storage/media-storage.js';
 import { CatalogService } from '../catalog/catalog.service.js';
-import { isVenueType } from '../venue-roles/domain/role-presets.js';
 import { VenueRolesService } from '../venue-roles/venue-roles.service.js';
-import { applicationComplete, applyPatch, DEFAULT_LAYOUT, MAX_APPLICATION_PHOTOS, type Profile, REVIEW_STATUSES, reviewAction, validPatch } from './domain/application-rules.js';
+import {
+  applicationComplete,
+  applyPatch,
+  canReview,
+  DEFAULT_LAYOUT,
+  MAX_APPLICATION_PHOTOS,
+  type Profile,
+  REVIEW_STATUSES,
+  reviewAction,
+  validChangeRequest,
+  validPatch,
+  venueChanges,
+} from './domain/application-rules.js';
 import { type ActivityRow, type ApplicationRow, ApplicationsRepository, type ChangeRow, type Db } from './applications.repository.js';
 
 const EDITABLE = ['DRAFT', 'REJECTED'];
@@ -87,18 +96,13 @@ const presentChange = (c: ChangeRow) => ({
 /** Restaurant onboarding: owners fill and submit, admins review and publish; later edits go through change requests. */
 @Injectable()
 export class ApplicationsService {
-  private readonly qrSecret: string;
-
   constructor(
     private readonly repo: ApplicationsRepository,
     private readonly catalog: CatalogService,
     private readonly media: MediaStorage,
     private readonly roles: VenueRolesService,
     private readonly clock: Clock,
-    config: ConfigService<Env, true>,
-  ) {
-    this.qrSecret = config.get('QR_SECRET', { infer: true });
-  }
+  ) {}
 
   private now() {
     return this.clock.now().toISOString();
@@ -257,7 +261,9 @@ export class ApplicationsService {
     if (!(REVIEW_STATUSES as readonly string[]).includes(status)) throw badRequest('invalid_status');
     if (status === 'REJECTED' && !rejectReason.trim()) throw badRequest('reject_reason_required');
     const app = await this.repo.transaction(async (tx) => {
-      if (!(await this.repo.lock(tx, id))) throw notFound('not_found');
+      const cur = await this.repo.lock(tx, id);
+      if (!cur) throw notFound('not_found');
+      if (!canReview(cur.status) || cur.venueId) throw conflict('invalid_status');
       const row = await this.repo.update(tx, id, { status, rejectReason: status === 'REJECTED' ? rejectReason : '', updatedAt: this.now() });
       await this.record(tx, id, adminId, reviewAction(status), [], rejectReason);
       return row;
@@ -304,7 +310,7 @@ export class ApplicationsService {
         tx,
         DEFAULT_LAYOUT.map((p, i) => {
           const tableId = randomUUID();
-          return { id: tableId, venueId, number: i + 1, seats: p.seats, status: 'FREE', x: p.x, y: p.y, zone: p.zone, qrToken: signQr(this.qrSecret, venueId, tableId) };
+          return { id: tableId, venueId, number: i + 1, seats: p.seats, status: 'FREE', x: p.x, y: p.y, zone: p.zone, qrToken: randomQr() };
         }),
       );
       await this.repo.moveToVenue(tx, id, venueId);
@@ -321,7 +327,8 @@ export class ApplicationsService {
     if (!app) throw notFound('not_found');
     if (app.ownerUserId !== ownerId) throw forbidden();
     if (app.status !== 'PUBLISHED') throw conflict('conflict');
-    if (patch.venue_type && !isVenueType(patch.venue_type)) throw badRequest('invalid_fields');
+    const cities = await this.catalog.listCities();
+    if (!validChangeRequest(patch, app, (c) => cities.some((x) => x.id === c && x.country === 'MD'))) throw badRequest('invalid_fields');
     const change = await this.repo.transaction(async (tx) => {
       const row = await this.repo.insertChange(tx, { id: randomUUID(), applicationId: id, ownerUserId: ownerId, status: 'PENDING', patch, createdAt: this.now() });
       await this.record(tx, id, ownerId, 'PROFILE_CHANGE_REQUESTED');
@@ -342,25 +349,11 @@ export class ApplicationsService {
       if (status === 'APPROVED') {
         const app = await this.repo.lock(tx, c.applicationId);
         if (!app) throw notFound('not_found');
-        const { next } = applyPatch(profileOf(app), c.patch);
+        const { next, changed } = applyPatch(profileOf(app), c.patch);
         await this.repo.update(tx, app.id, { ...next, updatedAt: this.now() });
-        if (app.venueId) {
-          await this.repo.updateVenue(tx, app.venueId, {
-            name: next.name,
-            description: next.description,
-            address: next.address,
-            cuisine: next.cuisine,
-            venueType: next.venueType,
-            website: next.website,
-            cityId: next.cityId,
-            lat: next.lat,
-            lng: next.lng,
-            priceLevel: next.priceLevel,
-            averageCheck: next.averageCheck,
-            hoursText: next.hoursText,
-            phone: next.phone,
-          });
-        }
+        // The live venue gets only the requested fields; the rest of its profile is left as it is.
+        const venuePatch = venueChanges(next, changed);
+        if (app.venueId && Object.keys(venuePatch).length) await this.repo.updateVenue(tx, app.venueId, venuePatch);
         await this.record(tx, app.id, adminId, 'PROFILE_CHANGE_APPROVED', [], note);
         return this.repo.updateChange(tx, changeId, { status: 'APPROVED' });
       }

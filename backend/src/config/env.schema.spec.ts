@@ -28,6 +28,15 @@ describe('env', () => {
     expect(env.SEED_DEMO_ON_EMPTY_DB).toBe(true);
   });
 
+  it('production refuses the public example JWT secret and the demo seed', () => {
+    const prod = { ...base, APP_ENV: 'production' };
+    expect(() => validateEnv({ ...prod, JWT_SECRET: 'dev-seatiko-change-me' })).toThrow(/JWT_SECRET: JWT_SECRET is the public example value/);
+    expect(() => validateEnv({ ...prod, SEED_DEMO_ON_EMPTY_DB: 'true' })).toThrow(/SEED_DEMO_ON_EMPTY_DB/);
+    expect(validateEnv(prod).APP_ENV).toBe('production');
+    // Development keeps working with the docker-compose defaults.
+    expect(validateEnv({ ...base, JWT_SECRET: 'dev-seatiko-change-me', SEED_DEMO_ON_EMPTY_DB: 'true' }).SEED_DEMO_ON_EMPTY_DB).toBe(true);
+  });
+
   it('caps notification streams only when SSE_MAX_STREAM_SECONDS is set', () => {
     expect(validateEnv(base).SSE_MAX_STREAM_SECONDS).toBe(process.env.VERCEL ? 240 : 0);
     expect(validateEnv({ ...base, SSE_MAX_STREAM_SECONDS: '55' }).SSE_MAX_STREAM_SECONDS).toBe(55);

@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import type { Env } from '../../config/env.schema.js';
 import { badRequest, forbidden, notFound } from '../../core/errors/domain-error.js';
-import { randomQr, signQr } from '../../core/qr/qr-token.js';
+import { randomQr } from '../../core/qr/qr-token.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import type { LocalizedString } from '../../database/schema/columns.js';
 import { presentMenuItem, presentTable, presentVenue, sortMenu } from '../catalog/catalog.presenter.js';
@@ -50,18 +48,13 @@ const ownerTable = (t: TableRow) => ({ ...presentTable(t), qr_token: t.qrToken }
 /** The owner's cabinet for a published venue: floor plan, menu, QR codes, booking rules, analytics. */
 @Injectable()
 export class VenueAdminService {
-  private readonly qrSecret: string;
-
   constructor(
     private readonly repo: VenueAdminRepository,
     private readonly access: VenueAccessService,
     private readonly catalog: CatalogService,
     private readonly orders: OrdersRepository,
     private readonly clock: Clock,
-    config: ConfigService<Env, true>,
-  ) {
-    this.qrSecret = config.get('QR_SECRET', { infer: true });
-  }
+  ) {}
 
   /** Owner of this venue (or of the application it came from), else 403; returns the venue id. */
   private async owned(ownerId: string, venueOrAppId: string): Promise<string> {
@@ -100,11 +93,11 @@ export class VenueAdminService {
     return (await this.repo.tablesOf(venueId)).filter((t) => wanted.has(t.number)).map(ownerTable);
   }
 
-  /** Tables with their QR tokens; a table without one gets the signed token. */
+  /** Tables with their QR tokens; a table without one gets a random token (not derived from QR_SECRET). */
   async qr(ownerId: string, id: string) {
     const venueId = await this.owned(ownerId, id);
     await this.repo.transaction(async (tx) => {
-      for (const t of await this.repo.tablesOf(venueId, tx)) if (!t.qrToken) await this.repo.setQr(tx, t.id, signQr(this.qrSecret, venueId, t.id));
+      for (const t of await this.repo.tablesOf(venueId, tx)) if (!t.qrToken) await this.repo.setQr(tx, t.id, randomQr());
     });
     return (await this.repo.tablesOf(venueId)).map(ownerTable);
   }

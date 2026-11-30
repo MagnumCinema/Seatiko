@@ -103,6 +103,56 @@ export function applicationComplete(a: Profile): boolean {
 
 /** Admin moves: UNDER_REVIEW, APPROVED or REJECTED (with a reason). */
 export const REVIEW_STATUSES = ['UNDER_REVIEW', 'APPROVED', 'REJECTED'] as const;
+
+/**
+ * Statuses an admin may review from: submitted and not yet published. A draft was never
+ * checked for completeness, a rejected one is back with the owner, a published one changes
+ * only through change requests.
+ */
+export const REVIEWABLE_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'APPROVED'] as const;
+export const canReview = (status: string) => (REVIEWABLE_STATUSES as readonly string[]).includes(status);
+
+/**
+ * A change request for a published venue: the same field checks as an owner's edit, and the
+ * fields guests rely on (name, address, phone) cannot be emptied.
+ */
+export function validChangeRequest(p: ApplicationPatch, current: Pick<Profile, 'cityId'>, knownCity: (id: string) => boolean): boolean {
+  if (!validPatch(p, current, knownCity)) return false;
+  if (p.name !== undefined && !filled(p.name)) return false;
+  if (p.address !== undefined && !filled(p.address)) return false;
+  if (p.phone !== undefined && !p.phone.trim()) return false;
+  return true;
+}
+
+/** Profile fields a venue row has too (email and photos stay on the application). */
+export type VenueProfile = Omit<Profile, 'email' | 'photoUrls'>;
+
+/** Venue columns behind the change keys of applyPatch. */
+const VENUE_FIELD: Record<string, keyof VenueProfile> = {
+  name: 'name',
+  description: 'description',
+  address: 'address',
+  cuisine: 'cuisine',
+  venue_type: 'venueType',
+  phone: 'phone',
+  website: 'website',
+  city: 'cityId',
+  latitude: 'lat',
+  longitude: 'lng',
+  price_level: 'priceLevel',
+  average_check: 'averageCheck',
+  hours: 'hoursText',
+};
+
+/** Only what a change request changed, for the live venue: other venue fields keep their values. */
+export function venueChanges(next: Profile, changed: string[]): Partial<VenueProfile> {
+  const patch: Partial<Record<keyof VenueProfile, unknown>> = {};
+  for (const key of changed) {
+    const field = VENUE_FIELD[key];
+    if (field) patch[field] = next[field];
+  }
+  return patch as Partial<VenueProfile>;
+}
 export const reviewAction = (status: string) =>
   status === 'APPROVED' ? 'APPLICATION_APPROVED' : status === 'REJECTED' ? 'APPLICATION_REJECTED' : 'REVIEW_STARTED';
 

@@ -20,6 +20,8 @@ export type Database = NodePgDatabase<typeof schema> & { $client: Pool };
           connection: {
             connectionString: config.get('DATABASE_URL', { infer: true }),
             max: process.env.VERCEL ? 3 : 10,
+            // A starved pool answers with an error after 10 s instead of hanging until the platform kills the request.
+            connectionTimeoutMillis: 10_000,
           },
           schema,
           casing: 'snake_case',

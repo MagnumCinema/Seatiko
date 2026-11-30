@@ -66,9 +66,10 @@ export class NotificationsRepository {
     return res.length;
   }
 
-  async venueName(venueId: string) {
+  /** Inside a transaction pass `tx`: a second pooled connection could wait on the first (pool deadlock). */
+  async venueName(venueId: string, tx: Db = this.db) {
     if (!venueId) return null;
-    const [row] = await this.db.select({ name: venues.name }).from(venues).where(eq(venues.id, venueId));
+    const [row] = await tx.select({ name: venues.name }).from(venues).where(eq(venues.id, venueId));
     return row?.name ?? null;
   }
 

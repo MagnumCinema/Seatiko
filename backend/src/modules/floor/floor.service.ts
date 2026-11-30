@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { eq } from 'drizzle-orm';
 import type { Env } from '../../config/env.schema.js';
 import { badRequest, conflict, forbidden, notFound } from '../../core/errors/domain-error.js';
-import { legacyQr, verifyQr } from '../../core/qr/qr-token.js';
+import { acceptsTableQr, DEFAULT_QR_SECRET } from '../../core/qr/qr-token.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import { orders } from '../../database/schema/index.js';
 import { CatalogService } from '../catalog/catalog.service.js';
@@ -38,7 +38,8 @@ export const hasPendingAgeCheck = (o: OrderRecord) => o.items.some((i) => i.ageC
 /** At the table: QR sessions, orders, waiter calls and payment. */
 @Injectable()
 export class FloorService {
-  private readonly qrSecret: string;
+  /** Signing key for tables without a stored token; null when only the public default is configured in production. */
+  private readonly qrSecret: string | null;
 
   constructor(
     private readonly repo: FloorRepository,
@@ -47,7 +48,9 @@ export class FloorService {
     private readonly clock: Clock,
     config: ConfigService<Env, true>,
   ) {
-    this.qrSecret = config.get('QR_SECRET', { infer: true });
+    const secret = config.get('QR_SECRET', { infer: true }).trim();
+    const production = config.get('APP_ENV', { infer: true }) === 'production';
+    this.qrSecret = production && (!secret || secret === DEFAULT_QR_SECRET) ? null : secret;
   }
 
   /**
@@ -62,10 +65,8 @@ export class FloorService {
     await this.repo.transaction(async (tx) => {
       const t = await this.repo.lockTable(tx, tableId);
       if (!t || t.venueId !== venueId) throw notFound('not_found');
-      // Without a stored token any non-empty one is accepted (as Go, for old tables).
-      if (t.qrToken && code !== t.qrToken && code !== legacyQr(venueId, tableId) && !verifyQr(this.qrSecret, venueId, tableId, code)) {
-        throw badRequest('invalid_qr_token');
-      }
+      const signed = this.qrSecret === null ? null : { secret: this.qrSecret, venueId, tableId };
+      if (!acceptsTableQr(t.qrToken, code, signed)) throw badRequest('invalid_qr_token');
       const now = this.clock.now().toISOString();
       let reservationId: string | null = null;
       if (t.status === 'RESERVED') {

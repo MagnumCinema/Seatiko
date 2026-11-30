@@ -40,6 +40,11 @@ const connectGoogleBody = z.object({ credential, nonce, password: z.string().max
 
 /** Sign-in limit per client address, as the Go API (40 per minute). */
 const AUTH_LIMIT = { default: { limit: 40, ttl: 60_000 } };
+/**
+ * Routes that check the current password or change how the account signs in: without a limit a
+ * stolen token could guess the password (and each bcrypt check costs ~70 ms of CPU).
+ */
+const ACCOUNT_SECURITY_LIMIT = { default: { limit: 10, ttl: 15 * 60_000 } };
 
 @Controller('api/v1')
 export class AccountsController {
@@ -105,17 +110,20 @@ export class AccountsController {
     return { user: await this.accounts.updateProfile(user.id, body) };
   }
 
+  @Throttle(ACCOUNT_SECURITY_LIMIT)
   @Patch('me/email')
   async email(@CurrentUser() user: AuthUser, @Body({ schema: emailBody }) body: z.infer<typeof emailBody>) {
     return { user: await this.accounts.updateEmail(user.id, body.email) };
   }
 
+  @Throttle(ACCOUNT_SECURITY_LIMIT)
   @Patch('me/password')
   password(@CurrentUser() user: AuthUser, @Body({ schema: passwordBody }) body: z.infer<typeof passwordBody>) {
     return this.accounts.updatePassword(user.id, body.old_password, body.new_password);
   }
 
   /** GDPR: anonymises the guest account; needs the current password. */
+  @Throttle(ACCOUNT_SECURITY_LIMIT)
   @Delete('me')
   remove(@CurrentUser() user: AuthUser, @Body({ schema: deleteBody }) body: z.infer<typeof deleteBody>) {
     return this.accounts.deleteAccount(user.id, body.password);

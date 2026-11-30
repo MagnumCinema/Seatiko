@@ -7,6 +7,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { Env } from '../config/env.schema.js';
+import type { PoolClient } from 'pg';
 import type { Database } from './database.module.js';
 import migrationsSnapshot from './migrations-snapshot.json';
 import { CITIES } from './reference/cities.js';
@@ -35,16 +36,19 @@ function materializeBundledMigrations(files: Record<string, string>): string {
  */
 export const MIGRATION_LOCK_KEY = 7_311_942_051;
 
-/** Runs the migrations on one pooled connection that holds MIGRATION_LOCK_KEY meanwhile. */
-export async function migrateWithLock(db: Database, migrationsFolder: string, run: typeof migrate = migrate): Promise<void> {
+/** Held while the demo data is seeded, so two cold starts on an empty database cannot both seed. */
+export const SEED_LOCK_KEY = 7_311_942_052;
+
+/** Runs `fn` while one pooled connection holds the session advisory lock `key`; other instances wait. */
+export async function withAdvisoryLock<T>(db: Database, key: number, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await db.$client.connect();
   let failure: Error | undefined;
   try {
-    await client.query('select pg_advisory_lock($1)', [MIGRATION_LOCK_KEY]);
+    await client.query('select pg_advisory_lock($1)', [key]);
     try {
-      await run(drizzle({ client, casing: 'snake_case' }), { migrationsFolder });
+      return await fn(client);
     } finally {
-      await client.query('select pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]);
+      await client.query('select pg_advisory_unlock($1)', [key]);
     }
   } catch (error) {
     failure = error instanceof Error ? error : new Error(String(error));
@@ -53,6 +57,11 @@ export async function migrateWithLock(db: Database, migrationsFolder: string, ru
     // After a failure the connection is dropped, not reused, so the lock can't outlive it.
     client.release(failure);
   }
+}
+
+/** Runs the migrations on one pooled connection that holds MIGRATION_LOCK_KEY meanwhile. */
+export async function migrateWithLock(db: Database, migrationsFolder: string, run: typeof migrate = migrate): Promise<void> {
+  await withAdvisoryLock(db, MIGRATION_LOCK_KEY, (client) => run(drizzle({ client, casing: 'snake_case' }), { migrationsFolder }));
 }
 
 /**
@@ -101,7 +110,12 @@ export class DatabaseBootstrap implements OnModuleInit {
     this.logger.log('database ready');
   }
 
+  /** Under SEED_LOCK_KEY: the emptiness check and the seed (which truncates) cannot interleave with another instance. */
   private async seedDemoIfEmpty(): Promise<void> {
+    await withAdvisoryLock(this.db, SEED_LOCK_KEY, () => this.seedDemoLocked());
+  }
+
+  private async seedDemoLocked(): Promise<void> {
     const [existingUser] = await this.db.select({ id: users.id }).from(users).limit(1);
     if (existingUser) return;
     const demoPath = resolveExistingPath([

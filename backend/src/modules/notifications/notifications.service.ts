@@ -70,7 +70,7 @@ export class NotificationsService {
       readAt: null,
     }));
     await this.repo.insert(rows, tx);
-    const venueName = rows.length ? await this.repo.venueName(ref.venueId ?? '') : null;
+    const venueName = rows.length ? await this.repo.venueName(ref.venueId ?? '', tx) : null;
     return () => {
       for (const row of rows) this.live.next(presentNotification({ ...row, venueName }));
     };

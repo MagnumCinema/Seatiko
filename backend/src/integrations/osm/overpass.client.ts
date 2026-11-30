@@ -8,6 +8,18 @@ import { fromOsm, type OverpassElement, overpassQuery } from './osm-mapper.js';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Elements of an Overpass answer. A query that times out or runs out of memory still answers
+ * HTTP 200 with whatever it found so far and a "runtime error" remark: that partial list must
+ * fail, or the import would prune every place of the city that it happens to miss.
+ */
+export function overpassElements(text: string): OverpassElement[] {
+  const body = JSON.parse(text) as { elements?: unknown; remark?: unknown };
+  if (typeof body.remark === 'string' && /error/i.test(body.remark)) throw new Error(`incomplete answer: ${body.remark.slice(0, 120)}`);
+  if (!Array.isArray(body.elements)) throw new Error('answer without elements');
+  return body.elements as OverpassElement[];
+}
+
+/**
  * Loads OSM food places through the Overpass API. Public servers are often busy,
  * so it tries each configured server with backoff. Data © OpenStreetMap
  * contributors (ODbL): the map shows the attribution.
@@ -36,7 +48,7 @@ export class OverpassClient extends OsmPlacesSource {
           });
           const text = await res.text();
           if (!res.ok || !text.startsWith('{')) throw new Error(`${url}: HTTP ${res.status} ${text.slice(0, 80)}`);
-          const elements = (JSON.parse(text) as { elements: OverpassElement[] }).elements;
+          const elements = overpassElements(text);
           const places = elements.map(fromOsm).filter((p): p is SourcePlace => p !== undefined);
           this.logger.log(`OSM: ${places.length} places from ${new URL(url).host}`);
           return places;
