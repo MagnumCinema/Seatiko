@@ -1,6 +1,6 @@
 import { clampX, clampY, validBookingRules } from './venue-rules.js';
 
-const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, sessionStartBeforeMin: 60, releaseBeforeMin: 15, maxLateArrivalMin: 30, visitDurationMin: 90, maxVisitDurationMin: 180, confirmMinGuests: null, waitlistCallMin: null };
+const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, sessionStartBeforeMin: 60, releaseBeforeMin: 15, maxLateArrivalMin: 30, visitDurationMin: 90, maxVisitDurationMin: 180, confirmMinGuests: null, waitlistCallMin: null, bookingHorizonDays: null, minNoticeMin: null, minPartySize: null, maxPartySize: null, turnoverBufferMin: null, freeCancelBeforeMin: null };
 
 describe('booking rules', () => {
   it('accepts defaults and zeros', () => {
@@ -30,6 +30,14 @@ describe('booking rules', () => {
     expect(validBookingRules({ ...base, confirmMinGuests: 8 })).toBe(true);
     expect(validBookingRules({ ...base, confirmMinGuests: 0 })).toBe(false);
     expect(validBookingRules({ ...base, confirmMinGuests: 51 })).toBe(false);
+  });
+
+  it('booking window, notice, party sizes, buffer and free cancellation within their ranges (№39–41)', () => {
+    expect(validBookingRules({ ...base, bookingHorizonDays: 30, minNoticeMin: 0, minPartySize: 2, maxPartySize: 12, turnoverBufferMin: 15, freeCancelBeforeMin: 180 })).toBe(true);
+    expect(validBookingRules({ ...base, bookingHorizonDays: 0 })).toBe(false);
+    expect(validBookingRules({ ...base, bookingHorizonDays: 91 })).toBe(false);
+    expect(validBookingRules({ ...base, turnoverBufferMin: 61 })).toBe(false);
+    expect(validBookingRules({ ...base, minPartySize: 6, maxPartySize: 4 })).toBe(false);
   });
 
   it('keeps tables off the plan edges', () => {

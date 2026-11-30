@@ -22,6 +22,8 @@ describe('booking rules', () => {
     const at = new Date('2026-11-26T16:00:00Z');
     expect(bookingWindow(at, null, 90)).toEqual({ from: at, until: new Date('2026-11-26T17:30:00Z') });
     expect(bookingWindow(at, new Date('2026-11-26T16:20:00Z'), 90).until).toEqual(new Date('2026-11-26T17:50:00Z'));
+    // The turnover buffer keeps the table after the guests leave (№40).
+    expect(bookingWindow(at, null, 90, 15).until).toEqual(new Date('2026-11-26T17:45:00Z'));
   });
 
   it('normalises the source', () => {

@@ -5,7 +5,7 @@ import { DEFAULT_CITY_ID } from '../../database/reference/cities.js';
 import { CatalogRepository, type Db, type TableRecord, type VenueRecord } from './catalog.repository.js';
 import { presentCity, presentMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
 import { type AvailabilityQuery, type AvailabilityTable, searchAvailability } from './domain/availability.js';
-import { quotedWaitMinutes, visitMinutes } from './domain/booking-rules.js';
+import { quotedWaitMinutes, turnoverBuffer, visitMinutes } from './domain/booking-rules.js';
 import { venueSchedule } from './domain/schedule.js';
 
 const DAY = 24 * 3600_000;
@@ -124,6 +124,7 @@ export class CatalogService {
       tables.map(toAvailabilityTable),
       visit,
       this.clock.now(),
+      turnoverBuffer(venue),
     );
   }
 

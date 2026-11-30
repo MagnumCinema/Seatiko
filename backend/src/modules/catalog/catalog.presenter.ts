@@ -8,8 +8,13 @@ import {
   DEFAULT_MAX_VISIT_DURATION_MIN,
   DEFAULT_VISIT_DURATION_MIN,
   bookingDisabledReason,
+  freeCancelBefore,
+  horizonDays,
   lateArrivalLimit,
+  minNotice,
+  partyLimits,
   preorderLead,
+  turnoverBuffer,
 } from './domain/booking-rules.js';
 
 const EMPTY: LocalizedString = { ru: '', en: '', ro: '' };
@@ -56,6 +61,13 @@ export function presentVenue(v: VenueRecord) {
     preorder_lead_min: preorderLead(v),
     // From this many guests a booking waits for the venue to confirm it (PENDING); null = confirmed at once.
     confirm_min_guests: v.confirmMinGuests,
+    // BACKEND_TASKS №39–41, the values in force.
+    booking_horizon_days: horizonDays(v),
+    min_notice_min: minNotice(v),
+    min_party_size: partyLimits(v).min,
+    max_party_size: partyLimits(v).max,
+    turnover_buffer_min: turnoverBuffer(v),
+    free_cancel_before_min: freeCancelBefore(v),
     ...omitEmpty({ hours_text: v.hoursText }),
   };
 }
@@ -97,6 +109,13 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     confirmMinGuests: null,
     bookingPaused: false,
     waitlistCallMin: null,
+    bookingHorizonDays: null,
+    minNoticeMin: null,
+    minPartySize: null,
+    maxPartySize: null,
+    turnoverBufferMin: null,
+    freeCancelBeforeMin: null,
+    totalSeats: 0,
     hoursText: '',
     freeTables: 0,
     tableCount: 0,

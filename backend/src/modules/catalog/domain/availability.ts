@@ -1,8 +1,8 @@
 // Free booking starts per venue, ported from store/availability.go. Pure functions:
 // the service loads venues, tables and active bookings, this decides.
 import { formatTime, venueLocalParts, venueLocalTime } from '../../../core/time/time.js';
-import { type BookingRules, DEFAULT_BOOKING_INTERVAL_MIN, venueBookingDuration, visitMinutes } from './booking-rules.js';
-import { MIN_BOOKING_LEAD_MIN, withinBookingDays } from './booking-time.js';
+import { type BookingRules, DEFAULT_BOOKING_INTERVAL_MIN, horizonDays, minNotice, partyLimits, turnoverBuffer, venueBookingDuration, visitMinutes } from './booking-rules.js';
+import { withinBookingDays } from './booking-time.js';
 import { hoursOnWeekday, weekdayOf } from './opening-hours.js';
 
 export { MIN_BOOKING_LEAD_MIN } from './booking-time.js';
@@ -11,7 +11,18 @@ export { DEFAULT_OPENING_HOURS, type OpeningHours, parseOpeningHours } from './o
 export const DEFAULT_AVAILABILITY_WINDOW_MIN = 90;
 const MIN = 60_000;
 
-export type AvailabilityVenue = BookingRules & { id: string; rating: number; hoursText: string };
+export type AvailabilityVenue = BookingRules & {
+  id: string;
+  rating: number;
+  hoursText: string;
+  // Venue settings (BACKEND_TASKS №39, №40); missing = the defaults.
+  bookingHorizonDays?: number | null;
+  minNoticeMin?: number | null;
+  turnoverBufferMin?: number | null;
+  minPartySize?: number | null;
+  maxPartySize?: number | null;
+  totalSeats?: number;
+};
 export type AvailabilityTable = {
   id: string;
   venueId: string;
@@ -44,6 +55,8 @@ export type VenueAvailability = {
   exact: boolean;
   slots: Slot[];
   later_today?: Slot[];
+  /** The party is larger than the venue books online: suggest a banquet request (event-inquiries). */
+  too_many_guests?: true;
 };
 
 /** When a seated or cleaning table should be free again. */
@@ -74,15 +87,17 @@ type FreeStart = { at: Date; slot: Slot };
 function freeStarts(v: AvailabilityVenue, candidates: AvailabilityTable[], blocks: Block[], q: AvailabilityQuery, durationMin: number): FreeStart[] {
   const local = venueLocalParts(q.day);
   const hours = hoursOnWeekday(v.hoursText, weekdayOf(local));
-  if (!hours || !withinBookingDays(q.day, q.now)) return [];
+  if (!hours || !withinBookingDays(q.day, q.now, horizonDays(v))) return [];
   const step = v.bookingIntervalMin > 0 ? v.bookingIntervalMin : DEFAULT_BOOKING_INTERVAL_MIN;
-  const earliest = q.now.getTime() + MIN_BOOKING_LEAD_MIN * MIN;
+  // The table stays blocked for the buffer after the booking ends (clearing, setting).
+  const spanMin = durationMin + turnoverBuffer(v);
+  const earliest = q.now.getTime() + minNotice(v) * MIN;
   const visitMs = visitMinutes(v) * MIN;
   const out: FreeStart[] = [];
   for (let m = hours.openMin; m + durationMin <= hours.closeMin; m += step) {
     const start = venueLocalTime(local.year, local.month, local.day, m);
     if (start.getTime() < earliest) continue;
-    const table = candidates.find((t) => !tableBusyAt(t, blocks, start, durationMin * MIN, q.now, visitMs));
+    const table = candidates.find((t) => !tableBusyAt(t, blocks, start, spanMin * MIN, q.now, visitMs));
     if (table) out.push({ at: start, slot: { starts_at: formatTime(start), table_id: table.id, table_number: table.number } });
   }
   return out;
@@ -92,6 +107,9 @@ function freeStarts(v: AvailabilityVenue, candidates: AvailabilityTable[], block
 export function venueAvailability(v: AvailabilityVenue, tables: AvailabilityTable[], blocks: Block[], q: AvailabilityQuery): { result: VenueAvailability; starts: Date[] } {
   const durationMin = venueBookingDuration(v, q.durationMin);
   const result: VenueAvailability = { venue_id: v.id, duration_min: durationMin, fits: false, exact: false, slots: [] };
+  const limits = partyLimits({ ...v, totalSeats: v.totalSeats ?? tables.reduce((s, t) => s + t.seats, 0) });
+  if (q.guests > limits.max) return { result: { ...result, too_many_guests: true }, starts: [] };
+  if (q.guests < limits.min) return { result, starts: [] };
   const candidates = tables
     .filter((t) => t.seats >= q.guests)
     .sort((a, b) => a.seats - b.seats || a.number - b.number);

@@ -41,6 +41,13 @@ const rulesBody = z.object({
   booking_paused: z.boolean().optional(),
   // Minutes a guest called from the waitlist has to come; null = 10.
   waitlist_call_min: z.number().int().nullable().optional(),
+  // BACKEND_TASKS №39–41: null = back to the Seatiko default.
+  booking_horizon_days: z.number().int().nullable().optional(),
+  min_notice_min: z.number().int().nullable().optional(),
+  min_party_size: z.number().int().nullable().optional(),
+  max_party_size: z.number().int().nullable().optional(),
+  turnover_buffer_min: z.number().int().nullable().optional(),
+  free_cancel_before_min: z.number().int().nullable().optional(),
   visit_duration_min: z.number().int().optional(),
   max_visit_duration_min: z.number().int().optional(),
 });

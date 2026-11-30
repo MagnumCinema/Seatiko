@@ -62,10 +62,13 @@ export const EXPECTED_STATUSES = ['PENDING', 'CONFIRMED', 'CHECKED_IN'];
 /** Does a booking for this many guests wait for the venue to confirm it? */
 export const needsConfirmation = (v: { confirmMinGuests: number | null }, guests: number) => v.confirmMinGuests !== null && guests >= v.confirmMinGuests;
 
-/** The window a booking holds its tables: [reserved_for, max(reserved_for, arrival) + duration). */
-export function bookingWindow(reservedFor: Date, expectedArrival: Date | null, durationMin: number): { from: Date; until: Date } {
+/**
+ * The window a booking holds its tables: [reserved_for, max(reserved_for, arrival) + duration + buffer);
+ * the venue's turnover buffer keeps the table for clearing after the guests leave (BACKEND_TASKS №40).
+ */
+export function bookingWindow(reservedFor: Date, expectedArrival: Date | null, durationMin: number, bufferMin = 0): { from: Date; until: Date } {
   const from = expectedArrival && expectedArrival > reservedFor ? expectedArrival : reservedFor;
-  return { from: reservedFor, until: new Date(from.getTime() + durationMin * MIN) };
+  return { from: reservedFor, until: new Date(from.getTime() + (durationMin + bufferMin) * MIN) };
 }
 
 /** Postgres tstzrange literal for a window. */

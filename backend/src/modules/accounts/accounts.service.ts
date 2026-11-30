@@ -30,6 +30,9 @@ export type ProfilePatch = {
 /** Anonymous address of an erased account (same as deletedEmail in Go). */
 const deletedEmail = (id: string) => `deleted-${id.slice(0, 12)}@deleted.invalid`;
 
+
+/** From this many no-shows (180 days) the guest sees a warning (APP_LOGIC §5.3; a deposit is phase 2). */
+export const NO_SHOW_WARNING = 3;
 @Injectable()
 export class AccountsService {
   constructor(
@@ -170,8 +173,13 @@ export class AccountsService {
     return user;
   }
 
+  /** The profile, with how reliable the guest has been (BACKEND_TASKS №41: no-shows and late cancellations, 180 days). */
   async me(userId: string) {
-    return presentUser(await this.user(userId));
+    const [user, reliability] = await Promise.all([this.user(userId), this.repo.reliability(userId)]);
+    return {
+      ...presentUser(user),
+      reliability: { no_shows: reliability.noShows, late_cancellations: reliability.lateCancels, warning: reliability.noShows >= NO_SHOW_WARNING },
+    };
   }
 
   async updateProfile(userId: string, p: ProfilePatch) {

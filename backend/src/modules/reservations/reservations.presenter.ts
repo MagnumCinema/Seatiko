@@ -28,6 +28,7 @@ export function presentReservation(
     status: r.status,
     ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
     ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
+    ...(r.cancelledLate ? { cancelled_late: true } : {}),
     source: r.source,
     ...(r.notes ? { notes: r.notes } : {}),
     ...(r.arrivalConfirmedAt ? { arrival_confirmed_at: formatDbTime(r.arrivalConfirmedAt) } : {}),

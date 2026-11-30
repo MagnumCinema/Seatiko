@@ -16,14 +16,15 @@ export type ScheduleReservation = {
 
 export type ScheduleSlot = { id: string; table_id: string; table_number: number; starts_at: string; ends_at: string; kind: 'RESERVATION' | 'OCCUPIED' };
 
-export function venueSchedule(reservations: ScheduleReservation[], tables: AvailabilityTable[], visitMin: number, now: Date): ScheduleSlot[] {
+export function venueSchedule(reservations: ScheduleReservation[], tables: AvailabilityTable[], visitMin: number, now: Date, bufferMin = 0): ScheduleSlot[] {
   const visit = visitMin * MIN;
   const slots: Array<{ id: string; tableId: string; tableNumber: number; start: number; end: number; kind: ScheduleSlot['kind'] }> = [];
 
   for (const r of reservations) {
     const start = r.reservedFor.getTime();
     const from = r.expectedArrival && r.expectedArrival.getTime() > start ? r.expectedArrival.getTime() : start;
-    slots.push({ id: r.id, tableId: r.tableId, tableNumber: r.tableNumber, start, end: from + r.durationMin * MIN, kind: 'RESERVATION' });
+    // The turnover buffer keeps the table busy after the booking (BACKEND_TASKS №40).
+    slots.push({ id: r.id, tableId: r.tableId, tableNumber: r.tableNumber, start, end: from + (r.durationMin + bufferMin) * MIN, kind: 'RESERVATION' });
   }
   // A reserved table whose booking record is gone still shows on the board.
   for (const t of tables) {

@@ -55,6 +55,18 @@ export const venues = pgTable(
     bookingPaused: boolean().notNull().default(false),
     /** Minutes a guest called from the waitlist has to come before the call expires; null = 10. */
     waitlistCallMin: integer(),
+    // BACKEND_TASKS №39–41: null = the Seatiko default.
+    /** Days ahead guests may book (today included); null = 7. */
+    bookingHorizonDays: integer(),
+    /** Minutes ahead a booking must start at the soonest; null = 15. */
+    minNoticeMin: integer(),
+    /** Guests in one booking; null = 1 … all the seats of the floor. */
+    minPartySize: integer(),
+    maxPartySize: integer(),
+    /** Minutes a table stays blocked after a booking (clearing, setting); null = 0. */
+    turnoverBufferMin: integer(),
+    /** A guest cancelling later than this before the booking cancels late; null = 120. */
+    freeCancelBeforeMin: integer(),
     /** Minutes before the booking the kitchen gets a preorder; null = the default (30), 0 = at the booking time. */
     preorderLeadMin: integer(),
     hoursText: text().notNull().default(''),

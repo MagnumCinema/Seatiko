@@ -5,7 +5,7 @@ import { Clock, dbDate } from '../../core/time/time.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import type { VenueRecord } from '../catalog/catalog.repository.js';
 import { tableBusyAt } from '../catalog/domain/availability.js';
-import { bookingDisabledReason, visitMinutes } from '../catalog/domain/booking-rules.js';
+import { bookingDisabledReason, freeCancelBefore, partyLimits, turnoverBuffer, visitMinutes } from '../catalog/domain/booking-rules.js';
 import { bookingTimeProblem } from '../catalog/domain/booking-time.js';
 import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
@@ -49,6 +49,13 @@ export class ReservationsService {
     private readonly tableState: TableStateRepository,
     private readonly clock: Clock,
   ) {}
+
+  /** 400 party_too_large (a banquet request instead) / party_too_small outside the venue's party sizes (BACKEND_TASKS №39). */
+  private checkParty(venue: VenueRecord, guests: number): void {
+    const { min, max } = partyLimits(venue);
+    if (guests > max) throw badRequest('party_too_large', { max_party_size: max });
+    if (guests < min) throw badRequest('party_too_small', { min_party_size: min });
+  }
 
   /** 400 invalid_time unless the start fits the venue's hours, step and booking days (BACKEND_TASKS №38). */
   private checkTime(venue: VenueRecord, start: Date, durationMin: number, grid: boolean): void {
@@ -103,6 +110,7 @@ export class ReservationsService {
     if (disabled) throw conflict('venue_not_bookable', { reason: disabled });
     const tableIds = [...new Set(input.tableIds)];
     if (input.guests < 1) throw badRequest('invalid_guests');
+    this.checkParty(venue, input.guests);
     const duration = bookingDuration(venue, input.durationMin);
     if (duration === undefined) throw badRequest('invalid_duration');
     this.checkTime(venue, input.reservedFor, duration, !(await this.offGridAllowed(userId, venue.id, input.source)));
@@ -118,7 +126,8 @@ export class ReservationsService {
         }
         const tables = await this.repo.lockTables(tx, venue.id, tableIds);
         if (tables.length !== tableIds.length) throw notFound('not_found');
-        if (await this.anyBusy(tx, venue, tables, input.reservedFor, duration)) throw conflict('table_not_free');
+        if (tables.reduce((n, t) => n + t.seats, 0) < input.guests) throw badRequest('not_enough_seats');
+        if (await this.anyBusy(tx, venue, tables, input.reservedFor, duration + turnoverBuffer(venue))) throw conflict('table_not_free');
         const at = input.reservedFor.toISOString();
         await this.repo.insert(
           tx,
@@ -137,7 +146,7 @@ export class ReservationsService {
             updatedAt: now.toISOString(),
           },
           tableIds,
-          tstzrange(bookingWindow(input.reservedFor, null, duration)),
+          tstzrange(bookingWindow(input.reservedFor, null, duration, turnoverBuffer(venue))),
         );
         await this.tableState.refresh(tx, tableIds, now);
         if (pending) publish = await this.askToConfirm(tx, venue.id, id, at);
@@ -187,9 +196,12 @@ export class ReservationsService {
         const duration = this.durationOf(r, venue);
         // A moved booking must fit like a new one; keeping its time keeps whatever was agreed.
         if (venue && input.reservedFor && input.reservedFor.getTime() !== dbDate(r.reservedFor).getTime()) this.checkTime(venue, reservedFor, duration, true);
-        if (venue && (await this.anyBusy(tx, venue, tables, reservedFor, duration, id))) throw conflict('table_not_free');
+        if (venue && input.guests !== r.guests) this.checkParty(venue, input.guests);
+        if (tables.reduce((n, t) => n + t.seats, 0) < input.guests) throw badRequest('not_enough_seats');
+        const buffer = venue ? turnoverBuffer(venue) : 0;
+        if (venue && (await this.anyBusy(tx, venue, tables, reservedFor, duration + buffer, id))) throw conflict('table_not_free');
 
-        await this.repo.replaceHeld(tx, id, tableIds, tstzrange(bookingWindow(reservedFor, null, duration)), true);
+        await this.repo.replaceHeld(tx, id, tableIds, tstzrange(bookingWindow(reservedFor, null, duration, buffer)), true);
         // A confirmed booking that grows to a party the venue confirms by hand waits for it again.
         const repend = r.status === 'CONFIRMED' && venue !== undefined && needsConfirmation(venue, input.guests) && !needsConfirmation(venue, r.guests);
         await this.repo.update(tx, id, {
@@ -223,7 +235,7 @@ export class ReservationsService {
           throw conflict('invalid_status');
         }
         const now = this.clock.now();
-        if (expectedArrival) await this.repo.setWindow(tx, id, tstzrange(bookingWindow(reservedFor, expectedArrival, this.durationOf(r, venue))));
+        if (expectedArrival) await this.repo.setWindow(tx, id, tstzrange(bookingWindow(reservedFor, expectedArrival, this.durationOf(r, venue), venue ? turnoverBuffer(venue) : 0)));
         await this.repo.update(tx, id, {
           ...(expectedArrival ? { expectedArrival: expectedArrival.toISOString() } : {}),
           arrivalConfirmedAt: now.toISOString(),
@@ -244,7 +256,10 @@ export class ReservationsService {
       const r = await this.own(tx, userId, id);
       if (r.status === 'CANCELLED' || r.status === 'CHECKED_IN') throw conflict('invalid_status');
       const now = this.clock.now();
-      await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'guest', updatedAt: now.toISOString() });
+      // Later than the venue's free cancellation time (BACKEND_TASKS №41); a booking the venue never confirmed is never late.
+      const venue = await this.catalog.publishedVenue(r.venueId, tx);
+      const late = r.status !== 'PENDING' && venue !== undefined && now.getTime() > dbDate(r.reservedFor).getTime() - freeCancelBefore(venue) * 60_000;
+      await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'guest', cancelledLate: late, updatedAt: now.toISOString() });
       await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [id]), now);
       publish.push(...(await this.cancelPreorder(tx, r, now.toISOString())));
     });

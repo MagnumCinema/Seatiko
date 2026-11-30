@@ -64,6 +64,13 @@
       "when": 1796044441909,
       "tag": "0008_booking_pause_and_waitlist_call",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796045277157,
+      "tag": "0009_venue_booking_settings",
+      "breakpoints": true
     }
   ]
 }

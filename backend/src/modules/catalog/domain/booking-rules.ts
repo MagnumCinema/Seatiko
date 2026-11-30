@@ -6,6 +6,27 @@ export const DEFAULT_VISIT_DURATION_MIN = 90;
 export const DEFAULT_MAX_VISIT_DURATION_MIN = 180;
 export const MIN_VISIT_DURATION_MIN = 30;
 export const DEFAULT_HOLD_MINUTES = 15;
+export const DEFAULT_BOOKING_HORIZON_DAYS = 7;
+export const DEFAULT_MIN_NOTICE_MIN = 15;
+export const DEFAULT_FREE_CANCEL_BEFORE_MIN = 120;
+
+/** Days ahead guests may book, today included (BACKEND_TASKS №39). */
+export const horizonDays = (v: { bookingHorizonDays?: number | null }) => v.bookingHorizonDays ?? DEFAULT_BOOKING_HORIZON_DAYS;
+/** Minutes ahead a booking must start at the soonest. */
+export const minNotice = (v: { minNoticeMin?: number | null }) => v.minNoticeMin ?? DEFAULT_MIN_NOTICE_MIN;
+/** Minutes a table stays blocked after a booking ends (BACKEND_TASKS №40). */
+export const turnoverBuffer = (v: { turnoverBufferMin?: number | null }) => v.turnoverBufferMin ?? 0;
+/** A guest cancelling later than this many minutes before the booking cancels late (BACKEND_TASKS №41). */
+export const freeCancelBefore = (v: { freeCancelBeforeMin?: number | null }) => v.freeCancelBeforeMin ?? DEFAULT_FREE_CANCEL_BEFORE_MIN;
+
+/**
+ * Guests one booking may bring: the venue's limits, else 1 to every seat of its floor (the site
+ * joins tables for larger parties). Bigger parties are pointed to a banquet request.
+ */
+export function partyLimits(v: { minPartySize?: number | null; maxPartySize?: number | null; totalSeats: number }): { min: number; max: number } {
+  return { min: v.minPartySize ?? 1, max: v.maxPartySize ?? v.totalSeats };
+}
+
 /** Why guests cannot book a venue online (BACKEND_TASKS №60), for the text they see. */
 export type BookingDisabledReason = 'not_published' | 'no_tables' | 'paused_by_owner';
 

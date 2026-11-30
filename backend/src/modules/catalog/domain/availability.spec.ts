@@ -50,6 +50,30 @@ describe('searchAvailability', () => {
   });
 });
 
+describe('venue settings (BACKEND_TASKS №39, №40)', () => {
+  it('a party larger than the venue seats online is pointed to a banquet', () => {
+    const [r] = searchAvailability([venue('v1', { maxPartySize: 6 })], [table('t8', 'v1', 8)], [], { day: now, guests: 7, durationMin: 0, windowMin: 0, limit: 2, now });
+    expect(r).toMatchObject({ fits: false, too_many_guests: true, slots: [] });
+  });
+
+  it('the turnover buffer keeps the table after the previous booking', () => {
+    // A booking 10:00–11:30 local; with a 30 min buffer the next start is 12:00, not 11:30.
+    const blocks = [{ tableId: 't2', from: new Date('2026-11-25T08:00:00Z'), until: new Date('2026-11-25T10:00:00Z') }];
+    const [r] = searchAvailability([venue('v1', { turnoverBufferMin: 30 })], [table('t2', 'v1', 2)], blocks, { day: now, guests: 2, durationMin: 0, windowMin: 0, limit: 1, now });
+    expect(r.slots[0].starts_at).toBe('2026-11-25T10:00:00Z');
+    // Before 10:00 local the 90 min booking plus 30 min buffer would run into it.
+    const before = searchAvailability([venue('v1', { turnoverBufferMin: 30, hoursText: 'Пн–Вс 07:00–22:00' })], [table('t2', 'v1', 2)], blocks, { day: now, guests: 2, durationMin: 0, windowMin: 0, limit: 3, now })[0];
+    expect(before.slots.map((x) => x.starts_at)).not.toContain('2026-11-25T06:30:00Z');
+  });
+
+  it('notice and horizon are per venue', () => {
+    const later = searchAvailability([venue('v1', { minNoticeMin: 180 })], [table('t2', 'v1', 2)], [], { day: now, guests: 2, durationMin: 0, windowMin: 0, limit: 1, now })[0];
+    expect(later.slots[0].starts_at).toBe('2026-11-25T09:00:00Z'); // 06:00Z + 3 h
+    const day3 = new Date('2026-11-28T10:00:00Z');
+    expect(searchAvailability([venue('v1', { bookingHorizonDays: 3 })], [table('t2', 'v1', 2)], [], { day: day3, guests: 2, durationMin: 0, windowMin: 0, limit: 1, now })[0].slots).toEqual([]);
+  });
+});
+
 describe('tableBusyAt', () => {
   it('treats an occupied table as busy for the rest of the visit', () => {
     const t = table('t1', 'v', 2, { status: 'OCCUPIED', occupiedSince: new Date('2026-11-25T05:30:00Z') });

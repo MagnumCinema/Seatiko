@@ -105,7 +105,14 @@ export class VenueAdminRepository {
   ownerReservations(ownerId: string | undefined) {
     const owned = this.db.select({ id: applications.venueId }).from(applications).where(eq(applications.ownerUserId, ownerId ?? ''));
     return this.db
-      .select({ r: reservations, venueName: venues.name, tableNumber: tables.number, guest: { displayName: users.displayName, firstName: users.firstName, lastName: users.lastName, email: users.email } })
+      .select({
+        r: reservations,
+        venueName: venues.name,
+        tableNumber: tables.number,
+        guest: { displayName: users.displayName, firstName: users.firstName, lastName: users.lastName, email: users.email },
+        noShows: sql<number>`(select count(*)::int from reservations g where g.user_id = ${reservations.userId} and g.status = 'NO_SHOW' and g.reserved_for > now() - interval '180 days')`,
+        lateCancels: sql<number>`(select count(*)::int from reservations g where g.user_id = ${reservations.userId} and g.cancelled_late and g.reserved_for > now() - interval '180 days')`,
+      })
       .from(reservations)
       .leftJoin(venues, eq(venues.id, reservations.venueId))
       .leftJoin(tables, eq(tables.id, reservations.tableId))

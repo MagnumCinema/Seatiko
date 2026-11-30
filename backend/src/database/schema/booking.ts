@@ -21,6 +21,8 @@ export const reservations = pgTable(
     cancelledBy: text().notNull().default(''),
     /** The venue's reason, shown to the guest. */
     cancelReason: text().notNull().default(''),
+    /** The guest cancelled later than the venue's free_cancel_before_min (BACKEND_TASKS №41). */
+    cancelledLate: boolean().notNull().default(false),
     source: text().notNull().default('WEB'),
     notes: text().notNull().default(''),
     arrivalConfirmedAt: ts('arrival_confirmed_at'),

@@ -9,7 +9,7 @@ export type Db = Pick<Database, 'select'>;
 
 export type CityRecord = typeof cities.$inferSelect;
 /** A venue with live counts; `preview` marks an application shown before publication. */
-export type VenueRecord = typeof venues.$inferSelect & { freeTables: number; tableCount: number; preview?: true };
+export type VenueRecord = typeof venues.$inferSelect & { freeTables: number; tableCount: number; totalSeats: number; preview?: true };
 export type TableRecord = typeof tables.$inferSelect;
 export type MenuItemRecord = typeof menuItems.$inferSelect;
 export type ApplicationRecord = typeof applications.$inferSelect;
@@ -21,6 +21,8 @@ export type TableBlock = { reservationId: string; tableId: string; from: string;
 const freeTables = sql<number>`(select count(*)::int from "tables" ft where ft.venue_id = "venues"."id" and ft.status = 'FREE')`.as('free_tables');
 /** Tables guests can book (with seats), whatever their state now. */
 const tableCount = sql<number>`(select count(*)::int from "tables" tc where tc.venue_id = "venues"."id" and tc.seats > 0)`.as('table_count');
+/** Seats of the whole floor (the largest party the venue can seat by joining tables). */
+const totalSeats = sql<number>`(select coalesce(sum(ts.seats), 0)::int from "tables" ts where ts.venue_id = "venues"."id")`.as('total_seats');
 
 /**
  * Average minutes guests stayed at the venue's tables over the last 30 days (closed sessions of
@@ -46,14 +48,14 @@ export class CatalogRepository {
 
   listVenues(cityId?: string): Promise<VenueRecord[]> {
     return this.db
-      .select({ ...venueColumns(), freeTables, tableCount })
+      .select({ ...venueColumns(), freeTables, tableCount, totalSeats })
       .from(venues)
       .where(cityId ? eq(venues.cityId, cityId) : undefined)
       .orderBy(asc(venues.id));
   }
 
   async getVenue(id: string, db: Db = this.db): Promise<VenueRecord | undefined> {
-    const [row] = await db.select({ ...venueColumns(), freeTables, tableCount }).from(venues).where(eq(venues.id, id));
+    const [row] = await db.select({ ...venueColumns(), freeTables, tableCount, totalSeats }).from(venues).where(eq(venues.id, id));
     return row;
   }
 

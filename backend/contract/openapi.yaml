@@ -4438,6 +4438,42 @@ components:
         booking_paused:
           type: boolean
           description: Pause online booking (guests see booking_disabled_reason paused_by_owner); false resumes it.
+        booking_horizon_days:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 90
+          description: Days ahead guests may book, today included; null = 7 (№39).
+        min_notice_min:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 1440
+          description: Minutes ahead a booking must start at the soonest; null = 15.
+        min_party_size:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 50
+          description: Fewest guests in one booking; null = 1 (400 party_too_small below).
+        max_party_size:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 200
+          description: "Most guests in one booking; null = every seat of the floor. Above it: 400 party_too_large (suggest a banquet request); /availability marks too_many_guests."
+        turnover_buffer_min:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 60
+          description: Minutes a table stays blocked after a booking for clearing; null = 0 (№40).
+        free_cancel_before_min:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 2880
+          description: A guest cancelling later than this before the booking cancels late (cancelled_late); null = 120 (№41).
         waitlist_call_min:
           type: integer
           nullable: true
@@ -4862,6 +4898,9 @@ components:
         cancel_reason:
           type: string
           description: The venue's reason when it cancelled.
+        cancelled_late:
+          type: boolean
+          description: The guest cancelled later than the venue's free_cancel_before_min (omitted otherwise).
         source:
           type: string
         notes:
@@ -5204,6 +5243,24 @@ components:
           type: integer
           nullable: true
           description: From this many guests a booking waits for the venue to confirm it (PENDING); null = all confirmed at once.
+        booking_horizon_days:
+          type: integer
+          description: The value in force. Days ahead guests may book, today included; null = 7 (№39).
+        min_notice_min:
+          type: integer
+          description: The value in force. Minutes ahead a booking must start at the soonest; null = 15.
+        min_party_size:
+          type: integer
+          description: The value in force. Fewest guests in one booking; null = 1 (400 party_too_small below).
+        max_party_size:
+          type: integer
+          description: "The value in force. Most guests in one booking; null = every seat of the floor. Above it: 400 party_too_large (suggest a banquet request); /availability marks too_many_guests."
+        turnover_buffer_min:
+          type: integer
+          description: The value in force. Minutes a table stays blocked after a booking for clearing; null = 0 (№40).
+        free_cancel_before_min:
+          type: integer
+          description: The value in force. A guest cancelling later than this before the booking cancels late (cancelled_late); null = 120 (№41).
         hours_text:
           type: string
           description: Opening hours line in venue local time, e.g. "Пн–Вс 10:00–22:00".

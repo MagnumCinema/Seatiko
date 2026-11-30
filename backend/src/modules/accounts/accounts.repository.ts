@@ -144,6 +144,18 @@ export class AccountsRepository {
       .where(eq(users.id, userId));
   }
 
+  /** No-shows and late cancellations of a guest over the last 180 days. */
+  async reliability(userId: string): Promise<{ noShows: number; lateCancels: number }> {
+    const [row] = await this.db
+      .select({
+        noShows: sql<number>`count(*) filter (where ${reservations.status} = 'NO_SHOW')::int`,
+        lateCancels: sql<number>`count(*) filter (where ${reservations.cancelledLate})::int`,
+      })
+      .from(reservations)
+      .where(and(eq(reservations.userId, userId), sql`${reservations.reservedFor} > now() - interval '180 days'`));
+    return row ?? { noShows: 0, lateCancels: 0 };
+  }
+
   /**
    * GDPR erasure of a guest's data in other tables (one transaction with the user row):
    * upcoming reservations cancelled and their tables and preorders released, contact

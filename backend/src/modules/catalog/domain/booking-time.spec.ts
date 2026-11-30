@@ -1,3 +1,4 @@
+import { partyLimits } from './booking-rules.js';
 import { bookingTimeProblem } from './booking-time.js';
 import { hoursOnWeekday, parseWeekHours } from './opening-hours.js';
 
@@ -74,5 +75,23 @@ describe('bookingTimeProblem', () => {
     expect(bookingTimeProblem(daily, at('2026-11-30T17:17:00Z'), 90, now, grid)).toBe('off_grid'); // 19:17
     expect(bookingTimeProblem(daily, at('2026-11-30T17:00:30Z'), 90, now, grid)).toBe('off_grid'); // 19:00:30
     expect(bookingTimeProblem(daily, at('2026-11-30T17:17:00Z'), 90, now, { grid: false })).toBeUndefined();
+  });
+});
+
+describe('per-venue booking window and notice (№39)', () => {
+  const now = new Date('2026-11-30T06:00:00Z');
+  it('the venue sets how far ahead and how soon', () => {
+    const wide = { hoursText: 'Пн–Вс 10:00–22:00', bookingIntervalMin: 0, bookingHorizonDays: 30 };
+    expect(bookingTimeProblem(wide, new Date('2026-12-20T17:00:00Z'), 90, now, { grid: true })).toBeUndefined();
+    const strict = { hoursText: 'Пн–Вс 10:00–22:00', bookingIntervalMin: 0, minNoticeMin: 240 };
+    expect(bookingTimeProblem(strict, new Date('2026-11-30T09:00:00Z'), 90, now, { grid: true })).toBe('too_soon');
+    expect(bookingTimeProblem(strict, new Date('2026-11-30T10:00:00Z'), 90, now, { grid: true })).toBeUndefined();
+  });
+});
+
+describe('party limits (№39)', () => {
+  it('1 to every seat of the floor by default, else the venue limits', () => {
+    expect(partyLimits({ totalSeats: 24 })).toEqual({ min: 1, max: 24 });
+    expect(partyLimits({ totalSeats: 24, minPartySize: 2, maxPartySize: 10 })).toEqual({ min: 2, max: 10 });
   });
 });

@@ -14,6 +14,13 @@ export type RuleValues = {
   confirmMinGuests: number | null;
   /** null = 10 minutes for a called waitlist guest to come. */
   waitlistCallMin: number | null;
+  // BACKEND_TASKS №39–41; null = the Seatiko default.
+  bookingHorizonDays: number | null;
+  minNoticeMin: number | null;
+  minPartySize: number | null;
+  maxPartySize: number | null;
+  turnoverBufferMin: number | null;
+  freeCancelBeforeMin: number | null;
   visitDurationMin: number;
   maxVisitDurationMin: number;
 };
@@ -37,6 +44,16 @@ export function validBookingRules(v: RuleValues): boolean {
   if (v.maxLateArrivalMin !== null && (!within(v.maxLateArrivalMin, 0, 120) || v.maxLateArrivalMin < v.holdMinutes)) return false;
   if (v.confirmMinGuests !== null && (!Number.isInteger(v.confirmMinGuests) || !within(v.confirmMinGuests, 1, 50))) return false;
   if (v.waitlistCallMin !== null && (!Number.isInteger(v.waitlistCallMin) || !within(v.waitlistCallMin, 2, 60))) return false;
+  const optional: Array<[number | null, number, number]> = [
+    [v.bookingHorizonDays, 1, 90],
+    [v.minNoticeMin, 0, 1440],
+    [v.minPartySize, 1, 50],
+    [v.maxPartySize, 1, 200],
+    [v.turnoverBufferMin, 0, 60],
+    [v.freeCancelBeforeMin, 0, 2880],
+  ];
+  if (optional.some(([value, min, max]) => value !== null && (!Number.isInteger(value) || !within(value, min, max)))) return false;
+  if (v.minPartySize !== null && v.maxPartySize !== null && v.minPartySize > v.maxPartySize) return false;
   const maxVisit = v.maxVisitDurationMin > 0 ? v.maxVisitDurationMin : DEFAULT_MAX_VISIT_DURATION_MIN;
   return v.visitDurationMin === 0 || v.visitDurationMin <= maxVisit;
 }

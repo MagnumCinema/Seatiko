@@ -45,6 +45,12 @@ export type RulesInput = Partial<{
   booking_paused: boolean;
   /** null = the default (10). */
   waitlist_call_min: number | null;
+  booking_horizon_days: number | null;
+  min_notice_min: number | null;
+  min_party_size: number | null;
+  max_party_size: number | null;
+  turnover_buffer_min: number | null;
+  free_cancel_before_min: number | null;
   visit_duration_min: number;
   max_visit_duration_min: number;
 }>;
@@ -186,6 +192,12 @@ export class VenueAdminService {
       maxLateArrivalMin: input.max_late_arrival_min === undefined ? v.maxLateArrivalMin : input.max_late_arrival_min,
       confirmMinGuests: input.confirm_min_guests === undefined ? v.confirmMinGuests : input.confirm_min_guests,
       waitlistCallMin: input.waitlist_call_min === undefined ? v.waitlistCallMin : input.waitlist_call_min,
+      bookingHorizonDays: input.booking_horizon_days === undefined ? v.bookingHorizonDays : input.booking_horizon_days,
+      minNoticeMin: input.min_notice_min === undefined ? v.minNoticeMin : input.min_notice_min,
+      minPartySize: input.min_party_size === undefined ? v.minPartySize : input.min_party_size,
+      maxPartySize: input.max_party_size === undefined ? v.maxPartySize : input.max_party_size,
+      turnoverBufferMin: input.turnover_buffer_min === undefined ? v.turnoverBufferMin : input.turnover_buffer_min,
+      freeCancelBeforeMin: input.free_cancel_before_min === undefined ? v.freeCancelBeforeMin : input.free_cancel_before_min,
       visitDurationMin: input.visit_duration_min ?? v.visitDurationMin,
       maxVisitDurationMin: input.max_visit_duration_min ?? v.maxVisitDurationMin,
     };
@@ -216,7 +228,7 @@ export class VenueAdminService {
     const rows = await this.repo.ownerReservations(role === 'admin' ? undefined : userId);
     const preorders = await this.orders.activePreorders(rows.map((x) => x.r.id));
     const now = this.clock.now();
-    return rows.map(({ r, venueName, tableNumber, guest }) => {
+    return rows.map(({ r, venueName, tableNumber, guest, noShows, lateCancels }) => {
       const po = preorders.find((o) => o.reservationId === r.id);
       return {
         id: r.id,
@@ -231,6 +243,10 @@ export class VenueAdminService {
         status: r.status,
         ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
         ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
+        ...(r.cancelledLate ? { cancelled_late: true } : {}),
+        // How reliable the guest is (BACKEND_TASKS №41): no-shows and late cancellations over the last 180 days.
+        guest_no_shows: noShows,
+        guest_late_cancellations: lateCancels,
         ...(r.arrivalConfirmedAt ? { arrival_confirmed_at: formatDbTime(r.arrivalConfirmedAt) } : {}),
         ...(r.expectedArrival ? { expected_arrival: formatDbTime(r.expectedArrival) } : {}),
         created_at: formatDbTime(r.createdAt),

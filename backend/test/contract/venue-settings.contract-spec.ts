@@ -1,0 +1,72 @@
+import { api, chisinauDate, localTime, newGuest, publishedVenue } from './client.js';
+
+// BACKEND_TASKS №39 (booking window, notice, party size per venue), №40 (turnover buffer),
+// №41 (late cancellations and no-shows). The venue is open "Пн–Вс 10:00–22:00", tables of 2, 4, 4, 6 seats.
+
+let venue: Awaited<ReturnType<typeof publishedVenue>>;
+beforeAll(async () => {
+  venue = await publishedVenue();
+});
+
+const rules = (body: Record<string, unknown>) => api('PATCH', `/api/v1/restaurant/venues/${venue.venueId}/booking-rules`, { token: venue.ownerToken, body });
+const book = (token: string, body: Record<string, unknown>) => api('POST', '/api/v1/reservations', { token, body: { venue_id: venue.venueId, guests: 2, ...body } });
+
+describe('venue booking settings (№39)', () => {
+  it('shows the values in force: Seatiko defaults until the owner sets them', async () => {
+    const v = (await api('GET', `/api/v1/venues/${venue.venueId}`)).body.venue;
+    expect(v).toMatchObject({ booking_horizon_days: 7, min_notice_min: 15, min_party_size: 1, max_party_size: 16, turnover_buffer_min: 0, free_cancel_before_min: 120 });
+    expect((await rules({ booking_horizon_days: 0 })).status).toBe(400);
+    expect((await rules({ min_party_size: 6, max_party_size: 4 })).status).toBe(400);
+  });
+
+  it('a longer window opens later days; a larger party than the venue books is sent to a banquet request', async () => {
+    const guest = await newGuest('settings-far');
+    expect((await book(guest.token, { table_id: venue.tables[0].id, reserved_for: localTime(10, '13:00') })).body).toMatchObject({ error: 'invalid_time', reason: 'too_far' });
+    await rules({ booking_horizon_days: 14, max_party_size: 6 });
+    const far = await book(guest.token, { table_id: venue.tables[0].id, reserved_for: localTime(10, '13:00') });
+    expect(far.status, JSON.stringify(far.body)).toBe(201);
+    await api('POST', `/api/v1/reservations/${far.body.reservation.id}/cancel`, { token: guest.token });
+
+    const big = await newGuest('settings-big');
+    const refused = await book(big.token, { table_ids: [venue.tables[2].id, venue.tables[3].id], guests: 8, reserved_for: localTime(2, '13:00') });
+    expect(refused.body).toEqual({ error: 'party_too_large', max_party_size: 6 });
+    const avail = await api('GET', '/api/v1/availability', { query: { date: chisinauDate(2), guests: 8, limit: 4 } });
+    expect(avail.body.venues.find((v: any) => v.venue_id === venue.venueId)).toMatchObject({ too_many_guests: true, slots: [] });
+    await rules({ booking_horizon_days: null, max_party_size: null });
+  });
+
+  it('a table must seat the whole party', async () => {
+    const guest = await newGuest('settings-seats');
+    const two = venue.tables.find((t: any) => t.seats === 2);
+    expect((await book(guest.token, { table_id: two.id, guests: 5, reserved_for: localTime(2, '15:00') })).body.error).toBe('not_enough_seats');
+  });
+});
+
+describe('turnover buffer (№40)', () => {
+  it('keeps the table after a booking for clearing', async () => {
+    await rules({ turnover_buffer_min: 30 });
+    const table = venue.tables[1];
+    const first = await book((await newGuest('buffer-1')).token, { table_id: table.id, reserved_for: localTime(3, '12:00'), duration_min: 90 });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    // 12:00 + 1.5 h = 13:30; the buffer keeps the table until 14:00.
+    expect((await book((await newGuest('buffer-2')).token, { table_id: table.id, reserved_for: localTime(3, '13:30') })).body.error).toBe('table_not_free');
+    expect((await book((await newGuest('buffer-3')).token, { table_id: table.id, reserved_for: localTime(3, '14:00') })).status).toBe(201);
+    await rules({ turnover_buffer_min: null });
+  });
+});
+
+describe('late cancellations and no-shows (№41)', () => {
+  it('a cancellation inside free_cancel_before_min is late; the owner sees it and the guest record', async () => {
+    await rules({ free_cancel_before_min: 2880 });
+    const guest = await newGuest('late-cancel');
+    const r = await book(guest.token, { table_id: venue.tables[0].id, reserved_for: localTime(1, '18:00') });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const cancelled = await api('POST', `/api/v1/reservations/${r.body.reservation.id}/cancel`, { token: guest.token });
+    expect(cancelled.body.reservation).toMatchObject({ status: 'CANCELLED', cancelled_late: true });
+    const mine = (await api('GET', '/api/v1/me', { token: guest.token })).body;
+    expect((mine.user ?? mine).reliability).toEqual({ no_shows: 0, late_cancellations: 1, warning: false });
+    const list = (await api('GET', '/api/v1/restaurant/reservations', { token: venue.ownerToken })).body.reservations;
+    expect(list.find((x: any) => x.id === r.body.reservation.id)).toMatchObject({ cancelled_late: true, guest_no_shows: 0, guest_late_cancellations: 1 });
+    await rules({ free_cancel_before_min: null });
+  });
+});
