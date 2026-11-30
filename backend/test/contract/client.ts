@@ -174,3 +174,14 @@ export async function publishedVenue(): Promise<{ venueId: string; ownerToken: s
   const qr = await api('GET', `/api/v1/restaurant/venues/${venueId}/qr`, { token: owner.token });
   return { venueId, ownerToken: owner.token, tables: qr.body.tables };
 }
+
+/** A venue-local time on a day from today, as an RFC 3339 instant (Chisinau is UTC+2 in winter, UTC+3 in summer). */
+export function localTime(daysFromToday: number, hhmm: string): string {
+  const date = chisinauDate(daysFromToday);
+  const probe = new Date(`${date}T12:00:00Z`);
+  const offset = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Chisinau', timeZoneName: 'longOffset' })
+    .formatToParts(probe)
+    .find((p) => p.type === 'timeZoneName')!
+    .value.replace('GMT', '');
+  return new Date(`${date}T${hhmm}:00${offset || '+00:00'}`).toISOString();
+}

@@ -28,6 +28,7 @@ import { VenueRolesModule } from './modules/venue-roles/venue-roles.module.js';
 import { VenueAdminModule } from './modules/venue-admin/venue-admin.module.js';
 import { WaitlistModule } from './modules/waitlist/waitlist.module.js';
 import { VenueAccessModule } from './modules/venue-access/venue-access.service.js';
+import { TableStateModule } from './modules/table-state/table-state.repository.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { GroqProxyModule } from './integrations/groq/groq-proxy.module.js';
 
@@ -56,6 +57,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     DocsModule,
     NotificationsModule,
     VenueAccessModule,
+    TableStateModule,
     OrdersModule,
     AccountsModule,
     CatalogModule,

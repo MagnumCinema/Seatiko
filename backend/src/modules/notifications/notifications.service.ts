@@ -13,7 +13,11 @@ export type NotificationKind =
   | 'PREORDER_ADULT_REMOVED'
   | 'PREORDER_AGE_REFUSED'
   | 'ADULT_GRANTED'
-  | 'ADULT_REVOKED';
+  | 'ADULT_REVOKED'
+  /** The venue cancelled the guest's booking (the reason is on the booking). */
+  | 'RESERVATION_CANCELLED'
+  /** The guest did not come: the booking became a no-show. */
+  | 'RESERVATION_NO_SHOW';
 
 export type NotificationRef = { venueId?: string; reservationId?: string; orderId?: string; at?: Date | string | null };
 

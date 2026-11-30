@@ -574,6 +574,8 @@
   "notify.preorder_created": "Precomandă nouă pentru rezervarea de la {time} · {venue}",
   "notify.preorder_updated": "Precomanda pentru rezervarea de la {time} s-a schimbat · {venue}",
   "notify.preorder_cancelled": "Precomanda pentru rezervarea de la {time} a fost anulată · {venue}",
+  "notify.reservation_cancelled": "Restaurantul a anulat rezervarea dvs. pentru {time} · {venue}",
+  "notify.reservation_no_show": "Rezervarea pentru {time} a fost închisă: nu ați venit · {venue}",
   "notify.preorder_preparing": "Precomanda pentru rezervarea de la {time} se pregătește · {venue}",
   "notify.preorder_adult_removed": "Produsele 18+ au fost scoase din precomandă: permisiunea a fost retrasă · {venue}",
   "notify.preorder_age_refused": "Produsele 18+ din precomandă nu vor fi servite: vârsta nu a fost confirmată · {venue}",

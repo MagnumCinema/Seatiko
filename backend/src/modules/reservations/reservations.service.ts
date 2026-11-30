@@ -7,11 +7,21 @@ import type { VenueRecord } from '../catalog/catalog.repository.js';
 import { tableBusyAt } from '../catalog/domain/availability.js';
 import { visitMinutes } from '../catalog/domain/booking-rules.js';
 import { bookingTimeProblem } from '../catalog/domain/booking-time.js';
+import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
-import { ACTIVE_BOOKING_LOOKBACK_MS, bookingDuration, bookingSource, bookingWindow, maxLateArrivalMinutes, tstzrange } from './domain/rules.js';
+import {
+  ACTIVE_BOOKING_LOOKBACK_MS,
+  bookingDuration,
+  bookingSource,
+  bookingWindow,
+  EXPECTED_STATUSES,
+  maxLateArrivalMinutes,
+  noShowAt,
+  tstzrange,
+} from './domain/rules.js';
 import { presentReservation } from './reservations.presenter.js';
 import { type ReservationRow, ReservationsRepository, type TableRow, type Tx } from './reservations.repository.js';
 
@@ -33,6 +43,7 @@ export class ReservationsService {
     private readonly catalog: CatalogService,
     private readonly notifications: NotificationsService,
     private readonly access: VenueAccessService,
+    private readonly tableState: TableStateRepository,
     private readonly clock: Clock,
   ) {}
 
@@ -120,7 +131,7 @@ export class ReservationsService {
           tableIds,
           tstzrange(bookingWindow(input.reservedFor, null, duration)),
         );
-        await this.repo.markReserved(tx, tableIds, at, id);
+        await this.tableState.refresh(tx, tableIds, now);
       });
     } catch (error) {
       if (overlapped(error)) throw conflict('table_not_free');
@@ -161,9 +172,7 @@ export class ReservationsService {
         if (venue && input.reservedFor && input.reservedFor.getTime() !== dbDate(r.reservedFor).getTime()) this.checkTime(venue, reservedFor, duration, true);
         if (venue && (await this.anyBusy(tx, venue, tables, reservedFor, duration, id))) throw conflict('table_not_free');
 
-        await this.repo.freeTables(tx, id, current.filter((t) => !tableIds.includes(t)));
         await this.repo.replaceHeld(tx, id, tableIds, tstzrange(bookingWindow(reservedFor, null, duration)), true);
-        await this.repo.markReserved(tx, tableIds, reservedFor.toISOString(), id, true);
         await this.repo.update(tx, id, {
           tableId: tableIds[0],
           guests: input.guests,
@@ -171,6 +180,7 @@ export class ReservationsService {
           ...(input.notes ? { notes: input.notes } : {}),
           updatedAt: this.clock.now().toISOString(),
         });
+        await this.tableState.refresh(tx, [...current, ...tableIds], this.clock.now());
       });
     } catch (error) {
       if (overlapped(error)) throw conflict('table_not_free');
@@ -211,11 +221,10 @@ export class ReservationsService {
     await this.repo.transaction(async (tx) => {
       const r = await this.own(tx, userId, id);
       if (r.status === 'CANCELLED' || r.status === 'CHECKED_IN') throw conflict('invalid_status');
-      const now = this.clock.now().toISOString();
-      await this.repo.update(tx, id, { status: 'CANCELLED', updatedAt: now });
-      await this.repo.release(tx, id);
-      await this.repo.freeTables(tx, id);
-      publish.push(...(await this.cancelPreorder(tx, r, now)));
+      const now = this.clock.now();
+      await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'guest', updatedAt: now.toISOString() });
+      await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [id]), now);
+      publish.push(...(await this.cancelPreorder(tx, r, now.toISOString())));
     });
     for (const p of publish) p();
     return this.present(id);
@@ -231,25 +240,135 @@ export class ReservationsService {
   }
 
   async remove(userId: string, id: string) {
+    const publish: Array<() => void> = [];
     await this.repo.transaction(async (tx) => {
-      await this.own(tx, userId, id);
-      await this.repo.freeTables(tx, id);
-      await this.repo.delete(tx, id);
+      const r = await this.own(tx, userId, id);
+      publish.push(...(await this.forget(tx, r)));
     });
+    for (const p of publish) p();
     return { status: 'deleted' };
   }
 
-  /** Deletes finished bookings: cancelled, checked in, or over 2 h ago. */
+  /** Deletes a booking: its unstarted preorder is cancelled (staff are told) and its tables show the next booking. */
+  private async forget(tx: Tx, r: ReservationRow): Promise<Array<() => void>> {
+    const now = this.clock.now();
+    const publish = await this.cancelPreorder(tx, r, now.toISOString());
+    const held = await this.tableState.tablesOf(tx, r.id);
+    await this.repo.delete(tx, r.id);
+    await this.tableState.refresh(tx, held, now);
+    return publish;
+  }
+
+  /** Deletes finished bookings: cancelled, no-show, or over 2 h ago (an upcoming "I'm coming" booking is not history). */
   async clearHistory(userId: string) {
+    const publish: Array<() => void> = [];
     const cleared = await this.repo.transaction(async (tx) => {
       const ids = await this.repo.historyIds(tx, userId, new Date(this.clock.now().getTime() - 2 * 3600_000));
       for (const id of ids) {
-        await this.repo.freeTables(tx, id);
-        await this.repo.delete(tx, id);
+        const r = await this.repo.lock(tx, id);
+        if (r) publish.push(...(await this.forget(tx, r)));
       }
       return ids.length;
     });
+    for (const p of publish) p();
     return { cleared };
+  }
+
+  // ---- The venue's actions on a booking (BACKEND_TASKS №22): its owner or an admin. ----
+
+  /** Locks a booking of a venue the user manages (owner of it, or admin), else 404 / 403. */
+  private async managed(tx: Tx, userId: string, id: string): Promise<ReservationRow> {
+    const r = await this.repo.lock(tx, id);
+    if (!r) throw notFound('reservation_not_found');
+    const actor = await this.access.staffActor(userId, r.venueId);
+    if (actor?.role !== 'manager' && actor?.role !== 'admin') throw forbidden();
+    return r;
+  }
+
+  /** A booking whose guest is expected and has not sat down yet, else 409 invalid_status. */
+  private async expected(tx: Tx, r: ReservationRow): Promise<void> {
+    if (!EXPECTED_STATUSES.includes(r.status) || (await this.tableState.seatedFor(tx, r.id))) throw conflict('invalid_status');
+  }
+
+  /** The venue cancels a booking with a reason the guest sees; its tables and unstarted preorder are released. */
+  async cancelByVenue(userId: string, id: string, reason: string) {
+    const publish: Array<() => void> = [];
+    await this.repo.transaction(async (tx) => {
+      const r = await this.managed(tx, userId, id);
+      await this.expected(tx, r);
+      const now = this.clock.now();
+      await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'venue', cancelReason: reason, updatedAt: now.toISOString() });
+      await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [id]), now);
+      publish.push(...(await this.cancelPreorder(tx, r, now.toISOString())));
+      publish.push(await this.notifications.notify('RESERVATION_CANCELLED', [r.userId], { venueId: r.venueId, reservationId: id, at: r.reservedFor }, tx));
+    });
+    for (const p of publish) p();
+    return this.present(id);
+  }
+
+  /** The guest came without scanning the QR: the staff seat them at the booking's tables. */
+  async seatByVenue(userId: string, id: string) {
+    await this.repo.transaction(async (tx) => {
+      const r = await this.managed(tx, userId, id);
+      await this.expected(tx, r);
+      const now = this.clock.now();
+      const start = dbDate(r.reservedFor).getTime();
+      // From 3 h before the booking time until its window is over.
+      if (now.getTime() < start - 3 * 3600_000) throw conflict('too_early');
+      const venue = await this.catalog.publishedVenue(r.venueId, tx);
+      if (now.getTime() > start + this.durationOf(r, venue) * 60_000) throw conflict('invalid_status');
+      const held = await this.tableState.tablesOf(tx, id);
+      const tableIds = held.length ? held : [r.tableId];
+      for (const t of tableIds) if (await this.tableState.activeSession(tx, t)) throw conflict('table_occupied');
+      // One session at the main table; the booking's other tables count as occupied with it.
+      await this.tableState.seat(tx, { venueId: r.venueId, tableId: r.tableId, userId: r.userId, reservationId: id }, now);
+      await this.tableState.refresh(tx, tableIds, now);
+    });
+    return this.present(id);
+  }
+
+  /** The guest did not come: from the booking time on, the venue marks a no-show and frees the tables. */
+  async noShowByVenue(userId: string, id: string) {
+    const publish: Array<() => void> = [];
+    await this.repo.transaction(async (tx) => {
+      const r = await this.managed(tx, userId, id);
+      await this.expected(tx, r);
+      const now = this.clock.now();
+      if (now < dbDate(r.reservedFor)) throw conflict('too_early');
+      publish.push(await this.markNoShow(tx, r, now));
+    });
+    for (const p of publish) p();
+    return this.present(id);
+  }
+
+  private async markNoShow(tx: Tx, r: ReservationRow, now: Date): Promise<() => void> {
+    await this.repo.update(tx, r.id, { status: 'NO_SHOW', updatedAt: now.toISOString() });
+    await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [r.id]), now);
+    return this.notifications.notify('RESERVATION_NO_SHOW', [r.userId], { venueId: r.venueId, reservationId: r.id, at: r.reservedFor }, tx);
+  }
+
+  /**
+   * Automatic no-show (the job, every minute): expected bookings nobody sat down for, past the hold
+   * (or the announced late arrival, within the venue limit). Each booking is claimed under its row
+   * lock, so several instances never mark one twice. Returns how many were marked.
+   */
+  async sweepNoShows(): Promise<number> {
+    const now = this.clock.now();
+    const candidates = await this.repo.unseatedSince(new Date(now.getTime() - 24 * 3600_000), now);
+    let marked = 0;
+    for (const c of candidates) {
+      if (now <= noShowAt(dbDate(c.r.reservedFor), c.r.expectedArrival ? dbDate(c.r.expectedArrival) : null, c.venue)) continue;
+      const publish = await this.repo.transaction(async (tx) => {
+        const r = await this.repo.lock(tx, c.r.id);
+        if (!r || !EXPECTED_STATUSES.includes(r.status) || (await this.tableState.seatedFor(tx, r.id))) return undefined;
+        return this.markNoShow(tx, r, now);
+      });
+      if (publish) {
+        publish();
+        marked++;
+      }
+    }
+    return marked;
   }
 
   /** The guest's bookings, newest first, with venue names, table numbers and preorders. */

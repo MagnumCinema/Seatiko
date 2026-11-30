@@ -17,6 +17,10 @@ export const reservations = pgTable(
     durationMin: integer().notNull().default(0),
     /** CONFIRMED | CHECKED_IN | CANCELLED | NO_SHOW */
     status: text().notNull(),
+    /** Who cancelled: '' | guest | venue | system. */
+    cancelledBy: text().notNull().default(''),
+    /** The venue's reason, shown to the guest. */
+    cancelReason: text().notNull().default(''),
     source: text().notNull().default('WEB'),
     notes: text().notNull().default(''),
     arrivalConfirmedAt: ts('arrival_confirmed_at'),
@@ -113,7 +117,7 @@ export const sessions = pgTable(
     startedAt: ts('started_at').notNull().defaultNow(),
     closedAt: ts('closed_at'),
   },
-  (t) => [index().on(t.userId), index().on(t.venueId, t.status)],
+  (t) => [index().on(t.userId), index().on(t.venueId, t.status), index().on(t.tableId, t.status), index().on(t.reservationId)],
 );
 
 export const orders = pgTable(

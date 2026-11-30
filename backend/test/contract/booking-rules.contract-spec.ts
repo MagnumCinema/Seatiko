@@ -1,4 +1,4 @@
-import { api, chisinauDate, freeSlot, newGuest, publishedVenue } from './client.js';
+import { api, freeSlot, localTime, newGuest, publishedVenue } from './client.js';
 
 // BACKEND_TASKS №38 (booking time checked on the server), №42 (0 is a value in booking rules),
 // №66 (booking comment cleaned and limited). The test venue is open "Пн–Вс 10:00–22:00".
@@ -7,17 +7,6 @@ let venue: Awaited<ReturnType<typeof publishedVenue>>;
 beforeAll(async () => {
   venue = await publishedVenue();
 });
-
-/** A venue-local time on a day from today, as an RFC 3339 instant (Chisinau is UTC+2 in winter, UTC+3 in summer). */
-function localTime(daysFromToday: number, hhmm: string): string {
-  const date = chisinauDate(daysFromToday);
-  const probe = new Date(`${date}T12:00:00Z`);
-  const offset = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Chisinau', timeZoneName: 'longOffset' })
-    .formatToParts(probe)
-    .find((p) => p.type === 'timeZoneName')!
-    .value.replace('GMT', '');
-  return new Date(`${date}T${hhmm}:00${offset || '+00:00'}`).toISOString();
-}
 
 const book = (token: string, body: Record<string, unknown>) =>
   api('POST', '/api/v1/reservations', { token, body: { venue_id: venue.venueId, table_id: venue.tables[0].id, guests: 2, ...body } });

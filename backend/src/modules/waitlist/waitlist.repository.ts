@@ -89,7 +89,4 @@ export class WaitlistRepository {
     return row;
   }
 
-  async setTable(tx: Tx, id: string, patch: Partial<typeof tables.$inferInsert>): Promise<void> {
-    await tx.update(tables).set(patch).where(eq(tables.id, id));
-  }
 }

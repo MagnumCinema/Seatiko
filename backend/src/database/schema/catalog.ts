@@ -63,7 +63,10 @@ export const tables = pgTable(
     venueId: text().notNull().references(() => venues.id, { onDelete: 'cascade' }),
     number: integer().notNull(),
     seats: integer().notNull(),
-    /** FREE | RESERVED | OCCUPIED | CLEANING — live floor state. */
+    /**
+     * FREE | RESERVED | OCCUPIED | CLEANING — live floor state, always recomputed from the facts by
+     * TableStateRepository.refresh (active session, cleaning, waitlist hold, nearest booking).
+     */
     status: text().notNull().default('FREE'),
     x: doublePrecision().notNull().default(0),
     y: doublePrecision().notNull().default(0),
@@ -72,8 +75,10 @@ export const tables = pgTable(
     reservedFor: ts('reserved_for'),
     reservationId: text(),
     qrToken: text().notNull().default(''),
+    /** Staff marked it for cleaning at this time; it becomes free again after CLEANING_MINUTES. */
+    cleaningSince: ts('cleaning_since'),
   },
-  (t) => [index().on(t.venueId)],
+  (t) => [index().on(t.venueId), index().on(t.reservationId)],
 );
 
 export const menuItems = pgTable(

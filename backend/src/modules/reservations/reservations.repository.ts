@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, gt, inArray, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { eventInquiries, reservations, reservationTables, tables, tableWatches, venues } from '../../database/schema/index.js';
+import { eventInquiries, reservations, reservationTables, sessions, tables, tableWatches, venues } from '../../database/schema/index.js';
 
 export type ReservationRow = typeof reservations.$inferSelect;
 export type TableRow = typeof tables.$inferSelect;
@@ -115,39 +115,36 @@ export class ReservationsRepository {
     await tx.update(reservationTables).set({ blocks }).where(eq(reservationTables.reservationId, id));
   }
 
-  async release(tx: Tx, id: string): Promise<void> {
-    await tx.update(reservationTables).set({ active: false }).where(eq(reservationTables.reservationId, id));
-  }
-
-  /** Live state: a table shows its nearest booking; seated / cleaning tables keep theirs. */
-  async markReserved(tx: Tx, tableIds: string[], reservedFor: string, reservationId: string, force = false): Promise<void> {
-    if (!tableIds.length) return;
-    await tx
-      .update(tables)
-      .set({ status: 'RESERVED', reservedFor, reservationId })
+  /** Bookings still expecting their guest whose time has come, nobody seated for them, with the venue rules. */
+  unseatedSince(from: Date, to: Date) {
+    return this.db
+      .select({
+        r: reservations,
+        venue: {
+          holdMinutes: venues.holdMinutes,
+          maxLateArrivalMin: venues.maxLateArrivalMin,
+          visitDurationMin: venues.visitDurationMin,
+          maxVisitDurationMin: venues.maxVisitDurationMin,
+          bookingIntervalMin: venues.bookingIntervalMin,
+          preorderLeadMin: venues.preorderLeadMin,
+        },
+      })
+      .from(reservations)
+      .innerJoin(venues, eq(venues.id, reservations.venueId))
       .where(
         and(
-          inArray(tables.id, tableIds),
-          force
-            ? undefined
-            : or(eq(tables.status, 'FREE'), and(eq(tables.status, 'RESERVED'), or(sql`${tables.reservedFor} is null`, gt(tables.reservedFor, reservedFor)))),
+          inArray(reservations.status, ['CONFIRMED', 'CHECKED_IN']),
+          sql`${reservations.reservedFor} between ${from.toISOString()} and ${to.toISOString()}`,
+          sql`not exists (select 1 from ${sessions} s where s.reservation_id = ${reservations.id})`,
         ),
       );
-  }
-
-  /** Frees the tables still showing this reservation (optionally only some of them). */
-  async freeTables(tx: Tx, reservationId: string, onlyTables?: string[]): Promise<void> {
-    await tx
-      .update(tables)
-      .set({ status: 'FREE', reservedFor: null, reservationId: null })
-      .where(and(eq(tables.reservationId, reservationId), onlyTables ? inArray(tables.id, onlyTables.length ? onlyTables : ['']) : undefined));
   }
 
   async delete(tx: Tx, id: string): Promise<void> {
     await tx.delete(reservations).where(eq(reservations.id, id));
   }
 
-  /** Finished bookings of a guest: cancelled, checked in, or more than 2 h in the past. */
+  /** Finished bookings of a guest: cancelled, no-show, or more than 2 h in the past. */
   async historyIds(tx: Tx, userId: string, cutoff: Date): Promise<string[]> {
     const rows = await tx
       .select({ id: reservations.id })
@@ -155,7 +152,7 @@ export class ReservationsRepository {
       .where(
         and(
           eq(reservations.userId, userId),
-          or(inArray(reservations.status, ['CANCELLED', 'CHECKED_IN']), sql`${reservations.reservedFor} < ${cutoff.toISOString()}`),
+          or(inArray(reservations.status, ['CANCELLED', 'NO_SHOW']), sql`${reservations.reservedFor} < ${cutoff.toISOString()}`),
         ),
       );
     return rows.map((r) => r.id);

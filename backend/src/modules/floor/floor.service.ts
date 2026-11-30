@@ -7,7 +7,9 @@ import { badRequest, conflict, forbidden, notFound } from '../../core/errors/dom
 import { acceptsTableQr, DEFAULT_QR_SECRET } from '../../core/qr/qr-token.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import { orders } from '../../database/schema/index.js';
+import { presentTable } from '../catalog/catalog.presenter.js';
 import { CatalogService } from '../catalog/catalog.service.js';
+import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { checkNumber, presentOrder } from '../orders/order.presenter.js';
 import { type OrderRecord, OrdersRepository } from '../orders/orders.repository.js';
 import { FloorRepository, type SessionRow, type WaiterCallRow } from './floor.repository.js';
@@ -45,6 +47,7 @@ export class FloorService {
     private readonly repo: FloorRepository,
     private readonly orders: OrdersRepository,
     private readonly catalog: CatalogService,
+    private readonly tableState: TableStateRepository,
     private readonly clock: Clock,
     config: ConfigService<Env, true>,
   ) {
@@ -67,21 +70,20 @@ export class FloorService {
       if (!t || t.venueId !== venueId) throw notFound('not_found');
       const signed = this.qrSecret === null ? null : { secret: this.qrSecret, venueId, tableId };
       if (!acceptsTableQr(t.qrToken, code, signed)) throw badRequest('invalid_qr_token');
-      const now = this.clock.now().toISOString();
+      const now = this.clock.now();
       let reservationId: string | null = null;
       if (t.status === 'RESERVED') {
         if (!t.reservationId) throw conflict('table_unavailable');
         const r = await this.repo.lockReservation(tx, t.reservationId);
         if (!r || r.userId !== userId) throw forbidden();
         if (r.status !== 'CONFIRMED' && r.status !== 'CHECKED_IN') throw conflict('table_unavailable');
-        await this.repo.checkIn(tx, r.id, now);
         reservationId = r.id;
       } else if (t.status !== 'FREE') {
         throw conflict('table_unavailable');
       }
-      await this.repo.insertSession(tx, { id, userId, venueId, tableId, reservationId, status: 'ACTIVE', startedAt: now });
-      if (reservationId) await this.repo.linkPreorder(tx, reservationId, id);
-      await this.repo.setTable(tx, tableId, { status: 'OCCUPIED', occupiedSince: now, reservedFor: null });
+      // Checks the booking in and links its preorder to the session; the table shows OCCUPIED.
+      await this.tableState.seat(tx, { id, venueId, tableId, userId, reservationId }, now);
+      await this.tableState.refresh(tx, [tableId], now);
     });
     return presentSession((await this.repo.session(id))!);
   }
@@ -100,11 +102,50 @@ export class FloorService {
       if (!s) throw notFound('session_not_found');
       if (s.userId !== userId) throw forbidden();
       if (s.status !== 'ACTIVE') throw conflict('session_closed');
-      const closed = await this.repo.updateSession(tx, id, { status: 'CLOSED', closedAt: this.clock.now().toISOString() });
-      await this.repo.setTable(tx, s.tableId, { status: 'FREE', occupiedSince: null, reservationId: null });
+      const now = this.clock.now();
+      const closed = await this.repo.updateSession(tx, id, { status: 'CLOSED', closedAt: now.toISOString() });
+      // A seated booking stops holding its tables; the table shows its next booking, if any.
+      const released = s.reservationId ? await this.tableState.releaseBookings(tx, [s.reservationId]) : [];
+      await this.tableState.refresh(tx, [s.tableId, ...released], now);
       return closed;
     });
     return presentSession(s);
+  }
+
+  /** The venue of a table (for the staff access check), else 404. */
+  async tableVenue(tableId: string): Promise<string> {
+    const t = await this.repo.table(tableId);
+    if (!t) throw notFound('not_found');
+    return t.venueId;
+  }
+
+  /**
+   * Staff set a table by hand (BACKEND_TASKS №54). FREE: the guests left (their session closes, a
+   * seated booking stops holding the table) and it shows its next booking, if any. CLEANING: the same,
+   * then it is free again after CLEANING_MINUTES. OCCUPIED: a walk-in sits down without the app;
+   * refused while a waitlist guest is called to it (table_held) or a booking's guest is due
+   * (table_reserved, from release_before_min before the booking).
+   */
+  async setTableStatus(tableId: string, status: 'FREE' | 'CLEANING' | 'OCCUPIED') {
+    await this.repo.transaction(async (tx) => {
+      const t = await this.repo.lockTable(tx, tableId);
+      if (!t) throw notFound('not_found');
+      const now = this.clock.now();
+      if (status !== 'OCCUPIED') {
+        const vacated = await this.tableState.vacate(tx, tableId, now);
+        await this.tableState.setCleaning(tx, tableId, status === 'CLEANING' ? now : null);
+        await this.tableState.refresh(tx, vacated, now);
+        return;
+      }
+      if (await this.tableState.activeSession(tx, tableId)) return;
+      if (t.status === 'RESERVED' && !t.reservationId) throw conflict('table_held');
+      const venue = await this.catalog.publishedVenue(t.venueId, tx);
+      if (await this.tableState.bookingDue(tx, tableId, now, venue?.releaseBeforeMin ?? 0)) throw conflict('table_reserved');
+      await this.tableState.setCleaning(tx, tableId, null);
+      await this.tableState.seat(tx, { venueId: t.venueId, tableId, userId: '', reservationId: null }, now);
+      await this.tableState.refresh(tx, [tableId], now);
+    });
+    return presentTable((await this.repo.table(tableId))!);
   }
 
   async createOrder(userId: string, sessionId: string, items: Array<{ menu_item_id: string; qty: number }>) {

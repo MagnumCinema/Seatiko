@@ -41,6 +41,21 @@ export function maxLateArrivalMinutes(v: VenueRules): number {
   return Math.max(lateArrivalLimit(v), v.holdMinutes);
 }
 
+/**
+ * When an expected guest who has not sat down becomes a no-show (APP_LOGIC §5.3): the table waits
+ * hold_minutes after the booking time, or until the late arrival announced with "I'm coming", but
+ * never longer than the venue's late-arrival limit.
+ */
+export function noShowAt(reservedFor: Date, expectedArrival: Date | null, v: VenueRules): Date {
+  const hold = reservedFor.getTime() + v.holdMinutes * MIN;
+  if (!expectedArrival) return new Date(hold);
+  const late = Math.min(expectedArrival.getTime(), reservedFor.getTime() + maxLateArrivalMinutes(v) * MIN);
+  return new Date(Math.max(hold, late));
+}
+
+/** Statuses of a booking whose guest is still expected (I'm coming = CHECKED_IN before sitting down). */
+export const EXPECTED_STATUSES = ['CONFIRMED', 'CHECKED_IN'];
+
 /** The window a booking holds its tables: [reserved_for, max(reserved_for, arrival) + duration). */
 export function bookingWindow(reservedFor: Date, expectedArrival: Date | null, durationMin: number): { from: Date; until: Date } {
   const from = expectedArrival && expectedArrival > reservedFor ? expectedArrival : reservedFor;

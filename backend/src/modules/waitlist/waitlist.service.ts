@@ -5,6 +5,7 @@ import { Clock, formatDbTime } from '../../core/time/time.js';
 import { AccountsService } from '../accounts/accounts.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { turnMinutes } from '../catalog/domain/booking-rules.js';
+import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { type EntryRow, WaitlistRepository } from './waitlist.repository.js';
 
@@ -37,6 +38,7 @@ export class WaitlistService {
     private readonly catalog: CatalogService,
     private readonly accounts: AccountsService,
     private readonly access: VenueAccessService,
+    private readonly tableState: TableStateRepository,
     private readonly clock: Clock,
   ) {}
 
@@ -136,7 +138,10 @@ export class WaitlistService {
       if (!e) throw notFound('not_found');
       if (e.userId !== userId) throw forbidden();
       if (e.status === 'SEATED') throw conflict('conflict');
-      await this.repo.update(tx, id, { status: 'LEFT', closedAt: this.clock.now().toISOString() });
+      const now = this.clock.now();
+      await this.repo.update(tx, id, { tableId: '', status: 'LEFT', closedAt: now.toISOString() });
+      // A table held for the guest who left is released.
+      await this.tableState.refresh(tx, [e.tableId], now);
     });
     return this.one(id);
   }
@@ -169,9 +174,11 @@ export class WaitlistService {
         const t = await this.repo.lockTable(tx, tableId);
         if (!t || t.venueId !== e.venueId) throw notFound('not_found');
         if (t.status !== 'FREE') throw conflict('table_not_free');
-        await this.repo.setTable(tx, tableId, { status: 'RESERVED' });
       }
-      await this.repo.update(tx, id, { status: 'READY', notifiedAt: this.clock.now().toISOString(), ...(tableId ? { tableId } : {}) });
+      const now = this.clock.now();
+      await this.repo.update(tx, id, { status: 'READY', notifiedAt: now.toISOString(), ...(tableId ? { tableId } : {}) });
+      // The READY entry holds the table (RESERVED, no booking).
+      await this.tableState.refresh(tx, [tableId], now);
     });
     return this.one(id);
   }
@@ -187,9 +194,12 @@ export class WaitlistService {
       const t = await this.repo.lockTable(tx, tid);
       if (!t || t.venueId !== e.venueId) throw notFound('not_found');
       if (t.status === 'OCCUPIED' || (t.status === 'RESERVED' && t.reservationId)) throw conflict('table_not_free');
-      const now = this.clock.now().toISOString();
-      await this.repo.setTable(tx, tid, { status: 'OCCUPIED', occupiedSince: now });
-      await this.repo.update(tx, id, { tableId: tid, status: 'SEATED', seatedAt: now, closedAt: now });
+      const now = this.clock.now();
+      // A session (the guest's account, or none for a guest at the door) keeps the table occupied until staff free it.
+      await this.tableState.seat(tx, { venueId: e.venueId, tableId: tid, userId: e.userId, reservationId: null }, now);
+      await this.repo.update(tx, id, { tableId: tid, status: 'SEATED', seatedAt: now.toISOString(), closedAt: now.toISOString() });
+      // A table held for the guest but not used is released.
+      await this.tableState.refresh(tx, [tid, e.tableId], now);
     });
     return this.one(id);
   }
@@ -201,11 +211,9 @@ export class WaitlistService {
       const e = await this.repo.lock(tx, id);
       if (!e) throw notFound('not_found');
       if (e.status === 'SEATED') throw conflict('conflict');
-      if (e.tableId) {
-        const t = await this.repo.lockTable(tx, e.tableId);
-        if (t?.status === 'RESERVED') await this.repo.setTable(tx, e.tableId, { status: 'FREE' });
-      }
-      await this.repo.update(tx, id, { tableId: '', status, closedAt: this.clock.now().toISOString() });
+      const now = this.clock.now();
+      await this.repo.update(tx, id, { tableId: '', status, closedAt: now.toISOString() });
+      await this.tableState.refresh(tx, [e.tableId], now);
     });
     return this.one(id);
   }

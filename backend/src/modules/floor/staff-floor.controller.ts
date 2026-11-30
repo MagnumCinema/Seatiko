@@ -9,6 +9,7 @@ import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { FloorService } from './floor.service.js';
 
 const statusBody = z.object({ status: z.string().min(1), venue_id: z.string().optional() });
+const tableStatusBody = z.object({ status: z.enum(['FREE', 'CLEANING', 'OCCUPIED'], 'invalid_status') });
 const ageCheckBody = z.object({ id_document_checked: z.boolean().optional(), approved: z.boolean().optional() });
 const grantBody = z.object({ id_document_checked: z.boolean().optional(), id_document_type: z.string().optional() });
 const revokeBody = z.object({ reason: z.string().optional() });
@@ -23,6 +24,14 @@ export class StaffFloorController {
     private readonly adult: AdultService,
     private readonly access: VenueAccessService,
   ) {}
+
+  /** Free a table, send it to cleaning, or seat a walk-in without the app (BACKEND_TASKS №54). */
+  @Post('tables/:id/status')
+  @HttpCode(200)
+  async tableStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: tableStatusBody }) body: z.infer<typeof tableStatusBody>) {
+    await this.access.requireStaff(user.id, await this.floor.tableVenue(id));
+    return { table: await this.floor.setTableStatus(id, body.status) };
+  }
 
   @Get('waiter-calls')
   async calls(@CurrentUser() user: AuthUser, @Query('venue_id') venueId?: string) {

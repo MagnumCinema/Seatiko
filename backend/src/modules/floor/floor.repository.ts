@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, desc, eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { orders, reservations, sessions, tables, waiterCalls } from '../../database/schema/index.js';
+import { reservations, sessions, tables, waiterCalls } from '../../database/schema/index.js';
 
 export type SessionRow = typeof sessions.$inferSelect;
 export type WaiterCallRow = typeof waiterCalls.$inferSelect;
@@ -28,12 +28,14 @@ export class FloorRepository {
     return row;
   }
 
-  async insertSession(tx: Tx, row: typeof sessions.$inferInsert): Promise<void> {
-    await tx.insert(sessions).values(row);
-  }
 
   async updateSession(tx: Tx, id: string, patch: Partial<typeof sessions.$inferInsert>): Promise<SessionRow> {
     const [row] = await tx.update(sessions).set(patch).where(eq(sessions.id, id)).returning();
+    return row;
+  }
+
+  async table(id: string) {
+    const [row] = await this.db.select().from(tables).where(eq(tables.id, id));
     return row;
   }
 
@@ -42,26 +44,13 @@ export class FloorRepository {
     return row;
   }
 
-  async setTable(tx: Tx, id: string, patch: Partial<typeof tables.$inferInsert>): Promise<void> {
-    await tx.update(tables).set(patch).where(eq(tables.id, id));
-  }
 
   async lockReservation(tx: Tx, id: string) {
     const [row] = await tx.select().from(reservations).where(eq(reservations.id, id)).for('update');
     return row;
   }
 
-  async checkIn(tx: Tx, id: string, at: string): Promise<void> {
-    await tx.update(reservations).set({ status: 'CHECKED_IN', updatedAt: at }).where(eq(reservations.id, id));
-  }
 
-  /** The booking's preorder now belongs to the table session opened at check-in. */
-  async linkPreorder(tx: Tx, reservationId: string, sessionId: string): Promise<void> {
-    await tx
-      .update(orders)
-      .set({ sessionId })
-      .where(and(eq(orders.preorder, true), eq(orders.reservationId, reservationId), eq(orders.sessionId, '')));
-  }
 
   async insertCall(row: typeof waiterCalls.$inferInsert): Promise<WaiterCallRow> {
     const [created] = await this.db.insert(waiterCalls).values(row).returning();

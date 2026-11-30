@@ -26,6 +26,8 @@ export function presentReservation(
     reserved_for: formatDbTime(r.reservedFor),
     ...(r.durationMin ? { duration_min: r.durationMin } : {}),
     status: r.status,
+    ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
+    ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
     source: r.source,
     ...(r.notes ? { notes: r.notes } : {}),
     ...(r.arrivalConfirmedAt ? { arrival_confirmed_at: formatDbTime(r.arrivalConfirmedAt) } : {}),

@@ -574,6 +574,8 @@
   "notify.preorder_created": "New preorder for the {time} booking · {venue}",
   "notify.preorder_updated": "Preorder for the {time} booking changed · {venue}",
   "notify.preorder_cancelled": "Preorder for the {time} booking cancelled · {venue}",
+  "notify.reservation_cancelled": "The restaurant cancelled your booking for {time} · {venue}",
+  "notify.reservation_no_show": "Your booking for {time} was closed as a no-show · {venue}",
   "notify.preorder_preparing": "Preorder for the {time} booking is being prepared · {venue}",
   "notify.preorder_adult_removed": "18+ items removed from your preorder: permission withdrawn · {venue}",
   "notify.preorder_age_refused": "18+ items of your preorder will not be served: age not confirmed · {venue}",

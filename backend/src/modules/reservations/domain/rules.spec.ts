@@ -1,4 +1,4 @@
-import { bookingDuration, bookingSource, bookingWindow, cleanNotes, maxLateArrivalMinutes, mergePreorderLines, preorderKitchenAt } from './rules.js';
+import { bookingDuration, bookingSource, bookingWindow, cleanNotes, maxLateArrivalMinutes, mergePreorderLines, noShowAt, preorderKitchenAt } from './rules.js';
 
 const venue = { visitDurationMin: 0, maxVisitDurationMin: 0, bookingIntervalMin: 0, holdMinutes: 15, maxLateArrivalMin: null, preorderLeadMin: null };
 
@@ -58,3 +58,20 @@ describe('booking comment', () => {
   });
 });
 
+
+describe('no-show time', () => {
+  const at = new Date('2026-11-30T17:00:00Z');
+  const rules = { visitDurationMin: 0, maxVisitDurationMin: 0, bookingIntervalMin: 0, holdMinutes: 15, maxLateArrivalMin: 30, preorderLeadMin: null };
+
+  it('waits hold_minutes after the booking time', () => {
+    expect(noShowAt(at, null, rules)).toEqual(new Date('2026-11-30T17:15:00Z'));
+    expect(noShowAt(at, null, { ...rules, holdMinutes: 0 })).toEqual(at);
+  });
+
+  it('waits for an announced late arrival, but no longer than the late limit', () => {
+    expect(noShowAt(at, new Date('2026-11-30T17:25:00Z'), rules)).toEqual(new Date('2026-11-30T17:25:00Z'));
+    expect(noShowAt(at, new Date('2026-11-30T18:00:00Z'), rules)).toEqual(new Date('2026-11-30T17:30:00Z'));
+    // An announced arrival before the hold ends never shortens the hold.
+    expect(noShowAt(at, new Date('2026-11-30T17:05:00Z'), rules)).toEqual(new Date('2026-11-30T17:15:00Z'));
+  });
+});

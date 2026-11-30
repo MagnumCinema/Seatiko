@@ -11,6 +11,8 @@ export const NOTIFICATION_TEXT: Record<string, MessageKey> = {
   PREORDER_AGE_REFUSED: "notify.preorder_age_refused",
   ADULT_GRANTED: "notify.adult_granted",
   ADULT_REVOKED: "notify.adult_revoked",
+  RESERVATION_CANCELLED: "notify.reservation_cancelled",
+  RESERVATION_NO_SHOW: "notify.reservation_no_show",
 };
 
 const STAFF_KINDS = new Set(["PREORDER_CREATED", "PREORDER_UPDATED", "PREORDER_CANCELLED"]);

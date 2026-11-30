@@ -1966,7 +1966,9 @@ export type NotificationKind =
   | "PREORDER_ADULT_REMOVED"
   | "PREORDER_AGE_REFUSED"
   | "ADULT_GRANTED"
-  | "ADULT_REVOKED";
+  | "ADULT_REVOKED"
+  | "RESERVATION_CANCELLED"
+  | "RESERVATION_NO_SHOW";
 
 /** In-app notification (GET /me/notifications, live via /me/notifications/stream). */
 export type AppNotification = {

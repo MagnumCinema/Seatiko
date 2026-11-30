@@ -222,7 +222,10 @@ export class VenueAdminService {
         guests: r.guests,
         reserved_for: formatDbTime(r.reservedFor),
         status: r.status,
+        ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
+        ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
         ...(r.arrivalConfirmedAt ? { arrival_confirmed_at: formatDbTime(r.arrivalConfirmedAt) } : {}),
+        ...(r.expectedArrival ? { expected_arrival: formatDbTime(r.expectedArrival) } : {}),
         created_at: formatDbTime(r.createdAt),
         ...(po ? { preorder: presentOrder(po, now) } : {}),
       };
