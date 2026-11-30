@@ -1,0 +1,1 @@
+ALTER TABLE "venues" ADD COLUMN "confirm_min_guests" integer;

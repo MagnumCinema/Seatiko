@@ -17,7 +17,13 @@ export type NotificationKind =
   /** The venue cancelled the guest's booking (the reason is on the booking). */
   | 'RESERVATION_CANCELLED'
   /** The guest did not come: the booking became a no-show. */
-  | 'RESERVATION_NO_SHOW';
+  | 'RESERVATION_NO_SHOW'
+  /** To the venue's owners and staff: a booking waits for confirmation. */
+  | 'RESERVATION_PENDING'
+  /** To the guest: the venue confirmed the booking. */
+  | 'RESERVATION_CONFIRMED'
+  /** To the guest: the venue declined the booking, or did not confirm it in time (the reason is on the booking). */
+  | 'RESERVATION_DECLINED';
 
 export type NotificationRef = { venueId?: string; reservationId?: string; orderId?: string; at?: Date | string | null };
 

@@ -1968,7 +1968,10 @@ export type NotificationKind =
   | "ADULT_GRANTED"
   | "ADULT_REVOKED"
   | "RESERVATION_CANCELLED"
-  | "RESERVATION_NO_SHOW";
+  | "RESERVATION_NO_SHOW"
+  | "RESERVATION_PENDING"
+  | "RESERVATION_CONFIRMED"
+  | "RESERVATION_DECLINED";
 
 /** In-app notification (GET /me/notifications, live via /me/notifications/stream). */
 export type AppNotification = {

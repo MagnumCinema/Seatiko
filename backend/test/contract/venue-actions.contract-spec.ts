@@ -111,3 +111,34 @@ describe('staff set a table (№54)', () => {
     expect((await tableNow(table.id)).status).toBe('FREE');
   });
 });
+
+describe('manual confirmation (№22: confirm / decline)', () => {
+  const rules = (body: Record<string, unknown>) => api('PATCH', `/api/v1/restaurant/venues/${venue.venueId}/booking-rules`, { token: owner(), body });
+
+  it('large parties wait for the venue, which confirms or declines; small ones are confirmed at once', async () => {
+    expect((await rules({ confirm_min_guests: 4 })).body.venue.confirm_min_guests).toBe(4);
+    const big = await newGuest('pending-big');
+    const table = venue.tables.find((t: any) => t.seats >= 4);
+    const pending = await api('POST', '/api/v1/reservations', { token: big.token, body: { venue_id: venue.venueId, table_id: table.id, guests: 4, reserved_for: localTime(5, '13:00') } });
+    expect(pending.status, JSON.stringify(pending.body)).toBe(201);
+    expect(pending.body.reservation.status).toBe('PENDING');
+    // It holds the table meanwhile.
+    expect((await tableNow(table.id)).reservation_id).toBe(pending.body.reservation.id);
+    const confirmed = await api('POST', `/api/v1/restaurant/reservations/${pending.body.reservation.id}/confirm`, { token: owner() });
+    expect(confirmed.body.reservation.status).toBe('CONFIRMED');
+    expect((await api('POST', `/api/v1/restaurant/reservations/${pending.body.reservation.id}/confirm`, { token: owner() })).status).toBe(409);
+    const notes = (await api('GET', '/api/v1/me/notifications', { token: big.token })).body.notifications.map((n: any) => n.kind);
+    expect(notes).toContain('RESERVATION_CONFIRMED');
+
+    const other = await newGuest('pending-decline');
+    const second = await api('POST', '/api/v1/reservations', { token: other.token, body: { venue_id: venue.venueId, table_id: table.id, guests: 4, reserved_for: localTime(5, '17:00') } });
+    expect(second.body.reservation.status).toBe('PENDING');
+    const declined = await api('POST', `/api/v1/restaurant/reservations/${second.body.reservation.id}/decline`, { token: owner(), body: { reason: 'Зал закрыт на банкет' } });
+    expect(declined.body.reservation).toMatchObject({ status: 'CANCELLED', cancelled_by: 'venue', cancel_reason: 'Зал закрыт на банкет' });
+
+    const small = await newGuest('pending-small');
+    const two = await api('POST', '/api/v1/reservations', { token: small.token, body: { venue_id: venue.venueId, table_id: venue.tables[0].id, guests: 2, reserved_for: localTime(5, '12:00') } });
+    expect(two.body.reservation.status).toBe('CONFIRMED');
+    expect((await rules({ confirm_min_guests: null })).body.venue.confirm_min_guests).toBeNull();
+  });
+});

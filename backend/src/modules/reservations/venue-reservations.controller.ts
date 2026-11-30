@@ -22,6 +22,20 @@ const reasonBody = z.object({
 export class VenueReservationsController {
   constructor(private readonly reservations: ReservationsService) {}
 
+  /** A booking that waited for the venue (PENDING) is confirmed; the guest is told. */
+  @Post(':id/confirm')
+  @HttpCode(200)
+  async confirm(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return { reservation: await this.reservations.confirmByVenue(user.id, id) };
+  }
+
+  /** A booking that waited for the venue (PENDING) is declined with a reason the guest sees. */
+  @Post(':id/decline')
+  @HttpCode(200)
+  async decline(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: reasonBody }) body: z.infer<typeof reasonBody>) {
+    return { reservation: await this.reservations.declineByVenue(user.id, id, body.reason) };
+  }
+
   @Post(':id/cancel')
   @HttpCode(200)
   async cancel(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: reasonBody }) body: z.infer<typeof reasonBody>) {

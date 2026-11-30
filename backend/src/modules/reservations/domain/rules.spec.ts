@@ -1,4 +1,4 @@
-import { bookingDuration, bookingSource, bookingWindow, cleanNotes, maxLateArrivalMinutes, mergePreorderLines, noShowAt, preorderKitchenAt } from './rules.js';
+import { bookingDuration, bookingSource, bookingWindow, cleanNotes, maxLateArrivalMinutes, mergePreorderLines, needsConfirmation, noShowAt, preorderKitchenAt } from './rules.js';
 
 const venue = { visitDurationMin: 0, maxVisitDurationMin: 0, bookingIntervalMin: 0, holdMinutes: 15, maxLateArrivalMin: null, preorderLeadMin: null };
 
@@ -73,5 +73,14 @@ describe('no-show time', () => {
     expect(noShowAt(at, new Date('2026-11-30T18:00:00Z'), rules)).toEqual(new Date('2026-11-30T17:30:00Z'));
     // An announced arrival before the hold ends never shortens the hold.
     expect(noShowAt(at, new Date('2026-11-30T17:05:00Z'), rules)).toEqual(new Date('2026-11-30T17:15:00Z'));
+  });
+});
+
+describe('manual confirmation', () => {
+  it('off by default; from the threshold on a booking waits for the venue', () => {
+    expect(needsConfirmation({ confirmMinGuests: null }, 20)).toBe(false);
+    expect(needsConfirmation({ confirmMinGuests: 8 }, 7)).toBe(false);
+    expect(needsConfirmation({ confirmMinGuests: 8 }, 8)).toBe(true);
+    expect(needsConfirmation({ confirmMinGuests: 1 }, 2)).toBe(true);
   });
 });

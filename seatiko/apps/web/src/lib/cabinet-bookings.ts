@@ -110,7 +110,8 @@ export function mergeBookings(
 }
 
 export const isClosed = (b: { status: string }) => b.status === "CANCELLED" || b.status === "NO_SHOW";
-export const isActive = (b: { status: string }) => b.status === "CONFIRMED" || b.status === "CHECKED_IN";
+/** Holds its table: confirmed, "I'm coming" / seated, or waiting for the venue to confirm. */
+export const isActive = (b: { status: string }) => b.status === "CONFIRMED" || b.status === "CHECKED_IN" || b.status === "PENDING";
 
 /** Not finished yet: still to come, late within the visit, or at the table now. */
 export function isUpcoming(b: CabinetBooking, now: number): boolean {
@@ -142,6 +143,7 @@ export function upcomingOwnerBookings<T extends { reserved_for: string; status: 
 /* ---------- Booking state during service ---------- */
 
 export type BookingState =
+  | "pending" // waits for the venue to confirm it (large party, venue setting)
   | "confirmed" // booked, time not come yet
   | "arrival_confirmed" // guest tapped "I'm coming" ahead of time
   | "due" // guest announced a late arrival that is still ahead
@@ -157,6 +159,7 @@ export type BookingTone = "ok" | "info" | "warn" | "danger" | "muted" | "arrived
 export function bookingState(b: CabinetBooking, now: number, holdMin: number): BookingState {
   if (b.status === "CANCELLED") return "cancelled";
   if (b.status === "NO_SHOW") return "no_show";
+  if (b.status === "PENDING") return "pending";
   if (b.status === "CHECKED_IN") {
     // The API sets CHECKED_IN both for "I'm coming" (with arrival_confirmed_at) and for a QR
     // check-in at the table (without it, possibly before the booked time).
@@ -173,6 +176,7 @@ export function bookingState(b: CabinetBooking, now: number, holdMin: number): B
 }
 
 export const STATE_TONE: Record<BookingState, BookingTone> = {
+  pending: "warn",
   confirmed: "ok",
   arrival_confirmed: "info",
   due: "warn",

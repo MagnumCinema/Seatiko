@@ -35,6 +35,8 @@ const rulesBody = z.object({
   session_start_before_min: z.number().int().optional(),
   release_before_min: z.number().int().optional(),
   max_late_arrival_min: z.number().int().nullable().optional(),
+  // From this many guests bookings wait for confirmation; null = all confirmed at once.
+  confirm_min_guests: z.number().int().nullable().optional(),
   visit_duration_min: z.number().int().optional(),
   max_visit_duration_min: z.number().int().optional(),
 });

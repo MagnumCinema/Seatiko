@@ -173,6 +173,8 @@ function useBookingText() {
     const count = (n: number, forms: PluralForms) => `${n} ${pluralize(n, forms, locale)}`;
     const stateLabel = (b: CabinetBooking, state: BookingState) => {
       switch (state) {
+        case "pending":
+          return copy.statePending;
         case "confirmed":
           return copy.stateConfirmed;
         case "arrival_confirmed":

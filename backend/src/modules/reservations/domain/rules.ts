@@ -53,8 +53,14 @@ export function noShowAt(reservedFor: Date, expectedArrival: Date | null, v: Ven
   return new Date(Math.max(hold, late));
 }
 
-/** Statuses of a booking whose guest is still expected (I'm coming = CHECKED_IN before sitting down). */
-export const EXPECTED_STATUSES = ['CONFIRMED', 'CHECKED_IN'];
+/**
+ * Statuses of a booking whose guest is still expected; they hold their tables. PENDING waits for the
+ * venue to confirm; CHECKED_IN is "I'm coming" before sitting down (or seated).
+ */
+export const EXPECTED_STATUSES = ['PENDING', 'CONFIRMED', 'CHECKED_IN'];
+
+/** Does a booking for this many guests wait for the venue to confirm it? */
+export const needsConfirmation = (v: { confirmMinGuests: number | null }, guests: number) => v.confirmMinGuests !== null && guests >= v.confirmMinGuests;
 
 /** The window a booking holds its tables: [reserved_for, max(reserved_for, arrival) + duration). */
 export function bookingWindow(reservedFor: Date, expectedArrival: Date | null, durationMin: number): { from: Date; until: Date } {

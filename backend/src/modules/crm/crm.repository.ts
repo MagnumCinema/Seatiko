@@ -159,7 +159,7 @@ export class CrmRepository {
         .update(reservations)
         .set({ status, updatedAt: at, ...(status === 'CHECKED_IN' && !r.arrivalConfirmedAt ? { arrivalConfirmedAt: at } : {}) })
         .where(eq(reservations.id, id));
-      const active = status === 'CONFIRMED' || status === 'CHECKED_IN';
+      const active = status === 'PENDING' || status === 'CONFIRMED' || status === 'CHECKED_IN';
       await tx.update(reservationTables).set({ active }).where(eq(reservationTables.reservationId, id));
       if (status === 'CANCELLED') {
         await tx.update(tables).set({ status: 'FREE', reservedFor: null, reservationId: null }).where(eq(tables.reservationId, id));

@@ -77,7 +77,7 @@ const REQUIRED_SCHEMA: Array<{ object: string; fields: RequiredField[] }> = [
       f('guests', 'Guests', 'NUMBER'),
       f('tableNumber', 'Table Number', 'NUMBER'),
       f('guestEmail', 'Guest Email', 'EMAILS'),
-      { name: 'bookingStatus', label: 'Booking Status', type: 'SELECT', options: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'] },
+      { name: 'bookingStatus', label: 'Booking Status', type: 'SELECT', options: ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'] },
       { name: 'source', label: 'Booking Source', type: 'SELECT', options: ['WEB', 'ANDROID', 'IOS', 'PHONE', 'WALK_IN'] },
       { name: 'restaurant', label: 'Restaurant', type: 'RELATION', target: 'company' },
       { name: 'guest', label: 'Guest', type: 'RELATION', target: 'person' },

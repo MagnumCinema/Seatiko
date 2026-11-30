@@ -10,8 +10,8 @@ export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 /** A table marked for cleaning becomes free again after this long. */
 export const CLEANING_MINUTES = 10;
 
-/** Booking statuses that still expect the guest. */
-const EXPECTED = ['CONFIRMED', 'CHECKED_IN'];
+/** Booking statuses that still expect the guest (and hold their tables). */
+const EXPECTED = ['PENDING', 'CONFIRMED', 'CHECKED_IN'];
 
 /** What a table shows; exported for tests of the rule. */
 export type TableFacts = {

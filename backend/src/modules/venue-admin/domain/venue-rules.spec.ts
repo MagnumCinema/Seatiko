@@ -1,6 +1,6 @@
 import { clampX, clampY, validBookingRules } from './venue-rules.js';
 
-const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, sessionStartBeforeMin: 60, releaseBeforeMin: 15, maxLateArrivalMin: 30, visitDurationMin: 90, maxVisitDurationMin: 180 };
+const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, sessionStartBeforeMin: 60, releaseBeforeMin: 15, maxLateArrivalMin: 30, visitDurationMin: 90, maxVisitDurationMin: 180, confirmMinGuests: null };
 
 describe('booking rules', () => {
   it('accepts defaults and zeros', () => {
@@ -23,6 +23,13 @@ describe('booking rules', () => {
     expect(validBookingRules({ ...base, preorderLeadMin: 200 })).toBe(false);
     expect(validBookingRules({ ...base, maxLateArrivalMin: 10, holdMinutes: 15 })).toBe(false);
     expect(validBookingRules({ ...base, visitDurationMin: 240, maxVisitDurationMin: 180 })).toBe(false);
+  });
+
+  it('manual confirmation from 1 to 50 guests, or off', () => {
+    expect(validBookingRules({ ...base, confirmMinGuests: 1 })).toBe(true);
+    expect(validBookingRules({ ...base, confirmMinGuests: 8 })).toBe(true);
+    expect(validBookingRules({ ...base, confirmMinGuests: 0 })).toBe(false);
+    expect(validBookingRules({ ...base, confirmMinGuests: 51 })).toBe(false);
   });
 
   it('keeps tables off the plan edges', () => {

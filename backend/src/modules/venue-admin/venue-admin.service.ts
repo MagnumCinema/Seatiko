@@ -40,6 +40,8 @@ export type RulesInput = Partial<{
   release_before_min: number;
   /** null = back to the default. */
   max_late_arrival_min: number | null;
+  /** null = every booking confirmed at once. */
+  confirm_min_guests: number | null;
   visit_duration_min: number;
   max_visit_duration_min: number;
 }>;
@@ -179,6 +181,7 @@ export class VenueAdminService {
       sessionStartBeforeMin: input.session_start_before_min ?? v.sessionStartBeforeMin,
       releaseBeforeMin: input.release_before_min ?? v.releaseBeforeMin,
       maxLateArrivalMin: input.max_late_arrival_min === undefined ? v.maxLateArrivalMin : input.max_late_arrival_min,
+      confirmMinGuests: input.confirm_min_guests === undefined ? v.confirmMinGuests : input.confirm_min_guests,
       visitDurationMin: input.visit_duration_min ?? v.visitDurationMin,
       maxVisitDurationMin: input.max_visit_duration_min ?? v.maxVisitDurationMin,
     };

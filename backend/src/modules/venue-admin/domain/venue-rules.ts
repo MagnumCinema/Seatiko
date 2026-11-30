@@ -10,6 +10,8 @@ export type RuleValues = {
   releaseBeforeMin: number;
   /** null = the default (30). */
   maxLateArrivalMin: number | null;
+  /** null = every booking confirmed at once; N = bookings for N+ guests wait for the venue. */
+  confirmMinGuests: number | null;
   visitDurationMin: number;
   maxVisitDurationMin: number;
 };
@@ -31,6 +33,7 @@ export function validBookingRules(v: RuleValues): boolean {
   if (v.preorderLeadMin !== null && !within(v.preorderLeadMin, 0, 180)) return false;
   // "I'm coming" can never wait less than the table is held anyway.
   if (v.maxLateArrivalMin !== null && (!within(v.maxLateArrivalMin, 0, 120) || v.maxLateArrivalMin < v.holdMinutes)) return false;
+  if (v.confirmMinGuests !== null && (!Number.isInteger(v.confirmMinGuests) || !within(v.confirmMinGuests, 1, 50))) return false;
   const maxVisit = v.maxVisitDurationMin > 0 ? v.maxVisitDurationMin : DEFAULT_MAX_VISIT_DURATION_MIN;
   return v.visitDurationMin === 0 || v.visitDurationMin <= maxVisit;
 }

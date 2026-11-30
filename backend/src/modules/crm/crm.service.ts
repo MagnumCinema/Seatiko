@@ -589,7 +589,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       const id = text(data, 'seatikoReservationId');
       const status = text(data, 'bookingStatus');
       if (!id || !status) return false;
-      if (!['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'].includes(status)) throw new Error('invalid_status');
+      if (!['PENDING', 'CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'].includes(status)) throw new Error('invalid_status');
       const result = await this.repo.setReservationStatusFromCrm(id, status, now);
       if (result === 'ok') this.trigger();
       return result === 'ok';

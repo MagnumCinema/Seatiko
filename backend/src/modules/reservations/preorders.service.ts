@@ -33,6 +33,7 @@ export class PreordersService {
     const r = await this.reservations.lock(tx, id);
     if (!r) throw notFound('not_found');
     if (r.userId !== userId) throw forbidden();
+    if (r.status === 'PENDING') throw conflict('awaiting_confirmation');
     const venue = await this.catalog.publishedVenue(r.venueId, tx);
     if (!venue || r.status !== 'CONFIRMED' || now >= preorderKitchenAt(dbDate(r.reservedFor), venue)) throw conflict('preorder_closed');
     return { r, venue };

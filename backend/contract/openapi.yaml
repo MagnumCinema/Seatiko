@@ -2391,6 +2391,77 @@ paths:
                       $ref: '#/components/schemas/RestaurantReservation'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/reservations/{id}/confirm:
+    post:
+      operationId: ConfirmReservationByVenue
+      summary: Confirm Reservation By Venue
+      description: >-
+        A booking that waits for the venue (PENDING: guests ≥ confirm_min_guests) becomes CONFIRMED; the guest gets a
+        RESERVATION_CONFIRMED notification. 409 invalid_status for any other status. Owner of the venue or admin.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reservation:
+                    $ref: '#/components/schemas/Reservation'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/reservations/{id}/decline:
+    post:
+      operationId: DeclineReservationByVenue
+      summary: Decline Reservation By Venue
+      description: >-
+        A PENDING booking is declined with a reason the guest sees: status CANCELLED, cancelled_by venue, cancel_reason;
+        its tables are released and the guest gets RESERVATION_DECLINED. A PENDING booking nobody confirmed by its time is
+        withdrawn the same way by the API (cancelled_by system). Owner of the venue or admin.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reason
+              properties:
+                reason:
+                  type: string
+                  maxLength: 300
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reservation:
+                    $ref: '#/components/schemas/Reservation'
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/restaurant/reservations/{id}/cancel:
     post:
       operationId: CancelReservationByVenue
@@ -4358,6 +4429,12 @@ components:
           type: integer
         release_before_min:
           type: integer
+        confirm_min_guests:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 50
+          description: Bookings for this many guests or more wait for the venue to confirm them (PENDING); null = all confirmed at once.
         max_late_arrival_min:
           type: integer
           nullable: true
@@ -4769,7 +4846,7 @@ components:
           type: integer
         status:
           type: string
-          description: CONFIRMED | CHECKED_IN ("I'm coming" or seated) | CANCELLED | NO_SHOW
+          description: PENDING (waits for the venue to confirm) | CONFIRMED | CHECKED_IN ("I'm coming" or seated) | CANCELLED | NO_SHOW
         cancelled_by:
           type: string
           description: Who cancelled (guest / venue); omitted otherwise.
@@ -5103,6 +5180,10 @@ components:
         preorder_lead_min:
           type: integer
           description: Minutes before the booking the kitchen gets a preorder (the value in force; 0 = at the booking time).
+        confirm_min_guests:
+          type: integer
+          nullable: true
+          description: From this many guests a booking waits for the venue to confirm it (PENDING); null = all confirmed at once.
         hours_text:
           type: string
           description: Opening hours line in venue local time, e.g. "Пн–Вс 10:00–22:00".

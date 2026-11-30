@@ -29,6 +29,8 @@ function CalendarIcon() {
 
 export function stateLabel(state: BookingState, b: CabinetBooking, copy: BookingsCopy): string {
   switch (state) {
+    case "pending":
+      return copy.statePending;
     case "confirmed":
       return copy.stateConfirmed;
     case "arrival_confirmed":

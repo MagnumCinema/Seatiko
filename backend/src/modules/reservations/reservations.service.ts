@@ -19,6 +19,7 @@ import {
   bookingWindow,
   EXPECTED_STATUSES,
   maxLateArrivalMinutes,
+  needsConfirmation,
   noShowAt,
   tstzrange,
 } from './domain/rules.js';
@@ -26,6 +27,8 @@ import { presentReservation } from './reservations.presenter.js';
 import { type ReservationRow, ReservationsRepository, type TableRow, type Tx } from './reservations.repository.js';
 
 const DAY = 24 * 3600_000;
+/** The reason a guest reads when the venue never confirmed the booking. */
+const NOT_CONFIRMED_IN_TIME = 'Ресторан не подтвердил бронь до её времени';
 const ONE_ACTIVE_MESSAGE =
   'У вас уже есть активная бронь стола. Во избежание спама система разрешает одну активную бронь. Вы можете изменить её или отменить.';
 
@@ -103,6 +106,9 @@ export class ReservationsService {
     this.checkTime(venue, input.reservedFor, duration, !(await this.offGridAllowed(userId, venue.id, input.source)));
     const now = this.clock.now();
     const id = randomUUID();
+    // Large parties (venue setting) wait for the venue to confirm.
+    const pending = needsConfirmation(venue, input.guests);
+    let publish: () => void = () => {};
     try {
       await this.repo.transaction(async (tx) => {
         if (await this.repo.hasActive(tx, userId, new Date(now.getTime() - ACTIVE_BOOKING_LOOKBACK_MS))) {
@@ -122,7 +128,7 @@ export class ReservationsService {
             guests: input.guests,
             reservedFor: at,
             durationMin: duration,
-            status: 'CONFIRMED',
+            status: pending ? 'PENDING' : 'CONFIRMED',
             source: bookingSource(input.source),
             notes: input.notes,
             createdAt: now.toISOString(),
@@ -132,12 +138,20 @@ export class ReservationsService {
           tstzrange(bookingWindow(input.reservedFor, null, duration)),
         );
         await this.tableState.refresh(tx, tableIds, now);
+        if (pending) publish = await this.askToConfirm(tx, venue.id, id, at);
       });
     } catch (error) {
       if (overlapped(error)) throw conflict('table_not_free');
       throw error;
     }
+    publish();
     return this.present(id);
+  }
+
+  /** Tells the venue's owners and staff that a booking waits for their confirmation. */
+  private async askToConfirm(tx: Tx, venueId: string, reservationId: string, at: string): Promise<() => void> {
+    const staff = await this.notifications.venueStaffRecipients(venueId, tx);
+    return this.notifications.notify('RESERVATION_PENDING', staff, { venueId, reservationId, at }, tx);
   }
 
   /** One reservation as JSON (with held tables). */
@@ -155,10 +169,11 @@ export class ReservationsService {
   }
 
   async update(userId: string, id: string, input: UpdateReservation) {
+    let publish: () => void = () => {};
     try {
       await this.repo.transaction(async (tx) => {
         const r = await this.own(tx, userId, id);
-        if (r.status !== 'CONFIRMED') throw conflict('invalid_status');
+        if (r.status !== 'CONFIRMED' && r.status !== 'PENDING') throw conflict('invalid_status');
         if (input.guests < 1) throw badRequest('invalid_params');
         const venue = await this.catalog.publishedVenue(r.venueId, tx);
         const current = (await this.repo.heldTables([id], tx)).map((h) => h.tableId);
@@ -173,19 +188,24 @@ export class ReservationsService {
         if (venue && (await this.anyBusy(tx, venue, tables, reservedFor, duration, id))) throw conflict('table_not_free');
 
         await this.repo.replaceHeld(tx, id, tableIds, tstzrange(bookingWindow(reservedFor, null, duration)), true);
+        // A confirmed booking that grows to a party the venue confirms by hand waits for it again.
+        const repend = r.status === 'CONFIRMED' && venue !== undefined && needsConfirmation(venue, input.guests) && !needsConfirmation(venue, r.guests);
         await this.repo.update(tx, id, {
           tableId: tableIds[0],
           guests: input.guests,
           reservedFor: reservedFor.toISOString(),
           ...(input.notes ? { notes: input.notes } : {}),
+          ...(repend ? { status: 'PENDING' } : {}),
           updatedAt: this.clock.now().toISOString(),
         });
         await this.tableState.refresh(tx, [...current, ...tableIds], this.clock.now());
+        if (repend) publish = await this.askToConfirm(tx, r.venueId, id, reservedFor.toISOString());
       });
     } catch (error) {
       if (overlapped(error)) throw conflict('table_not_free');
       throw error;
     }
+    publish();
     return this.present(id);
   }
 
@@ -306,6 +326,37 @@ export class ReservationsService {
     return this.present(id);
   }
 
+  /** The venue confirms a booking that waited for it (PENDING → CONFIRMED); the guest is told. */
+  async confirmByVenue(userId: string, id: string) {
+    let publish: () => void = () => {};
+    await this.repo.transaction(async (tx) => {
+      const r = await this.managed(tx, userId, id);
+      if (r.status !== 'PENDING') throw conflict('invalid_status');
+      await this.repo.update(tx, id, { status: 'CONFIRMED', updatedAt: this.clock.now().toISOString() });
+      publish = await this.notifications.notify('RESERVATION_CONFIRMED', [r.userId], { venueId: r.venueId, reservationId: id, at: r.reservedFor }, tx);
+    });
+    publish();
+    return this.present(id);
+  }
+
+  /** The venue declines a booking that waited for it, with a reason the guest sees; its tables are released. */
+  async declineByVenue(userId: string, id: string, reason: string) {
+    let publish: () => void = () => {};
+    await this.repo.transaction(async (tx) => {
+      const r = await this.managed(tx, userId, id);
+      if (r.status !== 'PENDING') throw conflict('invalid_status');
+      publish = await this.decline(tx, r, 'venue', reason, this.clock.now());
+    });
+    publish();
+    return this.present(id);
+  }
+
+  private async decline(tx: Tx, r: ReservationRow, by: 'venue' | 'system', reason: string, now: Date): Promise<() => void> {
+    await this.repo.update(tx, r.id, { status: 'CANCELLED', cancelledBy: by, cancelReason: reason, updatedAt: now.toISOString() });
+    await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [r.id]), now);
+    return this.notifications.notify('RESERVATION_DECLINED', [r.userId], { venueId: r.venueId, reservationId: r.id, at: r.reservedFor }, tx);
+  }
+
   /** The guest came without scanning the QR: the staff seat them at the booking's tables. */
   async seatByVenue(userId: string, id: string) {
     await this.repo.transaction(async (tx) => {
@@ -357,10 +408,13 @@ export class ReservationsService {
     const candidates = await this.repo.unseatedSince(new Date(now.getTime() - 24 * 3600_000), now);
     let marked = 0;
     for (const c of candidates) {
-      if (now <= noShowAt(dbDate(c.r.reservedFor), c.r.expectedArrival ? dbDate(c.r.expectedArrival) : null, c.venue)) continue;
+      // A booking still waiting for confirmation at its time is withdrawn, not a no-show.
+      const pending = c.r.status === 'PENDING';
+      if (!pending && now <= noShowAt(dbDate(c.r.reservedFor), c.r.expectedArrival ? dbDate(c.r.expectedArrival) : null, c.venue)) continue;
       const publish = await this.repo.transaction(async (tx) => {
         const r = await this.repo.lock(tx, c.r.id);
         if (!r || !EXPECTED_STATUSES.includes(r.status) || (await this.tableState.seatedFor(tx, r.id))) return undefined;
+        if (r.status === 'PENDING') return this.decline(tx, r, 'system', NOT_CONFIRMED_IN_TIME, now);
         return this.markNoShow(tx, r, now);
       });
       if (publish) {

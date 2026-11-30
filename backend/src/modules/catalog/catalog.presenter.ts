@@ -49,6 +49,8 @@ export function presentVenue(v: VenueRecord) {
     max_visit_duration_min: v.maxVisitDurationMin,
     allow_preorder: v.allowPreorder,
     preorder_lead_min: preorderLead(v),
+    // From this many guests a booking waits for the venue to confirm it (PENDING); null = confirmed at once.
+    confirm_min_guests: v.confirmMinGuests,
     ...omitEmpty({ hours_text: v.hoursText }),
   };
 }
@@ -87,6 +89,7 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     maxVisitDurationMin: or(app.maxVisitDurationMin, DEFAULT_MAX_VISIT_DURATION_MIN),
     allowPreorder: app.allowPreorder,
     preorderLeadMin: null,
+    confirmMinGuests: null,
     hoursText: '',
     freeTables: 0,
   };

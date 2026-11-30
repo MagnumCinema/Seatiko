@@ -49,6 +49,8 @@ export const venues = pgTable(
     visitDurationMin: integer().notNull().default(0),
     maxVisitDurationMin: integer().notNull().default(0),
     allowPreorder: boolean().notNull().default(false),
+    /** Bookings for this many guests or more wait for the venue to confirm them (PENDING); null = all confirmed at once. */
+    confirmMinGuests: integer(),
     /** Minutes before the booking the kitchen gets a preorder; null = the default (30), 0 = at the booking time. */
     preorderLeadMin: integer(),
     hoursText: text().notNull().default(''),

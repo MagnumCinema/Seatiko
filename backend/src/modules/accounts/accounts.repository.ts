@@ -155,7 +155,7 @@ export class AccountsRepository {
     const upcoming = await tx
       .update(reservations)
       .set({ status: 'CANCELLED', notes: '', updatedAt: nowIso })
-      .where(and(eq(reservations.userId, userId), eq(reservations.status, 'CONFIRMED'), gt(reservations.reservedFor, new Date(now.getTime() - 2 * 3600_000).toISOString())))
+      .where(and(eq(reservations.userId, userId), inArray(reservations.status, ['PENDING', 'CONFIRMED']), gt(reservations.reservedFor, new Date(now.getTime() - 2 * 3600_000).toISOString())))
       .returning({ id: reservations.id, reservedFor: reservations.reservedFor });
     await tx.update(reservations).set({ notes: '' }).where(eq(reservations.userId, userId));
 

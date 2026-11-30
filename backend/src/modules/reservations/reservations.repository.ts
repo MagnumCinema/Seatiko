@@ -63,7 +63,7 @@ export class ReservationsRepository {
     const [row] = await tx
       .select({ id: reservations.id })
       .from(reservations)
-      .where(and(eq(reservations.userId, userId), inArray(reservations.status, ['CONFIRMED', 'CHECKED_IN']), gt(reservations.reservedFor, since.toISOString())))
+      .where(and(eq(reservations.userId, userId), inArray(reservations.status, ['PENDING', 'CONFIRMED', 'CHECKED_IN']), gt(reservations.reservedFor, since.toISOString())))
       .limit(1);
     return Boolean(row);
   }
@@ -127,13 +127,14 @@ export class ReservationsRepository {
           maxVisitDurationMin: venues.maxVisitDurationMin,
           bookingIntervalMin: venues.bookingIntervalMin,
           preorderLeadMin: venues.preorderLeadMin,
+          confirmMinGuests: venues.confirmMinGuests,
         },
       })
       .from(reservations)
       .innerJoin(venues, eq(venues.id, reservations.venueId))
       .where(
         and(
-          inArray(reservations.status, ['CONFIRMED', 'CHECKED_IN']),
+          inArray(reservations.status, ['PENDING', 'CONFIRMED', 'CHECKED_IN']),
           sql`${reservations.reservedFor} between ${from.toISOString()} and ${to.toISOString()}`,
           sql`not exists (select 1 from ${sessions} s where s.reservation_id = ${reservations.id})`,
         ),

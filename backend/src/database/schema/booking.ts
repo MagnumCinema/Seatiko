@@ -15,7 +15,7 @@ export const reservations = pgTable(
     guests: integer().notNull(),
     reservedFor: ts('reserved_for').notNull(),
     durationMin: integer().notNull().default(0),
-    /** CONFIRMED | CHECKED_IN | CANCELLED | NO_SHOW */
+    /** PENDING (waits for the venue) | CONFIRMED | CHECKED_IN | CANCELLED | NO_SHOW */
     status: text().notNull(),
     /** Who cancelled: '' | guest | venue | system. */
     cancelledBy: text().notNull().default(''),
