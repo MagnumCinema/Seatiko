@@ -1,5 +1,5 @@
 import { signQr } from '../../src/core/qr/qr-token.js';
-import { api, DEMO, login, newGuest, newOwner, publishedVenue, VENUE_PROFILE } from './client.js';
+import { api, DEMO, freeSlot, login, newGuest, newOwner, publishedVenue, VENUE_PROFILE } from './client.js';
 
 // Fixes from the backend audit (2026-11-30): forged QR codes, moderation states,
 // change-request checks and the limit on password checks.
@@ -88,5 +88,22 @@ describe('password checks are rate limited', () => {
     }
     expect(statuses.slice(0, 10).every((s) => s !== 429), statuses.join(',')).toBe(true);
     expect(statuses[10]).toBe(429);
+  });
+});
+
+describe('database connections', () => {
+  it('25 concurrent preorder saves all succeed (no transaction waits for a second pooled connection)', async () => {
+    const t = (s: string) => ({ ru: s, en: s, ro: s });
+    const dish = await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/menu`, { token: venue.ownerToken, body: { category: t('Main'), name: t('Placinta'), price: 45 } });
+    expect(dish.status, JSON.stringify(dish.body)).toBe(200);
+    const guest = await newGuest('pool');
+    const slot = await freeSlot(venue.venueId, 2);
+    const booking = await api('POST', '/api/v1/reservations', { token: guest.token, body: { venue_id: venue.venueId, table_id: slot.table_id, guests: 2, reserved_for: slot.starts_at } });
+    expect(booking.status, JSON.stringify(booking.body)).toBe(201);
+    const id = booking.body.reservation.id;
+    const saves = await Promise.all(
+      Array.from({ length: 25 }, (_, i) => api('PUT', `/api/v1/reservations/${id}/preorder`, { token: guest.token, body: { items: [{ menu_item_id: dish.body.item.id, qty: 1 + (i % 3) }] } })),
+    );
+    expect(saves.map((r) => r.status)).toEqual(Array(25).fill(200));
   });
 });

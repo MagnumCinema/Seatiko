@@ -116,7 +116,7 @@ export class FloorService {
       if (s.userId !== userId) throw forbidden();
       if (s.status !== 'ACTIVE') throw conflict('session_closed');
       if (!items.length) throw badRequest('invalid_items');
-      const menu = new Map((await this.catalog.menuItemsByIds(items.map((i) => i.menu_item_id))).map((m) => [m.id, m]));
+      const menu = new Map((await this.catalog.menuItemsByIds(items.map((i) => i.menu_item_id), tx)).map((m) => [m.id, m]));
       let total = 0;
       const lines = items.map((it) => {
         if (it.qty < 1) throw badRequest('invalid_items');

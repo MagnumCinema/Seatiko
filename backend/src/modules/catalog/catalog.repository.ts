@@ -4,6 +4,9 @@ import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { applications, cities, collections, menuItems, reservations, reservationTables, tables, venues, waitlistEntries } from '../../database/schema/index.js';
 
+/** The pool or an open transaction: reads made inside a transaction must use its connection. */
+export type Db = Pick<Database, 'select'>;
+
 export type CityRecord = typeof cities.$inferSelect;
 export type VenueRecord = typeof venues.$inferSelect & { freeTables: number };
 export type TableRecord = typeof tables.$inferSelect;
@@ -38,8 +41,8 @@ export class CatalogRepository {
       .orderBy(asc(venues.id));
   }
 
-  async getVenue(id: string): Promise<VenueRecord | undefined> {
-    const [row] = await this.db.select({ ...venueColumns(), freeTables }).from(venues).where(eq(venues.id, id));
+  async getVenue(id: string, db: Db = this.db): Promise<VenueRecord | undefined> {
+    const [row] = await db.select({ ...venueColumns(), freeTables }).from(venues).where(eq(venues.id, id));
     return row;
   }
 
@@ -68,9 +71,9 @@ export class CatalogRepository {
     return this.db.select().from(menuItems).where(and(eq(menuItems.venueId, venueId), eq(menuItems.stopped, false)));
   }
 
-  menuItemsByIds(ids: string[]): Promise<MenuItemRecord[]> {
+  menuItemsByIds(ids: string[], db: Db = this.db): Promise<MenuItemRecord[]> {
     if (!ids.length) return Promise.resolve([]);
-    return this.db.select().from(menuItems).where(inArray(menuItems.id, ids));
+    return db.select().from(menuItems).where(inArray(menuItems.id, ids));
   }
 
   listCollections() {

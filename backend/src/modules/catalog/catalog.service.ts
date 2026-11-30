@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { notFound } from '../../core/errors/domain-error.js';
 import { Clock, dbDate } from '../../core/time/time.js';
 import { DEFAULT_CITY_ID } from '../../database/reference/cities.js';
-import { CatalogRepository, type TableRecord, type VenueRecord } from './catalog.repository.js';
+import { CatalogRepository, type Db, type TableRecord, type VenueRecord } from './catalog.repository.js';
 import { presentCity, presentMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
 import { type AvailabilityQuery, type AvailabilityTable, searchAvailability } from './domain/availability.js';
 import { turnMinutes, visitMinutes } from './domain/booking-rules.js';
@@ -66,14 +66,14 @@ export class CatalogService {
     throw notFound('venue_not_found');
   }
 
-  /** A published venue (not an application preview), or undefined. */
-  publishedVenue(id: string): Promise<VenueRecord | undefined> {
-    return this.repo.getVenue(id);
+  /** A published venue (not an application preview), or undefined. Inside a transaction pass `tx`. */
+  publishedVenue(id: string, tx?: Db): Promise<VenueRecord | undefined> {
+    return this.repo.getVenue(id, tx);
   }
 
-  /** Raw dishes by id, stopped ones included (preorders check them line by line). */
-  menuItemsByIds(ids: string[]) {
-    return this.repo.menuItemsByIds(ids);
+  /** Raw dishes by id, stopped ones included (preorders check them line by line). Inside a transaction pass `tx`. */
+  menuItemsByIds(ids: string[], tx?: Db) {
+    return this.repo.menuItemsByIds(ids, tx);
   }
 
   async getVenue(id: string) {

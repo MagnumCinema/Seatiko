@@ -33,7 +33,7 @@ export class PreordersService {
     const r = await this.reservations.lock(tx, id);
     if (!r) throw notFound('not_found');
     if (r.userId !== userId) throw forbidden();
-    const venue = await this.catalog.publishedVenue(r.venueId);
+    const venue = await this.catalog.publishedVenue(r.venueId, tx);
     if (!venue || r.status !== 'CONFIRMED' || now >= preorderKitchenAt(dbDate(r.reservedFor), venue)) throw conflict('preorder_closed');
     return { r, venue };
   }
@@ -57,7 +57,7 @@ export class PreordersService {
       if (!venue.allowPreorder) throw conflict('preorder_disabled');
       const lines = mergePreorderLines(items);
       if (!lines) throw badRequest('invalid_items');
-      const menu = new Map((await this.catalog.menuItemsByIds(lines.map((l) => l.id))).map((m) => [m.id, m]));
+      const menu = new Map((await this.catalog.menuItemsByIds(lines.map((l) => l.id), tx)).map((m) => [m.id, m]));
       let total = 0;
       const rows = lines.map(({ id: itemId, qty }) => {
         const mi = menu.get(itemId);
