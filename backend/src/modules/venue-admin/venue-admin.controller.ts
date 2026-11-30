@@ -37,6 +37,10 @@ const rulesBody = z.object({
   max_late_arrival_min: z.number().int().nullable().optional(),
   // From this many guests bookings wait for confirmation; null = all confirmed at once.
   confirm_min_guests: z.number().int().nullable().optional(),
+  // Pause / resume online booking (guests see booking_disabled_reason paused_by_owner).
+  booking_paused: z.boolean().optional(),
+  // Minutes a guest called from the waitlist has to come; null = 10.
+  waitlist_call_min: z.number().int().nullable().optional(),
   visit_duration_min: z.number().int().optional(),
   max_visit_duration_min: z.number().int().optional(),
 });

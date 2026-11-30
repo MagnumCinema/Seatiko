@@ -122,8 +122,10 @@ describe('manual confirmation (№22: confirm / decline)', () => {
     const pending = await api('POST', '/api/v1/reservations', { token: big.token, body: { venue_id: venue.venueId, table_id: table.id, guests: 4, reserved_for: localTime(5, '13:00') } });
     expect(pending.status, JSON.stringify(pending.body)).toBe(201);
     expect(pending.body.reservation.status).toBe('PENDING');
-    // It holds the table meanwhile.
-    expect((await tableNow(table.id)).reservation_id).toBe(pending.body.reservation.id);
+    // It holds the table meanwhile: nobody else gets that table at that time.
+    const rival = await newGuest('pending-rival');
+    const clash = await api('POST', '/api/v1/reservations', { token: rival.token, body: { venue_id: venue.venueId, table_id: table.id, guests: 2, reserved_for: localTime(5, '13:00') } });
+    expect(clash.body.error).toBe('table_not_free');
     const confirmed = await api('POST', `/api/v1/restaurant/reservations/${pending.body.reservation.id}/confirm`, { token: owner() });
     expect(confirmed.body.reservation.status).toBe('CONFIRMED');
     expect((await api('POST', `/api/v1/restaurant/reservations/${pending.body.reservation.id}/confirm`, { token: owner() })).status).toBe(409);

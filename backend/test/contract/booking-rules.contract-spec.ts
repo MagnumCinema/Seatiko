@@ -60,7 +60,7 @@ describe('booking comment (№66)', () => {
     const slot = await freeSlot(venue.venueId, 2);
     const ok = await api('POST', '/api/v1/reservations', {
       token,
-      body: { venue_id: venue.venueId, table_id: slot.table_id, guests: 2, reserved_for: slot.starts_at, notes: `  у окна\r\nдень рождения‮\u0000  ${' '.repeat(10)}` },
+      body: { venue_id: venue.venueId, table_id: slot.table_id, guests: 2, reserved_for: slot.starts_at, notes: `  у окна\r\nдень рождения\u202E\u0000  ${' '.repeat(10)}` },
     });
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);
     expect(ok.body.reservation.notes).toBe('у окна\nдень рождения');

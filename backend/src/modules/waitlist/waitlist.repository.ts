@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
+import { TURNOVER_SQL } from '../catalog/catalog.repository.js';
 import { tables, venues, waitlistEntries } from '../../database/schema/index.js';
 
 export type EntryRow = typeof waitlistEntries.$inferSelect;
@@ -65,7 +66,7 @@ export class WaitlistRepository {
       .orderBy(asc(waitlistEntries.createdAt));
   }
 
-  /** Venue facts for enrichment: name, free tables, hold minutes. */
+  /** Venue facts for enrichment: name, free tables, table count and the real table turnover. */
   venueFacts(venueIds: string[]) {
     if (!venueIds.length) return Promise.resolve([]);
     return this.db
@@ -74,6 +75,8 @@ export class WaitlistRepository {
         name: venues.name,
         holdMinutes: venues.holdMinutes,
         freeTables: sql<number>`(select count(*)::int from "tables" ft where ft.venue_id = "venues"."id" and ft.status = 'FREE')`,
+        tableCount: sql<number>`(select count(*)::int from "tables" tc where tc.venue_id = "venues"."id" and tc.seats > 0)`,
+        turnoverMin: sql<number>`${TURNOVER_SQL}`,
       })
       .from(venues)
       .where(inArray(venues.id, venueIds));
@@ -89,4 +92,19 @@ export class WaitlistRepository {
     return row;
   }
 
+
+  /** READY entries called longer ago than their venue's call time (default `defaultMin`). */
+  async overdueCalls(now: Date, defaultMin: number): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: waitlistEntries.id })
+      .from(waitlistEntries)
+      .innerJoin(venues, eq(venues.id, waitlistEntries.venueId))
+      .where(
+        and(
+          eq(waitlistEntries.status, 'READY'),
+          sql`${waitlistEntries.notifiedAt} < ${now.toISOString()}::timestamptz - make_interval(mins => coalesce(${venues.waitlistCallMin}, ${defaultMin}))`,
+        ),
+      );
+    return rows.map((r) => r.id);
+  }
 }

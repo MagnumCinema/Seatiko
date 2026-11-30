@@ -4435,6 +4435,15 @@ components:
           minimum: 1
           maximum: 50
           description: Bookings for this many guests or more wait for the venue to confirm them (PENDING); null = all confirmed at once.
+        booking_paused:
+          type: boolean
+          description: Pause online booking (guests see booking_disabled_reason paused_by_owner); false resumes it.
+        waitlist_call_min:
+          type: integer
+          nullable: true
+          minimum: 2
+          maximum: 60
+          description: Minutes a guest called from the waitlist has to come before the call expires (EXPIRED, table freed); null = 10.
         max_late_arrival_min:
           type: integer
           nullable: true
@@ -5142,6 +5151,17 @@ components:
           type: boolean
         free_tables:
           type: integer
+        table_count:
+          type: integer
+          description: Tables guests can book (with seats), whatever their state now.
+        bookable:
+          type: boolean
+          description: Guests can book online (published, has tables, not paused by the owner).
+        booking_disabled_reason:
+          type: string
+          nullable: true
+          enum: [not_published, no_tables, paused_by_owner]
+          description: Why online booking is off; null when bookable. POST /reservations answers 409 venue_not_bookable (with `reason`).
         image_url:
           type: string
         photo_urls:
@@ -5407,6 +5427,13 @@ components:
             - PREORDER_AGE_REFUSED
             - ADULT_GRANTED
             - ADULT_REVOKED
+            - RESERVATION_CANCELLED
+            - RESERVATION_NO_SHOW
+            - RESERVATION_PENDING
+            - RESERVATION_CONFIRMED
+            - RESERVATION_DECLINED
+            - WAITLIST_READY
+            - WAITLIST_EXPIRED
         venue_id:
           type: string
         venue_name:
@@ -5470,8 +5497,11 @@ components:
           type: string
         guest_name:
           type: string
+          maxLength: 80
+          description: One line (400 name_too_long).
         phone:
           type: string
+          description: Stored as +373 and 8 digits for Moldovan numbers ("069 123 456" → "+37369123456"), + and 8–15 digits otherwise; anything else → 400 invalid_phone.
         guests:
           type: integer
         zone:
@@ -5511,8 +5541,11 @@ components:
           type: string
         guest_name:
           type: string
+          maxLength: 80
+          description: One line (400 name_too_long).
         phone:
           type: string
+          description: Stored as +373 and 8 digits for Moldovan numbers ("069 123 456" → "+37369123456"), + and 8–15 digits otherwise; anything else → 400 invalid_phone.
         guests:
           type: integer
         zone:

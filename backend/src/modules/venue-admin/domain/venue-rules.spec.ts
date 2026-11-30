@@ -1,6 +1,6 @@
 import { clampX, clampY, validBookingRules } from './venue-rules.js';
 
-const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, sessionStartBeforeMin: 60, releaseBeforeMin: 15, maxLateArrivalMin: 30, visitDurationMin: 90, maxVisitDurationMin: 180, confirmMinGuests: null };
+const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, sessionStartBeforeMin: 60, releaseBeforeMin: 15, maxLateArrivalMin: 30, visitDurationMin: 90, maxVisitDurationMin: 180, confirmMinGuests: null, waitlistCallMin: null };
 
 describe('booking rules', () => {
   it('accepts defaults and zeros', () => {

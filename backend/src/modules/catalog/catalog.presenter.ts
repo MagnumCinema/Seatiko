@@ -7,6 +7,7 @@ import {
   DEFAULT_HOLD_MINUTES,
   DEFAULT_MAX_VISIT_DURATION_MIN,
   DEFAULT_VISIT_DURATION_MIN,
+  bookingDisabledReason,
   lateArrivalLimit,
   preorderLead,
 } from './domain/booking-rules.js';
@@ -36,6 +37,10 @@ export function presentVenue(v: VenueRecord) {
     average_check: v.averageCheck,
     open_now: v.openNow,
     free_tables: v.freeTables,
+    // BACKEND_TASKS №60: whether guests can book online, and why not.
+    table_count: v.tableCount,
+    bookable: bookingDisabledReason(v) === null,
+    booking_disabled_reason: bookingDisabledReason(v),
     image_url: v.imageUrl,
     ...omitEmpty({ venue_type: v.venueType, photo_urls: v.photoUrls, phone: v.phone, website: v.website, google_place_id: v.googlePlaceId, reviews: v.reviews }),
     alcohol_license_valid: v.alcoholLicense,
@@ -90,8 +95,12 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     allowPreorder: app.allowPreorder,
     preorderLeadMin: null,
     confirmMinGuests: null,
+    bookingPaused: false,
+    waitlistCallMin: null,
     hoursText: '',
     freeTables: 0,
+    tableCount: 0,
+    preview: true,
   };
 }
 

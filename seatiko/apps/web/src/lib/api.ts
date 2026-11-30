@@ -1971,7 +1971,9 @@ export type NotificationKind =
   | "RESERVATION_NO_SHOW"
   | "RESERVATION_PENDING"
   | "RESERVATION_CONFIRMED"
-  | "RESERVATION_DECLINED";
+  | "RESERVATION_DECLINED"
+  | "WAITLIST_READY"
+  | "WAITLIST_EXPIRED";
 
 /** In-app notification (GET /me/notifications, live via /me/notifications/stream). */
 export type AppNotification = {

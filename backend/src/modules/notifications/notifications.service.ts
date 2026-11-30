@@ -23,7 +23,11 @@ export type NotificationKind =
   /** To the guest: the venue confirmed the booking. */
   | 'RESERVATION_CONFIRMED'
   /** To the guest: the venue declined the booking, or did not confirm it in time (the reason is on the booking). */
-  | 'RESERVATION_DECLINED';
+  | 'RESERVATION_DECLINED'
+  /** To a waitlist guest: your table is ready, come to the host. */
+  | 'WAITLIST_READY'
+  /** To a waitlist guest: the call expired (you did not come in time). */
+  | 'WAITLIST_EXPIRED';
 
 export type NotificationRef = { venueId?: string; reservationId?: string; orderId?: string; at?: Date | string | null };
 

@@ -5,7 +5,7 @@ import { Clock, dbDate } from '../../core/time/time.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import type { VenueRecord } from '../catalog/catalog.repository.js';
 import { tableBusyAt } from '../catalog/domain/availability.js';
-import { visitMinutes } from '../catalog/domain/booking-rules.js';
+import { bookingDisabledReason, visitMinutes } from '../catalog/domain/booking-rules.js';
 import { bookingTimeProblem } from '../catalog/domain/booking-time.js';
 import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
@@ -99,6 +99,8 @@ export class ReservationsService {
   async create(userId: string, input: CreateReservation) {
     const venue = await this.catalog.publishedVenue(input.venueId);
     if (!venue) throw notFound('not_found');
+    const disabled = bookingDisabledReason(venue);
+    if (disabled) throw conflict('venue_not_bookable', { reason: disabled });
     const tableIds = [...new Set(input.tableIds)];
     if (input.guests < 1) throw badRequest('invalid_guests');
     const duration = bookingDuration(venue, input.durationMin);

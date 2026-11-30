@@ -4,7 +4,10 @@ import { badRequest, conflict, forbidden, notFound } from '../../core/errors/dom
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import { AccountsService } from '../accounts/accounts.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
-import { turnMinutes } from '../catalog/domain/booking-rules.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { cleanNotes } from '../reservations/domain/rules.js';
+import { quotedWaitMinutes } from '../catalog/domain/booking-rules.js';
+import { cleanLine, MAX_GUEST_NAME, MAX_WAITLIST_NOTE, normalizePhone } from './domain/contact.js';
 import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { type EntryRow, WaitlistRepository } from './waitlist.repository.js';
@@ -13,6 +16,8 @@ export type WaitlistInput = { venue_id?: string; guest_name?: string; phone?: st
 
 const EMPTY = { ru: '', en: '', ro: '' };
 const SOURCES = ['WEB', 'ANDROID', 'IOS', 'HOST'];
+/** Minutes a called guest has to come when the venue has not set waitlist_call_min. */
+export const DEFAULT_CALL_MIN = 10;
 const ZONES: Record<string, string> = {
   '': 'hall', зал: 'hall', hall: 'hall', indoor: 'hall', main: 'hall',
   улица: 'street', street: 'street', outside: 'street',
@@ -39,6 +44,7 @@ export class WaitlistService {
     private readonly accounts: AccountsService,
     private readonly access: VenueAccessService,
     private readonly tableState: TableStateRepository,
+    private readonly notifications: NotificationsService,
     private readonly clock: Clock,
   ) {}
 
@@ -58,7 +64,8 @@ export class WaitlistService {
         const idx = queues.filter((q) => q.venueId === e.venueId).findIndex((q) => q.id === e.id);
         if (idx >= 0) {
           position = idx + 1;
-          quoted = Math.max(0, idx - venue.freeTables) * turnMinutes({ holdMinutes: venue.holdMinutes, visitDurationMin: 0, maxVisitDurationMin: 0, bookingIntervalMin: 0 });
+          // Real turnover of the venue's tables (BACKEND_TASKS №56), not the hold time.
+          quoted = quotedWaitMinutes(position, venue.freeTables, venue.tableCount, venue.turnoverMin);
         }
       }
       const number = numbers.find((n) => n.id === e.tableId)?.number ?? 0;
@@ -102,7 +109,12 @@ export class WaitlistService {
     if (!venue) throw notFound('not_found');
     const guests = input.guests && input.guests > 0 ? input.guests : 2;
     if (guests > 30) throw badRequest('bad_request');
-    let name = (input.guest_name ?? '').trim();
+    let name = cleanLine(input.guest_name ?? '');
+    if (name.length > MAX_GUEST_NAME) throw badRequest('name_too_long');
+    const phone = normalizePhone(input.phone ?? '');
+    if (phone === undefined) throw badRequest('invalid_phone');
+    const note = cleanNotes(input.note ?? '');
+    if (note.length > MAX_WAITLIST_NOTE) throw badRequest('notes_too_long');
     if (userId) {
       if (await this.repo.hasActive(userId, venue.id)) throw conflict('conflict');
       const user = await this.accounts.user(userId).catch(() => undefined);
@@ -117,10 +129,10 @@ export class WaitlistService {
       venueId: venue.id,
       userId,
       guestName: name,
-      phone: (input.phone ?? '').trim(),
+      phone,
       guests,
       zone: normalizeZone(input.zone),
-      note: (input.note ?? '').trim(),
+      note,
       status: 'WAITING',
       source: SOURCES.includes(source) ? source : 'WEB',
       createdAt: this.clock.now().toISOString(),
@@ -166,6 +178,7 @@ export class WaitlistService {
 
   /** "Table ready": the guest is called and the table held so the floor stops offering it. */
   async notify(id: string, tableId = '') {
+    let publish: () => void = () => {};
     await this.repo.transaction(async (tx) => {
       const e = await this.repo.lock(tx, id);
       if (!e) throw notFound('not_found');
@@ -179,7 +192,10 @@ export class WaitlistService {
       await this.repo.update(tx, id, { status: 'READY', notifiedAt: now.toISOString(), ...(tableId ? { tableId } : {}) });
       // The READY entry holds the table (RESERVED, no booking).
       await this.tableState.refresh(tx, [tableId], now);
+      // A guest with an account is told in the app; one at the door is called by the host (no SMS provider yet).
+      if (e.userId) publish = await this.notifications.notify('WAITLIST_READY', [e.userId], { venueId: e.venueId, at: now }, tx);
     });
+    publish();
     return this.one(id);
   }
 
@@ -216,5 +232,28 @@ export class WaitlistService {
       await this.tableState.refresh(tx, [e.tableId], now);
     });
     return this.one(id);
+  }
+
+  /**
+   * Called guests who did not come within the venue's call time (waitlist_call_min, default 10)
+   * expire: the table they held is free again and a guest with an account is told. Run every minute.
+   */
+  async expireCalls(): Promise<number> {
+    const now = this.clock.now();
+    let expired = 0;
+    for (const id of await this.repo.overdueCalls(now, DEFAULT_CALL_MIN)) {
+      const publish = await this.repo.transaction(async (tx) => {
+        const e = await this.repo.lock(tx, id);
+        if (!e || e.status !== 'READY') return undefined;
+        await this.repo.update(tx, id, { status: 'EXPIRED', tableId: '', closedAt: now.toISOString() });
+        await this.tableState.refresh(tx, [e.tableId], now);
+        return e.userId ? this.notifications.notify('WAITLIST_EXPIRED', [e.userId], { venueId: e.venueId, at: now }, tx) : () => {};
+      });
+      if (publish) {
+        publish();
+        expired++;
+      }
+    }
+    return expired;
   }
 }

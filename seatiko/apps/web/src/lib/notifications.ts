@@ -16,6 +16,8 @@ export const NOTIFICATION_TEXT: Record<string, MessageKey> = {
   RESERVATION_PENDING: "notify.reservation_pending",
   RESERVATION_CONFIRMED: "notify.reservation_confirmed",
   RESERVATION_DECLINED: "notify.reservation_declined",
+  WAITLIST_READY: "notify.waitlist_ready",
+  WAITLIST_EXPIRED: "notify.waitlist_expired",
 };
 
 const STAFF_KINDS = new Set(["PREORDER_CREATED", "PREORDER_UPDATED", "PREORDER_CANCELLED", "RESERVATION_PENDING"]);

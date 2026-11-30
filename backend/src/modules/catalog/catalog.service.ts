@@ -5,7 +5,7 @@ import { DEFAULT_CITY_ID } from '../../database/reference/cities.js';
 import { CatalogRepository, type Db, type TableRecord, type VenueRecord } from './catalog.repository.js';
 import { presentCity, presentMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
 import { type AvailabilityQuery, type AvailabilityTable, searchAvailability } from './domain/availability.js';
-import { turnMinutes, visitMinutes } from './domain/booking-rules.js';
+import { quotedWaitMinutes, visitMinutes } from './domain/booking-rules.js';
 import { venueSchedule } from './domain/schedule.js';
 
 const DAY = 24 * 3600_000;
@@ -103,9 +103,9 @@ export class CatalogService {
 
   async waitlistSummary(venueId: string) {
     const venue = await this.requireVenue(venueId);
-    const waiting = await this.repo.waitingCount(venueId);
-    const ahead = Math.max(0, waiting - venue.freeTables);
-    return { venue_id: venueId, waiting, quoted_wait_min: ahead * turnMinutes(venue), free_tables: venue.freeTables };
+    const [waiting, turnover] = await Promise.all([this.repo.waitingCount(venueId), this.repo.turnoverMinutes(venueId)]);
+    // What a guest joining now would wait: behind everyone already waiting (BACKEND_TASKS №56).
+    return { venue_id: venueId, waiting, quoted_wait_min: quotedWaitMinutes(waiting + 1, venue.freeTables, venue.tableCount, turnover), free_tables: venue.freeTables };
   }
 
   async schedule(venueId: string) {
@@ -130,7 +130,8 @@ export class CatalogService {
   /** Free starts across a city's venues (cityId undefined = all cities). */
   async availability(cityId: string | undefined, q: Omit<AvailabilityQuery, 'now'> & { now?: Date }) {
     const now = q.now ?? this.clock.now();
-    const venues = await this.repo.listVenues(cityId);
+    // Venues whose owner paused online booking are not offered.
+    const venues = (await this.repo.listVenues(cityId)).filter((v) => !v.bookingPaused);
     const tables = await this.repo.listTablesOf(venues.map((v) => v.id));
     // Bookings around the wanted day (a day either side covers late closings and long visits).
     const blocks = await this.repo.activeBlocks(tables.map((t) => t.id), new Date(q.day.getTime() - DAY), new Date(q.day.getTime() + 2 * DAY));

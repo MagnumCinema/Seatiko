@@ -8,7 +8,8 @@ import { applications, cities, collections, menuItems, reservations, reservation
 export type Db = Pick<Database, 'select'>;
 
 export type CityRecord = typeof cities.$inferSelect;
-export type VenueRecord = typeof venues.$inferSelect & { freeTables: number };
+/** A venue with live counts; `preview` marks an application shown before publication. */
+export type VenueRecord = typeof venues.$inferSelect & { freeTables: number; tableCount: number; preview?: true };
 export type TableRecord = typeof tables.$inferSelect;
 export type MenuItemRecord = typeof menuItems.$inferSelect;
 export type ApplicationRecord = typeof applications.$inferSelect;
@@ -18,6 +19,16 @@ export type TableBlock = { reservationId: string; tableId: string; from: string;
 
 // Qualified by hand: Drizzle drops table names inside select fields, and "id" would be ambiguous.
 const freeTables = sql<number>`(select count(*)::int from "tables" ft where ft.venue_id = "venues"."id" and ft.status = 'FREE')`.as('free_tables');
+/** Tables guests can book (with seats), whatever their state now. */
+const tableCount = sql<number>`(select count(*)::int from "tables" tc where tc.venue_id = "venues"."id" and tc.seats > 0)`.as('table_count');
+
+/**
+ * Average minutes guests stayed at the venue's tables over the last 30 days (closed sessions of
+ * 10 min to 6 h), else its default visit length, else 90.
+ */
+export const TURNOVER_SQL = sql.raw(`coalesce((select round(avg(extract(epoch from (s.closed_at - s.started_at)) / 60))::int from sessions s
+  where s.venue_id = "venues"."id" and s.status = 'CLOSED' and s.closed_at > now() - interval '30 days'
+    and s.closed_at - s.started_at between interval '10 minutes' and interval '6 hours'), nullif("venues"."visit_duration_min", 0), 90)`);
 
 /** Read queries of the public catalog. No rules here. */
 @Injectable()
@@ -35,14 +46,14 @@ export class CatalogRepository {
 
   listVenues(cityId?: string): Promise<VenueRecord[]> {
     return this.db
-      .select({ ...venueColumns(), freeTables })
+      .select({ ...venueColumns(), freeTables, tableCount })
       .from(venues)
       .where(cityId ? eq(venues.cityId, cityId) : undefined)
       .orderBy(asc(venues.id));
   }
 
   async getVenue(id: string, db: Db = this.db): Promise<VenueRecord | undefined> {
-    const [row] = await db.select({ ...venueColumns(), freeTables }).from(venues).where(eq(venues.id, id));
+    const [row] = await db.select({ ...venueColumns(), freeTables, tableCount }).from(venues).where(eq(venues.id, id));
     return row;
   }
 
@@ -51,10 +62,20 @@ export class CatalogRepository {
     return row;
   }
 
-  /** Venue ids that have at least one table with seats (bookable on the map). */
+  /** Venue ids taking online bookings: a table with seats, not paused by the owner (bookable on the map). */
   async bookableVenueIds(): Promise<Set<string>> {
-    const rows = await this.db.selectDistinct({ id: tables.venueId }).from(tables).where(sql`${tables.seats} > 0`);
+    const rows = await this.db
+      .selectDistinct({ id: tables.venueId })
+      .from(tables)
+      .innerJoin(venues, eq(venues.id, tables.venueId))
+      .where(and(sql`${tables.seats} > 0`, eq(venues.bookingPaused, false)));
     return new Set(rows.map((r) => r.id));
+  }
+
+  /** Average minutes guests stayed at the venue's tables lately (TURNOVER_SQL). */
+  async turnoverMinutes(venueId: string): Promise<number> {
+    const [row] = await this.db.select({ min: sql<number>`${TURNOVER_SQL}` }).from(venues).where(eq(venues.id, venueId));
+    return row?.min ?? 90;
   }
 
   listTables(venueId: string): Promise<TableRecord[]> {

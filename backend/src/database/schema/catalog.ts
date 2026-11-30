@@ -51,6 +51,10 @@ export const venues = pgTable(
     allowPreorder: boolean().notNull().default(false),
     /** Bookings for this many guests or more wait for the venue to confirm them (PENDING); null = all confirmed at once. */
     confirmMinGuests: integer(),
+    /** The owner paused online booking (BACKEND_TASKS №60). */
+    bookingPaused: boolean().notNull().default(false),
+    /** Minutes a guest called from the waitlist has to come before the call expires; null = 10. */
+    waitlistCallMin: integer(),
     /** Minutes before the booking the kitchen gets a preorder; null = the default (30), 0 = at the booking time. */
     preorderLeadMin: integer(),
     hoursText: text().notNull().default(''),

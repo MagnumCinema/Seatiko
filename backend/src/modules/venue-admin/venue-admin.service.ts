@@ -42,6 +42,9 @@ export type RulesInput = Partial<{
   max_late_arrival_min: number | null;
   /** null = every booking confirmed at once. */
   confirm_min_guests: number | null;
+  booking_paused: boolean;
+  /** null = the default (10). */
+  waitlist_call_min: number | null;
   visit_duration_min: number;
   max_visit_duration_min: number;
 }>;
@@ -182,11 +185,12 @@ export class VenueAdminService {
       releaseBeforeMin: input.release_before_min ?? v.releaseBeforeMin,
       maxLateArrivalMin: input.max_late_arrival_min === undefined ? v.maxLateArrivalMin : input.max_late_arrival_min,
       confirmMinGuests: input.confirm_min_guests === undefined ? v.confirmMinGuests : input.confirm_min_guests,
+      waitlistCallMin: input.waitlist_call_min === undefined ? v.waitlistCallMin : input.waitlist_call_min,
       visitDurationMin: input.visit_duration_min ?? v.visitDurationMin,
       maxVisitDurationMin: input.max_visit_duration_min ?? v.maxVisitDurationMin,
     };
     if (!validBookingRules(next)) throw badRequest('bad_request');
-    await this.repo.updateVenue(venueId, { ...next, allowPreorder: input.allow_preorder ?? v.allowPreorder });
+    await this.repo.updateVenue(venueId, { ...next, allowPreorder: input.allow_preorder ?? v.allowPreorder, bookingPaused: input.booking_paused ?? v.bookingPaused });
     return presentVenue((await this.catalog.publishedVenue(venueId))!);
   }
 

@@ -6,8 +6,17 @@ export const DEFAULT_VISIT_DURATION_MIN = 90;
 export const DEFAULT_MAX_VISIT_DURATION_MIN = 180;
 export const MIN_VISIT_DURATION_MIN = 30;
 export const DEFAULT_HOLD_MINUTES = 15;
-/** Fallback table turn time used to quote waitlist waits. */
-export const DEFAULT_TURN_MINUTES = 20;
+/** Why guests cannot book a venue online (BACKEND_TASKS №60), for the text they see. */
+export type BookingDisabledReason = 'not_published' | 'no_tables' | 'paused_by_owner';
+
+/** Null when the venue takes online bookings. */
+export function bookingDisabledReason(v: { preview?: true; tableCount: number; bookingPaused: boolean }): BookingDisabledReason | null {
+  if (v.preview) return 'not_published';
+  if (v.tableCount === 0) return 'no_tables';
+  if (v.bookingPaused) return 'paused_by_owner';
+  return null;
+}
+
 export const DEFAULT_MAX_LATE_ARRIVAL_MIN = 30;
 export const DEFAULT_PREORDER_LEAD_MIN = 30;
 
@@ -52,7 +61,13 @@ export function venueBookingDuration(v: BookingRules, requested: number): number
   return best || options[0] || visitMinutes(v);
 }
 
-/** Waitlist turn time: the venue hold, else 20 minutes. */
-export function turnMinutes(v: BookingRules): number {
-  return v.holdMinutes > 0 ? v.holdMinutes : DEFAULT_TURN_MINUTES;
+
+/**
+ * Minutes a waitlist guest at `position` (1 = next) should expect: none while a free table is left
+ * for them, else one table turnover per table that must free up first, spread over the floor.
+ */
+export function quotedWaitMinutes(position: number, freeTables: number, tableCount: number, turnoverMin: number): number {
+  const ahead = position - freeTables;
+  if (ahead <= 0) return 0;
+  return Math.ceil((ahead * turnoverMin) / Math.max(1, tableCount));
 }
