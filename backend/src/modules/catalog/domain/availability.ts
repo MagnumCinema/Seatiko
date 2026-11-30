@@ -2,25 +2,14 @@
 // the service loads venues, tables and active bookings, this decides.
 import { formatTime, venueLocalParts, venueLocalTime } from '../../../core/time/time.js';
 import { type BookingRules, DEFAULT_BOOKING_INTERVAL_MIN, venueBookingDuration, visitMinutes } from './booking-rules.js';
+import { MIN_BOOKING_LEAD_MIN, withinBookingDays } from './booking-time.js';
+import { hoursOnWeekday, weekdayOf } from './opening-hours.js';
 
-/** A guest cannot book a start sooner than this from now (MIN_LEAD_MIN on the web). */
-export const MIN_BOOKING_LEAD_MIN = 15;
+export { MIN_BOOKING_LEAD_MIN } from './booking-time.js';
+export { DEFAULT_OPENING_HOURS, type OpeningHours, parseOpeningHours } from './opening-hours.js';
+
 export const DEFAULT_AVAILABILITY_WINDOW_MIN = 90;
 const MIN = 60_000;
-
-export type OpeningHours = { openMin: number; closeMin: number };
-export const DEFAULT_OPENING_HOURS: OpeningHours = { openMin: 10 * 60, closeMin: 23 * 60 };
-
-/** "Пн–Вс 10:00–22:00" / "Mon–Sun 12:00–01:00" → minutes from local midnight (close may pass 24h). */
-export function parseOpeningHours(text: string): OpeningHours {
-  const m = /(\d{1,2}):(\d{2})\s*[–-]\s*(\d{1,2}):(\d{2})/.exec(text);
-  if (!m) return DEFAULT_OPENING_HOURS;
-  const open = Number(m[1]) * 60 + Number(m[2]);
-  let close = Number(m[3]) * 60 + Number(m[4]);
-  if (open >= 24 * 60 || close > 24 * 60) return DEFAULT_OPENING_HOURS;
-  if (close <= open) close += 24 * 60;
-  return { openMin: open, closeMin: close };
-}
 
 export type AvailabilityVenue = BookingRules & { id: string; rating: number; hoursText: string };
 export type AvailabilityTable = {
@@ -81,10 +70,12 @@ export function tableBusyAt(t: AvailabilityTable, blocks: Block[], start: Date, 
 
 type FreeStart = { at: Date; slot: Slot };
 
+/** Starts on the day's grid within its opening hours (by weekday; none on a day off or outside the 7 bookable days). */
 function freeStarts(v: AvailabilityVenue, candidates: AvailabilityTable[], blocks: Block[], q: AvailabilityQuery, durationMin: number): FreeStart[] {
-  const hours = parseOpeningHours(v.hoursText);
-  const step = v.bookingIntervalMin > 0 ? v.bookingIntervalMin : DEFAULT_BOOKING_INTERVAL_MIN;
   const local = venueLocalParts(q.day);
+  const hours = hoursOnWeekday(v.hoursText, weekdayOf(local));
+  if (!hours || !withinBookingDays(q.day, q.now)) return [];
+  const step = v.bookingIntervalMin > 0 ? v.bookingIntervalMin : DEFAULT_BOOKING_INTERVAL_MIN;
   const earliest = q.now.getTime() + MIN_BOOKING_LEAD_MIN * MIN;
   const visitMs = visitMinutes(v) * MIN;
   const out: FreeStart[] = [];

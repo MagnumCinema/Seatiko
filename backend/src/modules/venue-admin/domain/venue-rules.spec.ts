@@ -5,7 +5,16 @@ const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, ses
 describe('booking rules', () => {
   it('accepts defaults and zeros', () => {
     expect(validBookingRules(base)).toBe(true);
-    expect(validBookingRules({ ...base, bookingIntervalMin: 0, visitDurationMin: 0, maxLateArrivalMin: 0 })).toBe(true);
+    expect(validBookingRules({ ...base, bookingIntervalMin: 0, visitDurationMin: 0, maxLateArrivalMin: null, preorderLeadMin: null })).toBe(true);
+  });
+
+  it('0 is a real zero for late arrival and preorder lead (no wait beyond the hold, kitchen at the booking time)', () => {
+    expect(validBookingRules({ ...base, holdMinutes: 0, maxLateArrivalMin: 0 })).toBe(true);
+    expect(validBookingRules({ ...base, preorderLeadMin: 0 })).toBe(true);
+    // Below the hold the guest could never use "I'm coming".
+    expect(validBookingRules({ ...base, holdMinutes: 15, maxLateArrivalMin: 0 })).toBe(false);
+    expect(validBookingRules({ ...base, maxLateArrivalMin: 121 })).toBe(false);
+    expect(validBookingRules({ ...base, preorderLeadMin: -1 })).toBe(false);
   });
 
   it('refuses out-of-range values and contradictions', () => {

@@ -30,23 +30,28 @@ describe("resolveBookingRules", () => {
     expect(rules.release_before_min).toBe(DEFAULT_BOOKING_RULES.release_before_min);
   });
 
-  it("reads the kitchen lead time for preorders, 0 meaning the API default of 30 min", () => {
+  it("reads the kitchen lead time for preorders; 0 is a real zero, missing is the default", () => {
     expect(resolveBookingRules({ preorder_lead_min: 45 }).preorder_lead_min).toBe(45);
-    expect(resolveBookingRules({ preorder_lead_min: 0 }).preorder_lead_min).toBe(30);
+    expect(resolveBookingRules({ preorder_lead_min: 0 }).preorder_lead_min).toBe(0);
+    expect(resolveBookingRules({}).preorder_lead_min).toBe(30);
+  });
+
+  it("keeps a zero announced-lateness limit (never below the hold)", () => {
+    expect(resolveBookingRules({ hold_minutes: 0, max_late_arrival_min: 0 }).max_late_arrival_min).toBe(0);
+    expect(resolveBookingRules({ hold_minutes: 15, max_late_arrival_min: 0 }).max_late_arrival_min).toBe(15);
   });
 });
 
-describe("validateBookingRules limits the API treats as 'use the default'", () => {
-  it("rejects a zero announced-lateness limit, which the API would turn into 30 min", () => {
-    expect(validateBookingRules({ ...DEFAULT_BOOKING_RULES, hold_minutes: 0, max_late_arrival_min: 0 })).toEqual([
-      { key: "max_late_arrival_min", reason: "range" },
+describe("validateBookingRules: zero is a value", () => {
+  it("accepts a zero announced-lateness limit when the table is not held either", () => {
+    expect(validateBookingRules({ ...DEFAULT_BOOKING_RULES, hold_minutes: 0, max_late_arrival_min: 0 })).toEqual([]);
+    expect(validateBookingRules({ ...DEFAULT_BOOKING_RULES, hold_minutes: 15, max_late_arrival_min: 0 })).toEqual([
+      { key: "max_late_arrival_min", reason: "below_hold" },
     ]);
   });
 
-  it("rejects a zero kitchen lead time and one over three hours", () => {
-    expect(validateBookingRules({ ...DEFAULT_BOOKING_RULES, preorder_lead_min: 0 })).toEqual([
-      { key: "preorder_lead_min", reason: "range" },
-    ]);
+  it("accepts a zero kitchen lead time, rejects one over three hours", () => {
+    expect(validateBookingRules({ ...DEFAULT_BOOKING_RULES, preorder_lead_min: 0 })).toEqual([]);
     expect(validateBookingRules({ ...DEFAULT_BOOKING_RULES, preorder_lead_min: 181 })).toEqual([
       { key: "preorder_lead_min", reason: "range" },
     ]);

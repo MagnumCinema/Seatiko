@@ -303,6 +303,8 @@
   "error.invalid_input": "Please check the fields.",
   "error.active_reservation": "You already have an active booking. Change or cancel it in your profile.",
   "error.table_not_free": "This table has just been taken. Pick another table or time.",
+  "error.notes_too_long": "The comment is too long: 300 characters at most.",
+  "error.invalid_time": "This time can't be booked: the venue is closed or the time has passed. Pick another time.",
   "error.invalid_guests": "The number of guests doesn't fit this table.",
   "error.forbidden": "Only the guest who made the booking can do this.",
   "error.invalid_status": "The booking status has changed — refresh the page.",

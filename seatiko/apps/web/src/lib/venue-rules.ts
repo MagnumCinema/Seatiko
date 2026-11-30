@@ -35,26 +35,32 @@ export const DEFAULT_BOOKING_RULES: BookingRules = {
 };
 
 /**
- * Must match the API validation. Where the API reads 0 as "use the default"
- * (max_late_arrival_min → 30, preorder_lead_min → 30) the lowest value is 5,
- * so the owner never saves a 0 that comes back as something else.
+ * Must match the API validation (backend venue-admin/domain/venue-rules.ts). The API returns
+ * the value in force for every rule, so 0 is a real zero wherever it is allowed here.
  */
 export const BOOKING_RULE_LIMITS: Record<BookingRuleKey, { min: number; max: number }> = {
   booking_interval_min: { min: 15, max: 120 },
   visit_duration_min: { min: 30, max: 360 },
   max_visit_duration_min: { min: 60, max: 480 },
   hold_minutes: { min: 0, max: 60 },
-  max_late_arrival_min: { min: 5, max: 120 },
+  max_late_arrival_min: { min: 0, max: 120 },
   session_start_before_min: { min: 0, max: 180 },
   release_before_min: { min: 0, max: 60 },
-  preorder_lead_min: { min: 5, max: 180 },
+  preorder_lead_min: { min: 0, max: 180 },
 };
 
 /**
- * Rules where 0 is a real value. The API keeps hold_minutes 0 as "the table does not wait";
- * seating lead and walk-in release are stored as given and only shown to guests.
+ * Rules where 0 is a real value. hold_minutes 0 = the table does not wait; max_late_arrival_min 0 =
+ * "I'm coming" adds no wait beyond the hold; preorder_lead_min 0 = the kitchen gets the preorder at
+ * the booking time; seating lead and walk-in release are shown to guests as given.
  */
-const ZERO_IS_VALUE = new Set<BookingRuleKey>(["hold_minutes", "session_start_before_min", "release_before_min"]);
+const ZERO_IS_VALUE = new Set<BookingRuleKey>([
+  "hold_minutes",
+  "max_late_arrival_min",
+  "session_start_before_min",
+  "release_before_min",
+  "preorder_lead_min",
+]);
 
 export const BOOKING_RULE_KEYS = Object.keys(DEFAULT_BOOKING_RULES) as BookingRuleKey[];
 

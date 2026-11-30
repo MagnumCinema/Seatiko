@@ -40,7 +40,7 @@ describe("stepRuleValue", () => {
     expect(stepRuleValue("hold_minutes", 0, -1)).toBe(0);
     expect(stepRuleValue("hold_minutes", 60, 1)).toBe(60);
     expect(stepRuleValue("max_visit_duration_min", 60, -1)).toBe(60);
-    expect(stepRuleValue("max_late_arrival_min", 5, -1)).toBe(5);
+    expect(stepRuleValue("max_late_arrival_min", 0, -1)).toBe(0);
   });
 
   it("starts an empty field from its lower limit", () => {

@@ -30,10 +30,11 @@ const rulesBody = z.object({
   booking_interval_min: z.number().int().optional(),
   hold_minutes: z.number().int().optional(),
   allow_preorder: z.boolean().optional(),
-  preorder_lead_min: z.number().int().optional(),
+  // null = back to the venue default; 0 is a real zero.
+  preorder_lead_min: z.number().int().nullable().optional(),
   session_start_before_min: z.number().int().optional(),
   release_before_min: z.number().int().optional(),
-  max_late_arrival_min: z.number().int().optional(),
+  max_late_arrival_min: z.number().int().nullable().optional(),
   visit_duration_min: z.number().int().optional(),
   max_visit_duration_min: z.number().int().optional(),
 });

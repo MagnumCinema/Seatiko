@@ -87,9 +87,9 @@ export async function importGoState(db: Db, state: GoState, opts: ImportOptions 
       averageCheck: v.average_check ?? 0, openNow: v.open_now ?? true, imageUrl: v.image_url ?? '', photoUrls: v.photo_urls ?? [],
       phone: v.phone ?? '', website: v.website ?? '', googlePlaceId: v.google_place_id ?? '', reviews: v.reviews ?? [],
       alcoholLicense: !!v.alcohol_license_valid, sessionStartBeforeMin: v.session_start_before_min ?? 0, releaseBeforeMin: v.release_before_min ?? 0,
-      bookingIntervalMin: v.booking_interval_min ?? 0, holdMinutes: v.hold_minutes ?? 0, maxLateArrivalMin: v.max_late_arrival_min ?? 0,
+      bookingIntervalMin: v.booking_interval_min ?? 0, holdMinutes: v.hold_minutes ?? 0, maxLateArrivalMin: v.max_late_arrival_min || null,
       visitDurationMin: v.visit_duration_min ?? 0, maxVisitDurationMin: v.max_visit_duration_min ?? 0, allowPreorder: !!v.allow_preorder,
-      preorderLeadMin: v.preorder_lead_min ?? 0, hoursText: v.hours_text ?? '',
+      preorderLeadMin: v.preorder_lead_min || null, hoursText: v.hours_text ?? '',
     })));
     await ins('tables', schema.tables, values(state.tables).map((x: any) => ({
       id: x.id, venueId: x.venue_id, number: x.number, seats: x.seats, status: x.status || 'FREE', x: x.x ?? 0, y: x.y ?? 0, zone: x.zone || 'hall',

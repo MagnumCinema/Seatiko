@@ -36,6 +36,13 @@
       "when": 1795641953706,
       "tag": "0004_venue_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796018050502,
+      "tag": "0005_rules_zero_is_a_value",
+      "breakpoints": true
     }
   ]
 }

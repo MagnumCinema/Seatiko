@@ -301,7 +301,8 @@ export class ApplicationsService {
         releaseBeforeMin: or(cur.releaseBeforeMin, 15),
         bookingIntervalMin: or(cur.bookingIntervalMin, 30),
         holdMinutes: or(cur.holdMinutes, 15),
-        maxLateArrivalMin: or(cur.maxLateArrivalMin, 30),
+        // An application's 0 means "not set": the venue keeps the default.
+        maxLateArrivalMin: cur.maxLateArrivalMin || null,
         visitDurationMin: or(cur.visitDurationMin, 90),
         maxVisitDurationMin: or(cur.maxVisitDurationMin, 180),
         allowPreorder: cur.allowPreorder,

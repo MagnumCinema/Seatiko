@@ -7,6 +7,8 @@ import {
   DEFAULT_HOLD_MINUTES,
   DEFAULT_MAX_VISIT_DURATION_MIN,
   DEFAULT_VISIT_DURATION_MIN,
+  lateArrivalLimit,
+  preorderLead,
 } from './domain/booking-rules.js';
 
 const EMPTY: LocalizedString = { ru: '', en: '', ro: '' };
@@ -41,11 +43,12 @@ export function presentVenue(v: VenueRecord) {
     release_before_min: v.releaseBeforeMin,
     booking_interval_min: v.bookingIntervalMin,
     hold_minutes: v.holdMinutes,
-    max_late_arrival_min: v.maxLateArrivalMin,
+    // The value in force: an unset rule shows its default, so 0 always means zero minutes.
+    max_late_arrival_min: lateArrivalLimit(v),
     visit_duration_min: v.visitDurationMin,
     max_visit_duration_min: v.maxVisitDurationMin,
     allow_preorder: v.allowPreorder,
-    preorder_lead_min: v.preorderLeadMin,
+    preorder_lead_min: preorderLead(v),
     ...omitEmpty({ hours_text: v.hoursText }),
   };
 }
@@ -79,11 +82,11 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     releaseBeforeMin: or(app.releaseBeforeMin, 15),
     bookingIntervalMin: or(app.bookingIntervalMin, DEFAULT_BOOKING_INTERVAL_MIN),
     holdMinutes: or(app.holdMinutes, DEFAULT_HOLD_MINUTES),
-    maxLateArrivalMin: or(app.maxLateArrivalMin, 30),
+    maxLateArrivalMin: app.maxLateArrivalMin || null,
     visitDurationMin: or(app.visitDurationMin, DEFAULT_VISIT_DURATION_MIN),
     maxVisitDurationMin: or(app.maxVisitDurationMin, DEFAULT_MAX_VISIT_DURATION_MIN),
     allowPreorder: app.allowPreorder,
-    preorderLeadMin: 0,
+    preorderLeadMin: null,
     hoursText: '',
     freeTables: 0,
   };

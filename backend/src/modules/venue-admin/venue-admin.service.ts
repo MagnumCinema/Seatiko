@@ -34,10 +34,12 @@ export type RulesInput = Partial<{
   booking_interval_min: number;
   hold_minutes: number;
   allow_preorder: boolean;
-  preorder_lead_min: number;
+  /** null = back to the default. */
+  preorder_lead_min: number | null;
   session_start_before_min: number;
   release_before_min: number;
-  max_late_arrival_min: number;
+  /** null = back to the default. */
+  max_late_arrival_min: number | null;
   visit_duration_min: number;
   max_visit_duration_min: number;
 }>;
@@ -172,10 +174,11 @@ export class VenueAdminService {
     const next = {
       bookingIntervalMin: input.booking_interval_min ?? v.bookingIntervalMin,
       holdMinutes: input.hold_minutes ?? v.holdMinutes,
-      preorderLeadMin: input.preorder_lead_min ?? v.preorderLeadMin,
+      // undefined keeps the current value; null resets to the default.
+      preorderLeadMin: input.preorder_lead_min === undefined ? v.preorderLeadMin : input.preorder_lead_min,
       sessionStartBeforeMin: input.session_start_before_min ?? v.sessionStartBeforeMin,
       releaseBeforeMin: input.release_before_min ?? v.releaseBeforeMin,
-      maxLateArrivalMin: input.max_late_arrival_min ?? v.maxLateArrivalMin,
+      maxLateArrivalMin: input.max_late_arrival_min === undefined ? v.maxLateArrivalMin : input.max_late_arrival_min,
       visitDurationMin: input.visit_duration_min ?? v.visitDurationMin,
       maxVisitDurationMin: input.max_visit_duration_min ?? v.maxVisitDurationMin,
     };

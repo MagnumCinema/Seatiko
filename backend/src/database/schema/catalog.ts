@@ -38,16 +38,19 @@ export const venues = pgTable(
     googlePlaceId: text().notNull().default(''),
     reviews: jsonb().$type<VenueReview[]>().notNull().default([]),
     alcoholLicense: boolean().notNull().default(false),
-    // Booking rules (minutes; 0 = default), see booking_rules in the Go store.
+    // Booking rules in minutes, see booking_rules in the Go store. Interval and visit lengths: 0 = the default
+    // (0 is not a valid value there). Hold, seating lead and walk-in release: 0 is a real zero.
     sessionStartBeforeMin: integer().notNull().default(0),
     releaseBeforeMin: integer().notNull().default(0),
     bookingIntervalMin: integer().notNull().default(0),
     holdMinutes: integer().notNull().default(0),
-    maxLateArrivalMin: integer().notNull().default(0),
+    /** Lateness a guest may announce ("I'm coming"); null = the default (30), 0 = no wait beyond the hold. */
+    maxLateArrivalMin: integer(),
     visitDurationMin: integer().notNull().default(0),
     maxVisitDurationMin: integer().notNull().default(0),
     allowPreorder: boolean().notNull().default(false),
-    preorderLeadMin: integer().notNull().default(0),
+    /** Minutes before the booking the kitchen gets a preorder; null = the default (30), 0 = at the booking time. */
+    preorderLeadMin: integer(),
     hoursText: text().notNull().default(''),
   },
   (t) => [index().on(t.cityId)],

@@ -20,7 +20,7 @@
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "test:contract": "vitest run --config ./vitest.config.contract.ts",
-    "db:generate": "drizzle-kit generate",
+    "db:generate": "drizzle-kit generate && node scripts/snapshot-migrations.cjs",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "node dist/database/seed/seed.js",
     "places:import": "node --env-file-if-exists=../.env dist/cli/import-open-places.js"

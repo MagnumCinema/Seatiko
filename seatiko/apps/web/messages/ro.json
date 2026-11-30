@@ -303,6 +303,8 @@
   "error.invalid_input": "Verifică câmpurile completate.",
   "error.active_reservation": "Ai deja o rezervare activă. Modific-o sau anuleaz-o din profil.",
   "error.table_not_free": "Masa tocmai a fost ocupată. Alege altă masă sau altă oră.",
+  "error.notes_too_long": "Comentariul este prea lung: cel mult 300 de caractere.",
+  "error.invalid_time": "Nu se poate rezerva la această oră: localul e închis sau ora a trecut. Alege altă oră.",
   "error.invalid_guests": "Numărul de oaspeți nu se potrivește pentru această masă.",
   "error.forbidden": "Doar titularul rezervării poate face asta.",
   "error.invalid_status": "Statutul rezervării s-a schimbat — reîncarcă pagina.",

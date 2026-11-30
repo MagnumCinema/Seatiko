@@ -4202,15 +4202,22 @@ components:
           type: boolean
         preorder_lead_min:
           type: integer
+          nullable: true
           minimum: 0
           maximum: 180
-          description: Minutes before the booking the kitchen gets a preorder (0 = default 30).
+          description: Minutes before the booking the kitchen gets a preorder; 0 = at the booking time, null = back to the default (30).
         session_start_before_min:
           type: integer
         release_before_min:
           type: integer
         max_late_arrival_min:
           type: integer
+          nullable: true
+          minimum: 0
+          maximum: 120
+          description: >-
+            Lateness a guest may announce with "I'm coming", not below hold_minutes; 0 = no wait beyond the hold,
+            null = back to the default (30).
         visit_duration_min:
           type: integer
         max_visit_duration_min:
@@ -4931,6 +4938,7 @@ components:
           type: integer
         max_late_arrival_min:
           type: integer
+          description: Lateness a guest may announce with "I'm coming" (the value in force; 0 = none beyond the hold).
         visit_duration_min:
           type: integer
         max_visit_duration_min:
@@ -4939,6 +4947,7 @@ components:
           type: boolean
         preorder_lead_min:
           type: integer
+          description: Minutes before the booking the kitchen gets a preorder (the value in force; 0 = at the booking time).
         hours_text:
           type: string
           description: Opening hours line in venue local time, e.g. "Пн–Вс 10:00–22:00".
@@ -5399,10 +5408,20 @@ components:
         reserved_for:
           type: string
           format: date-time
+          description: >-
+            Start of the booking. Refused with 400 invalid_time (body `reason`) when it is sooner than 15 minutes
+            from now or beyond the 7 bookable days (too_soon / too_far), outside the venue's opening hours of that
+            weekday or ending after closing (closed; a day that closes after midnight covers the night), or off
+            the venue's step from opening, booking_interval_min (off_grid; PHONE and WALK_IN bookings taken by the
+            venue's staff may skip the step).
         duration_min:
           type: integer
         notes:
           type: string
+          maxLength: 300
+          description: >-
+            Guest comment. Stored trimmed, with line breaks kept and other control or invisible formatting
+            characters removed; longer than 300 characters after that → 400 notes_too_long.
         source:
           type: string
     loginReq:
@@ -5558,8 +5577,11 @@ components:
         reserved_for:
           type: string
           format: date-time
+          description: A new start is checked like a new booking (400 invalid_time with `reason`).
         notes:
           type: string
+          maxLength: 300
+          description: As in createReservationReq (400 notes_too_long).
     waiterCallReq:
       type: object
       required:

@@ -8,6 +8,8 @@ const CODE_KEYS: Record<string, MessageKey> = {
   invalid_body: "error.invalid_input",
   active_reservation_exists: "error.active_reservation",
   table_not_free: "error.table_not_free",
+  notes_too_long: "error.notes_too_long",
+  invalid_time: "error.invalid_time",
   invalid_guests: "error.invalid_guests",
   invalid_duration: "error.invalid_duration",
   forbidden: "error.forbidden",

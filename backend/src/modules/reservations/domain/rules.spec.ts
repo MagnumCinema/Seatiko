@@ -1,6 +1,6 @@
-import { bookingDuration, bookingSource, bookingWindow, maxLateArrivalMinutes, mergePreorderLines, preorderKitchenAt } from './rules.js';
+import { bookingDuration, bookingSource, bookingWindow, cleanNotes, maxLateArrivalMinutes, mergePreorderLines, preorderKitchenAt } from './rules.js';
 
-const venue = { visitDurationMin: 0, maxVisitDurationMin: 0, bookingIntervalMin: 0, holdMinutes: 15, maxLateArrivalMin: 0, preorderLeadMin: 0 };
+const venue = { visitDurationMin: 0, maxVisitDurationMin: 0, bookingIntervalMin: 0, holdMinutes: 15, maxLateArrivalMin: null, preorderLeadMin: null };
 
 describe('booking rules', () => {
   it('uses the venue default length and refuses lengths out of range', () => {
@@ -13,6 +13,9 @@ describe('booking rules', () => {
   it('late arrival limit is never below the hold', () => {
     expect(maxLateArrivalMinutes(venue)).toBe(30);
     expect(maxLateArrivalMinutes({ ...venue, holdMinutes: 45 })).toBe(45);
+    // 0 is a real zero: "I'm coming" waits no longer than the hold.
+    expect(maxLateArrivalMinutes({ ...venue, maxLateArrivalMin: 0 })).toBe(15);
+    expect(maxLateArrivalMinutes({ ...venue, maxLateArrivalMin: 0, holdMinutes: 0 })).toBe(0);
   });
 
   it('a late arrival extends the window', () => {
@@ -32,6 +35,10 @@ describe('preorder rules', () => {
     expect(preorderKitchenAt(new Date('2026-11-26T16:00:00Z'), venue)).toEqual(new Date('2026-11-26T15:30:00Z'));
   });
 
+  it('lead 0 sends the preorder to the kitchen at the booking time', () => {
+    expect(preorderKitchenAt(new Date('2026-11-26T16:00:00Z'), { preorderLeadMin: 0 })).toEqual(new Date('2026-11-26T16:00:00Z'));
+  });
+
   it('merges repeated dishes and validates quantities', () => {
     expect(mergePreorderLines([{ menu_item_id: 'm1', qty: 2 }, { menu_item_id: 'm2', qty: 1 }, { menu_item_id: 'm1', qty: 1 }])).toEqual([{ id: 'm1', qty: 3 }, { id: 'm2', qty: 1 }]);
     expect(mergePreorderLines([])).toBeUndefined();
@@ -39,3 +46,15 @@ describe('preorder rules', () => {
     expect(mergePreorderLines([{ menu_item_id: 'm1', qty: 15 }, { menu_item_id: 'm1', qty: 15 }])).toEqual([{ id: 'm1', qty: 20 }]);
   });
 });
+
+describe('booking comment', () => {
+  it('keeps line breaks, trims, turns tabs into spaces', () => {
+    expect(cleanNotes('  у окна\r\nдень рождения\t🎂  ')).toBe('у окна\nдень рождения 🎂');
+  });
+
+  it('drops control and invisible formatting characters (bidi overrides, zero-width)', () => {
+    expect(cleanNotes('a\u0000b\u0007c\u001bd\u007fe')).toBe('abcde');
+    expect(cleanNotes('pay \u202Eredro\u202C now\u200B')).toBe('pay redro now');
+  });
+});
+

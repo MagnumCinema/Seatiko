@@ -3,12 +3,18 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import { type AuthUser, CurrentUser } from '../../core/auth/auth.decorators.js';
 import { badRequest } from '../../core/errors/domain-error.js';
+import { cleanNotes, MAX_NOTES_LENGTH } from './domain/rules.js';
 import { GuestRequestsService } from './guest-requests.service.js';
 import { PreordersService } from './preorders.service.js';
 import { ReservationsService } from './reservations.service.js';
 
 /** RFC 3339 time, as Go's time.Time in JSON. */
 const time = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
+/** Booking comment: cleaned (cleanNotes), then at most 300 characters → 400 notes_too_long. */
+const notes = z
+  .string()
+  .transform(cleanNotes)
+  .refine((s) => s.length <= MAX_NOTES_LENGTH, 'notes_too_long');
 
 const createBody = z.object({
   venue_id: z.string().min(1),
@@ -17,7 +23,7 @@ const createBody = z.object({
   guests: z.number().int().min(1),
   reserved_for: time,
   duration_min: z.number().int().optional(),
-  notes: z.string().optional(),
+  notes: notes.optional(),
   source: z.string().optional(),
 });
 const updateBody = z.object({
@@ -25,7 +31,7 @@ const updateBody = z.object({
   table_ids: z.array(z.string()).optional(),
   guests: z.number().int().optional(),
   reserved_for: time.optional(),
-  notes: z.string().optional(),
+  notes: notes.optional(),
 });
 const arrivalBody = z.object({ expected_arrival: time.optional() });
 const preorderBody = z.object({ items: z.array(z.object({ menu_item_id: z.string(), qty: z.number().int() })).nullish() });

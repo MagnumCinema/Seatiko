@@ -6,6 +6,8 @@ import { CatalogService } from '../catalog/catalog.service.js';
 import type { VenueRecord } from '../catalog/catalog.repository.js';
 import { tableBusyAt } from '../catalog/domain/availability.js';
 import { visitMinutes } from '../catalog/domain/booking-rules.js';
+import { bookingTimeProblem } from '../catalog/domain/booking-time.js';
+import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
@@ -30,8 +32,22 @@ export class ReservationsService {
     private readonly orders: OrdersRepository,
     private readonly catalog: CatalogService,
     private readonly notifications: NotificationsService,
+    private readonly access: VenueAccessService,
     private readonly clock: Clock,
   ) {}
+
+  /** 400 invalid_time unless the start fits the venue's hours, step and booking days (BACKEND_TASKS №38). */
+  private checkTime(venue: VenueRecord, start: Date, durationMin: number, grid: boolean): void {
+    const reason = bookingTimeProblem(venue, start, durationMin, this.clock.now(), { grid });
+    if (reason) throw badRequest('invalid_time', { reason });
+  }
+
+  /** Phone and walk-in bookings may start off the step, but only when staff of the venue take them. */
+  private async offGridAllowed(userId: string, venueId: string, source?: string): Promise<boolean> {
+    const s = bookingSource(source);
+    if (s !== 'PHONE' && s !== 'WALK_IN') return false;
+    return Boolean(await this.access.staffActor(userId, venueId));
+  }
 
   private durationOf(r: ReservationRow, venue: VenueRecord | undefined): number {
     return r.durationMin > 0 ? r.durationMin : venue ? visitMinutes(venue) : 90;
@@ -73,6 +89,7 @@ export class ReservationsService {
     if (input.guests < 1) throw badRequest('invalid_guests');
     const duration = bookingDuration(venue, input.durationMin);
     if (duration === undefined) throw badRequest('invalid_duration');
+    this.checkTime(venue, input.reservedFor, duration, !(await this.offGridAllowed(userId, venue.id, input.source)));
     const now = this.clock.now();
     const id = randomUUID();
     try {
@@ -132,7 +149,7 @@ export class ReservationsService {
         const r = await this.own(tx, userId, id);
         if (r.status !== 'CONFIRMED') throw conflict('invalid_status');
         if (input.guests < 1) throw badRequest('invalid_params');
-        const venue = await this.catalog.publishedVenue(r.venueId);
+        const venue = await this.catalog.publishedVenue(r.venueId, tx);
         const current = (await this.repo.heldTables([id], tx)).map((h) => h.tableId);
         const tableIds = [...new Set(input.tableIds.length ? input.tableIds : current.length ? current : [r.tableId])];
         const tables = await this.repo.lockTables(tx, r.venueId, tableIds);
@@ -140,6 +157,8 @@ export class ReservationsService {
         if (tables.some((t) => !current.includes(t.id) && t.id !== r.tableId && t.status !== 'FREE')) throw conflict('table_not_free');
         const reservedFor = input.reservedFor ?? dbDate(r.reservedFor);
         const duration = this.durationOf(r, venue);
+        // A moved booking must fit like a new one; keeping its time keeps whatever was agreed.
+        if (venue && input.reservedFor && input.reservedFor.getTime() !== dbDate(r.reservedFor).getTime()) this.checkTime(venue, reservedFor, duration, true);
         if (venue && (await this.anyBusy(tx, venue, tables, reservedFor, duration, id))) throw conflict('table_not_free');
 
         await this.repo.freeTables(tx, id, current.filter((t) => !tableIds.includes(t)));
@@ -166,7 +185,7 @@ export class ReservationsService {
       await this.repo.transaction(async (tx) => {
         const r = await this.own(tx, userId, id);
         if (r.status !== 'CONFIRMED') throw conflict('invalid_status');
-        const venue = await this.catalog.publishedVenue(r.venueId);
+        const venue = await this.catalog.publishedVenue(r.venueId, tx);
         const reservedFor = dbDate(r.reservedFor);
         if (expectedArrival && venue && expectedArrival.getTime() > reservedFor.getTime() + maxLateArrivalMinutes(venue) * 60_000) {
           throw conflict('invalid_status');

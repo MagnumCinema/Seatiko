@@ -8,6 +8,14 @@ export const MIN_VISIT_DURATION_MIN = 30;
 export const DEFAULT_HOLD_MINUTES = 15;
 /** Fallback table turn time used to quote waitlist waits. */
 export const DEFAULT_TURN_MINUTES = 20;
+export const DEFAULT_MAX_LATE_ARRIVAL_MIN = 30;
+export const DEFAULT_PREORDER_LEAD_MIN = 30;
+
+/** Lateness a guest may announce with "I'm coming": the venue's value (0 is a real zero), unset = 30. */
+export const lateArrivalLimit = (v: { maxLateArrivalMin: number | null }) => v.maxLateArrivalMin ?? DEFAULT_MAX_LATE_ARRIVAL_MIN;
+
+/** Minutes before the booking the kitchen gets a preorder: the venue's value (0 = at the booking time), unset = 30. */
+export const preorderLead = (v: { preorderLeadMin: number | null }) => v.preorderLeadMin ?? DEFAULT_PREORDER_LEAD_MIN;
 
 export type BookingRules = {
   visitDurationMin: number;

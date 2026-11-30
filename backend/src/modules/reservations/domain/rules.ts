@@ -1,17 +1,34 @@
 // Booking and preorder rules ported from store/memory.go, booking_rules.go and preorder.go.
-import { maxVisitMinutes, MIN_VISIT_DURATION_MIN, visitMinutes, type BookingRules } from '../../catalog/domain/booking-rules.js';
+import { lateArrivalLimit, maxVisitMinutes, MIN_VISIT_DURATION_MIN, preorderLead, visitMinutes, type BookingRules } from '../../catalog/domain/booking-rules.js';
+
+export { DEFAULT_MAX_LATE_ARRIVAL_MIN, DEFAULT_PREORDER_LEAD_MIN } from '../../catalog/domain/booking-rules.js';
 
 const MIN = 60_000;
 
 /** A guest may hold one active booking (confirmed or checked in, from 3 h ago on). */
 export const ACTIVE_BOOKING_LOOKBACK_MS = 3 * 3600_000;
-export const DEFAULT_MAX_LATE_ARRIVAL_MIN = 30;
-export const DEFAULT_PREORDER_LEAD_MIN = 30;
 export const MAX_PREORDER_LINES = 30;
 export const MAX_PREORDER_QTY = 20;
 export const AGE_CHECK_PENDING = 'PENDING_AGE_CHECK';
+/** A booking comment ("window seat, birthday"); the site counts it the same way (textarea maxLength). */
+export const MAX_NOTES_LENGTH = 300;
 
-export type VenueRules = BookingRules & { maxLateArrivalMin: number; preorderLeadMin: number };
+/**
+ * A booking comment as stored: line breaks kept (\r\n → \n), tabs become spaces, other control and
+ * invisible formatting characters (bidi overrides, zero-width) removed, ends trimmed. The cabinet and
+ * the CRM show it as typed, so nothing there can reorder or hide text.
+ */
+export function cleanNotes(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/\t/g, ' ')
+    // oxlint-disable-next-line no-control-regex -- removing control characters is the point
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g, '')
+    .trim();
+}
+
+/** null = the venue keeps the default; 0 is a real zero. */
+export type VenueRules = BookingRules & { maxLateArrivalMin: number | null; preorderLeadMin: number | null };
 
 /** Booking length: the guest's choice (0 = venue default), within [30 min, venue max]. Undefined when invalid. */
 export function bookingDuration(v: BookingRules, requested: number): number | undefined {
@@ -21,8 +38,7 @@ export function bookingDuration(v: BookingRules, requested: number): number | un
 
 /** How late "I'm coming" may announce arriving; never less than the hold time. */
 export function maxLateArrivalMinutes(v: VenueRules): number {
-  const limit = v.maxLateArrivalMin > 0 ? v.maxLateArrivalMin : DEFAULT_MAX_LATE_ARRIVAL_MIN;
-  return Math.max(limit, v.holdMinutes);
+  return Math.max(lateArrivalLimit(v), v.holdMinutes);
 }
 
 /** The window a booking holds its tables: [reserved_for, max(reserved_for, arrival) + duration). */
@@ -41,10 +57,9 @@ export function bookingSource(raw?: string): string {
   return SOURCES.includes(s) ? s : 'WEB';
 }
 
-/** When the kitchen starts a preorder: reserved_for − lead (default 30 min). */
+/** When the kitchen starts a preorder: reserved_for − lead (default 30 min; 0 = at the booking time). */
 export function preorderKitchenAt(reservedFor: Date, v: Pick<VenueRules, 'preorderLeadMin'>): Date {
-  const lead = v.preorderLeadMin > 0 ? v.preorderLeadMin : DEFAULT_PREORDER_LEAD_MIN;
-  return new Date(reservedFor.getTime() - lead * MIN);
+  return new Date(reservedFor.getTime() - preorderLead(v) * MIN);
 }
 
 /** Merge repeated dishes, keep the guest's order of lines; undefined when a quantity or the line count is invalid. */
