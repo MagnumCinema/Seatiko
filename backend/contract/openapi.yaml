@@ -2608,6 +2608,10 @@ paths:
                 properties:
                   table:
                     $ref: '#/components/schemas/Table'
+                  release_by:
+                    type: string
+                    format: date-time
+                    description: With OCCUPIED, when the walk-in must free the table for its next booking.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/applications/{id}:
@@ -4981,6 +4985,10 @@ components:
         closed_at:
           type: string
           format: date-time
+        release_by:
+          type: string
+          format: date-time
+          description: A walk-in must free the table by then for its next booking (its time, or the late arrival its guest announced, minus release_before_min); staff get TABLE_RELEASE_DUE then.
     VenueRole:
       type: object
       properties:
@@ -5491,6 +5499,8 @@ components:
             - RESERVATION_DECLINED
             - WAITLIST_READY
             - WAITLIST_EXPIRED
+            - TABLE_RELEASE_DUE
+            - TABLE_RELEASE_EXTENDED
         venue_id:
           type: string
         venue_name:

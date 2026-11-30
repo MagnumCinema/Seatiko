@@ -27,7 +27,11 @@ export type NotificationKind =
   /** To a waitlist guest: your table is ready, come to the host. */
   | 'WAITLIST_READY'
   /** To a waitlist guest: the call expired (you did not come in time). */
-  | 'WAITLIST_EXPIRED';
+  | 'WAITLIST_EXPIRED'
+  /** To the venue's staff: a walk-in must free a table now for its booking (BACKEND_TASKS №43). */
+  | 'TABLE_RELEASE_DUE'
+  /** To a walk-in: the booked guest is late, you may stay longer (`at` = the new time). */
+  | 'TABLE_RELEASE_EXTENDED';
 
 export type NotificationRef = { venueId?: string; reservationId?: string; orderId?: string; at?: Date | string | null };
 

@@ -21,7 +21,6 @@ describe('the venue cancels a booking (№22)', () => {
     const guest = await newGuest('venue-cancel');
     const table = venue.tables[0];
     const r = await book(guest.token, table.id, localTime(2, '13:00'));
-    expect((await tableNow(table.id)).reservation_id).toBe(r.id);
 
     const noReason = await api('POST', `/api/v1/restaurant/reservations/${r.id}/cancel`, { token: owner(), body: { reason: '  ' } });
     expect(noReason.body.error).toBe('reason_required');
@@ -31,7 +30,8 @@ describe('the venue cancels a booking (№22)', () => {
     const cancelled = await api('POST', `/api/v1/restaurant/reservations/${r.id}/cancel`, { token: owner(), body: { reason: 'Закрыто на спецобслуживание' } });
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
     expect(cancelled.body.reservation).toMatchObject({ status: 'CANCELLED', cancelled_by: 'venue', cancel_reason: 'Закрыто на спецобслуживание' });
-    expect((await tableNow(table.id)).reservation_id).toBeUndefined();
+    // The slot is free again: another guest can book it.
+    expect((await book((await newGuest('venue-cancel-next')).token, table.id, localTime(2, '13:00'))).status).toBe('CONFIRMED');
     const notes = await api('GET', '/api/v1/me/notifications', { token: guest.token });
     expect(notes.body.notifications.map((n: any) => n.kind)).toContain('RESERVATION_CANCELLED');
     expect((await api('POST', `/api/v1/restaurant/reservations/${r.id}/cancel`, { token: owner(), body: { reason: 'again' } })).status).toBe(409);
@@ -64,19 +64,35 @@ describe('seat and no-show (№22)', () => {
   });
 });
 
-describe('live table state', () => {
-  it('editing a later booking does not take the table from an earlier one', async () => {
+describe('live table state (№43)', () => {
+  it('a booking days ahead leaves the table free now; a walk-in learns when to leave for the next booking', async () => {
     const table = venue.tables[2];
-    const early = await book((await newGuest('early')).token, table.id, localTime(4, '12:00'));
-    const lateGuest = await newGuest('late');
-    const late = await book(lateGuest.token, table.id, localTime(4, '18:00'));
-    expect((await tableNow(table.id)).reservation_id).toBe(early.id);
-    const edited = await api('PATCH', `/api/v1/reservations/${late.id}`, { token: lateGuest.token, body: { guests: 2, notes: 'у окна' } });
-    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
-    expect((await tableNow(table.id)).reservation_id).toBe(early.id);
-    // Cancelling the earlier one moves the table to the next booking.
-    await api('POST', `/api/v1/restaurant/reservations/${early.id}/cancel`, { token: owner(), body: { reason: 'тест' } });
-    expect((await tableNow(table.id)).reservation_id).toBe(late.id);
+    const later = await book((await newGuest('far')).token, table.id, localTime(4, '12:00'));
+    // Moving a later booking does not touch the table now either.
+    expect((await tableNow(table.id)).status).toBe('FREE');
+    const walkIn = await newGuest('walk-in');
+    const scan = await api('POST', '/api/v1/sessions/qr', { token: walkIn.token, body: { venue_id: venue.venueId, table_id: table.id, token: table.qr_token } });
+    expect(scan.status, JSON.stringify(scan.body)).toBe(201);
+    // release_before_min is 15 at this venue: leave by 11:45 that day.
+    expect(new Date(scan.body.session.release_by).getTime()).toBe(new Date(localTime(4, '12:00')).getTime() - 15 * 60_000);
+    expect(scan.body.session.reservation_id).toBeUndefined();
+    await api('POST', `/api/v1/sessions/${scan.body.session.id}/close`, { token: walkIn.token });
+    await api('POST', `/api/v1/restaurant/reservations/${later.id}/cancel`, { token: owner(), body: { reason: 'тест' } });
+  });
+
+  it('a booked guest scanning their free table early is checked in to their booking', async () => {
+    const avail = await api('GET', '/api/v1/availability', { query: { date: chisinauDate(0), guests: 2, limit: 12 } });
+    const slots = avail.body.venues.find((v: any) => v.venue_id === venue.venueId)?.slots ?? [];
+    // Needs a start today more than release_before_min ahead (the table still free now).
+    const slot = slots.find((x: any) => new Date(x.starts_at).getTime() > Date.now() + 30 * 60_000 && new Date(x.starts_at).getTime() < Date.now() + 11 * 3600_000);
+    if (!slot) return;
+    const guest = await newGuest('early');
+    const r = await book(guest.token, slot.table_id, slot.starts_at);
+    const qr = (await api('GET', `/api/v1/restaurant/venues/${venue.venueId}/qr`, { token: owner() })).body.tables.find((t: any) => t.id === slot.table_id);
+    const scan = await api('POST', '/api/v1/sessions/qr', { token: guest.token, body: { venue_id: venue.venueId, table_id: slot.table_id, token: qr.qr_token } });
+    expect(scan.status, JSON.stringify(scan.body)).toBe(201);
+    expect(scan.body.session.reservation_id).toBe(r.id);
+    await api('POST', `/api/v1/staff/tables/${slot.table_id}/status`, { token: owner(), body: { status: 'FREE' } });
   });
 });
 

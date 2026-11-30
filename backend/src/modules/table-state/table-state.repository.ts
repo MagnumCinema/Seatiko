@@ -3,7 +3,7 @@ import { Global, Injectable, Module } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { orders, reservations, reservationTables, sessions, tables, waitlistEntries } from '../../database/schema/index.js';
+import { orders, reservations, reservationTables, sessions, tables, venues, waitlistEntries } from '../../database/schema/index.js';
 
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -20,7 +20,20 @@ export type TableFacts = {
   /** Called from the waitlist to this table (READY entry). */
   heldSince?: string | null;
   nextBooking?: { id: string; reservedFor: string };
+  /** The venue's release_before_min: the table turns RESERVED this long before its booking (0 = at the booking time). */
+  releaseBeforeMin?: number;
 };
+
+const MIN = 60_000;
+
+/**
+ * When a walk-in at the table must leave for its next booking (APP_LOGIC §5.3): the booking time,
+ * or the later arrival its guest announced, minus the venue's release_before_min.
+ */
+export function walkInReleaseBy(next: { reservedFor: string; expectedArrival?: string | null }, releaseBeforeMin: number): Date {
+  const at = Math.max(new Date(next.reservedFor).getTime(), next.expectedArrival ? new Date(next.expectedArrival).getTime() : 0);
+  return new Date(at - releaseBeforeMin * MIN);
+}
 export type LiveState = {
   status: 'FREE' | 'RESERVED' | 'OCCUPIED' | 'CLEANING';
   occupiedSince: string | null;
@@ -32,8 +45,9 @@ export type LiveState = {
 /**
  * The live state of a table from the facts (APP_LOGIC §6), in this order: someone sits there (an
  * active session) → OCCUPIED; staff are cleaning it (less than CLEANING_MINUTES ago) → CLEANING;
- * a waitlist guest was called to it → RESERVED; it has an upcoming booking whose guest has not sat
- * down yet → RESERVED for the nearest one; otherwise FREE.
+ * a waitlist guest was called to it → RESERVED; its nearest booking whose guest has not sat down is
+ * due (from release_before_min before it, BACKEND_TASKS №43) → RESERVED for it; otherwise FREE —
+ * walk-ins may sit until that release time.
  */
 export function liveState(f: TableFacts, now: Date): LiveState {
   if (f.session) return { status: 'OCCUPIED', occupiedSince: f.session.startedAt, reservedFor: null, reservationId: f.session.reservationId, cleaningSince: null };
@@ -41,7 +55,9 @@ export function liveState(f: TableFacts, now: Date): LiveState {
     return { status: 'CLEANING', occupiedSince: null, reservedFor: null, reservationId: null, cleaningSince: f.cleaningSince };
   }
   if (f.heldSince !== undefined) return { status: 'RESERVED', occupiedSince: null, reservedFor: f.heldSince, reservationId: null, cleaningSince: null };
-  if (f.nextBooking) return { status: 'RESERVED', occupiedSince: null, reservedFor: f.nextBooking.reservedFor, reservationId: f.nextBooking.id, cleaningSince: null };
+  if (f.nextBooking && now.getTime() >= new Date(f.nextBooking.reservedFor).getTime() - (f.releaseBeforeMin ?? 0) * MIN) {
+    return { status: 'RESERVED', occupiedSince: null, reservedFor: f.nextBooking.reservedFor, reservationId: f.nextBooking.id, cleaningSince: null };
+  }
   return { status: 'FREE', occupiedSince: null, reservedFor: null, reservationId: null, cleaningSince: null };
 }
 
@@ -53,14 +69,24 @@ export function liveState(f: TableFacts, now: Date): LiveState {
 export class TableStateRepository {
   constructor(@InjectDrizzle() private readonly db: Database) {}
 
-  /** Recomputes and stores the live state of these tables (inside the caller's transaction). */
-  async refresh(tx: Tx, tableIds: string[], now: Date): Promise<void> {
+  /**
+   * Recomputes and stores the live state of these tables (inside the caller's transaction), and the
+   * release time of walk-ins sitting there. Returns the walk-ins whose release time moved later (their
+   * booked guest announced a late arrival), to tell them they may stay longer.
+   */
+  async refresh(tx: Tx, tableIds: string[], now: Date): Promise<Array<{ userId: string; venueId: string; releaseBy: string }>> {
     const ids = [...new Set(tableIds.filter(Boolean))];
-    if (!ids.length) return;
+    if (!ids.length) return [];
     const nowIso = now.toISOString();
-    const rows = await tx.select({ id: tables.id, cleaningSince: tables.cleaningSince }).from(tables).where(inArray(tables.id, ids)).orderBy(asc(tables.id)).for('update');
+    const rows = await tx
+      .select({ id: tables.id, cleaningSince: tables.cleaningSince, releaseBeforeMin: venues.releaseBeforeMin })
+      .from(tables)
+      .innerJoin(venues, eq(venues.id, tables.venueId))
+      .where(inArray(tables.id, ids))
+      .orderBy(asc(tables.id))
+      .for('update', { of: tables });
     const active = await tx
-      .select({ tableId: sessions.tableId, reservationId: sessions.reservationId, startedAt: sessions.startedAt })
+      .select({ id: sessions.id, tableId: sessions.tableId, reservationId: sessions.reservationId, startedAt: sessions.startedAt, userId: sessions.userId, venueId: sessions.venueId, releaseBy: sessions.releaseBy })
       .from(sessions)
       .where(and(inArray(sessions.tableId, ids), eq(sessions.status, 'ACTIVE')))
       .orderBy(desc(sessions.startedAt));
@@ -76,7 +102,7 @@ export class TableStateRepository {
       .where(and(inArray(waitlistEntries.tableId, ids), eq(waitlistEntries.status, 'READY')));
     // Upcoming bookings still expecting their guest: active block not over, nobody seated for them yet.
     const upcoming = await tx
-      .select({ tableId: reservationTables.tableId, id: reservations.id, reservedFor: reservations.reservedFor })
+      .select({ tableId: reservationTables.tableId, id: reservations.id, reservedFor: reservations.reservedFor, expectedArrival: reservations.expectedArrival })
       .from(reservationTables)
       .innerJoin(reservations, eq(reservations.id, reservationTables.reservationId))
       .where(
@@ -89,13 +115,82 @@ export class TableStateRepository {
         ),
       )
       .orderBy(asc(reservations.reservedFor));
+    const extended: Array<{ userId: string; venueId: string; releaseBy: string }> = [];
     for (const row of rows) {
       const session = active.find((s) => s.tableId === row.id) ?? seatedHolds.find((s) => s.tableId === row.id);
       const hold = holds.find((h) => h.tableId === row.id);
       const next = upcoming.find((u) => u.tableId === row.id);
-      const state = liveState({ session, cleaningSince: row.cleaningSince, heldSince: hold ? hold.notifiedAt : undefined, nextBooking: next }, now);
+      const state = liveState({ session, cleaningSince: row.cleaningSince, heldSince: hold ? hold.notifiedAt : undefined, nextBooking: next, releaseBeforeMin: row.releaseBeforeMin }, now);
       await tx.update(tables).set(state).where(eq(tables.id, row.id));
+      // Walk-ins (sessions without a booking) at this table must leave for its next booking.
+      for (const w of active.filter((s) => s.tableId === row.id && !s.reservationId)) {
+        const releaseBy = next ? walkInReleaseBy(next, row.releaseBeforeMin).toISOString() : null;
+        const before = w.releaseBy ? new Date(w.releaseBy).getTime() : null;
+        const after = releaseBy ? new Date(releaseBy).getTime() : null;
+        if (before === after) continue;
+        const later = after !== null && (before === null || after > before);
+        await tx
+          .update(sessions)
+          .set({ releaseBy, ...(later ? { releaseAlertedAt: null } : {}) })
+          .where(eq(sessions.id, w.id));
+        if (later && before !== null && w.userId && releaseBy) extended.push({ userId: w.userId, venueId: w.venueId, releaseBy });
+      }
     }
+    return extended;
+  }
+
+  /** Tables whose next booking became due (release_before_min before it) while they still show FREE. */
+  async dueToReserve(now: Date): Promise<string[]> {
+    const rows = await this.db.execute<{ table_id: string }>(sql`
+      select distinct rt.table_id from ${reservationTables} rt
+      join ${reservations} r on r.id = rt.reservation_id
+      join ${tables} t on t.id = rt.table_id
+      join ${venues} v on v.id = r.venue_id
+      where rt.active and r.status in ('PENDING', 'CONFIRMED', 'CHECKED_IN')
+        and upper(rt.blocks) > ${now.toISOString()}
+        and r.reserved_for - make_interval(mins => v.release_before_min) <= ${now.toISOString()}
+        and t.status = 'FREE'
+        and not exists (select 1 from ${sessions} s where s.reservation_id = r.id)`);
+    return rows.rows.map((r) => r.table_id);
+  }
+
+  /** Walk-in sessions whose release time came and staff were not told yet. */
+  releaseAlertsDue(now: Date) {
+    return this.db
+      .select({ id: sessions.id, venueId: sessions.venueId, tableId: sessions.tableId, releaseBy: sessions.releaseBy })
+      .from(sessions)
+      .where(and(eq(sessions.status, 'ACTIVE'), isNotNull(sessions.releaseBy), lt(sessions.releaseBy, now.toISOString()), sql`${sessions.releaseAlertedAt} is null`, sql`${sessions.reservationId} is null`));
+  }
+
+  async markReleaseAlerted(sessionId: string, at: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(sessions)
+      .set({ releaseAlertedAt: at.toISOString() })
+      .where(and(eq(sessions.id, sessionId), sql`${sessions.releaseAlertedAt} is null`))
+      .returning({ id: sessions.id });
+    return rows.length > 0;
+  }
+
+  /** The guest's own booking holding this table that is still ahead today (seated early when the table is free). */
+  async ownBooking(tx: Tx, userId: string, tableId: string, now: Date): Promise<{ id: string } | undefined> {
+    const [row] = await tx
+      .select({ id: reservations.id })
+      .from(reservationTables)
+      .innerJoin(reservations, eq(reservations.id, reservationTables.reservationId))
+      .where(
+        and(
+          eq(reservationTables.tableId, tableId),
+          eq(reservationTables.active, true),
+          eq(reservations.userId, userId),
+          inArray(reservations.status, ['CONFIRMED', 'CHECKED_IN']),
+          sql`upper(${reservationTables.blocks}) > ${now.toISOString()}`,
+          sql`${reservations.reservedFor} <= ${new Date(now.getTime() + 12 * 3600_000).toISOString()}`,
+          sql`not exists (select 1 from ${sessions} s where s.reservation_id = ${reservations.id})`,
+        ),
+      )
+      .orderBy(asc(reservations.reservedFor))
+      .limit(1);
+    return row;
   }
 
   /** Someone sits at the table now: a session (guest '' = a walk-in without the app); a booking's guest is checked in. */

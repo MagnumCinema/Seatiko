@@ -27,6 +27,8 @@ export function presentSession(s: SessionRow) {
     status: s.status,
     started_at: formatDbTime(s.startedAt),
     ...(s.closedAt ? { closed_at: formatDbTime(s.closedAt) } : {}),
+    // A walk-in must free the table by then for its next booking (BACKEND_TASKS №43).
+    ...(s.releaseBy ? { release_by: formatDbTime(s.releaseBy) } : {}),
   };
 }
 
@@ -80,6 +82,14 @@ export class FloorService {
         reservationId = r.id;
       } else if (t.status !== 'FREE') {
         throw conflict('table_unavailable');
+      } else {
+        // A free table: the guest's own booking here later today is checked in early (BACKEND_TASKS №43);
+        // anyone else sits as a walk-in until the next booking's release time.
+        reservationId = (await this.tableState.ownBooking(tx, userId, tableId, now))?.id ?? null;
+        if (!reservationId) {
+          const venue = await this.catalog.publishedVenue(venueId, tx);
+          if (await this.tableState.bookingDue(tx, tableId, now, venue?.releaseBeforeMin ?? 0)) throw conflict('table_reserved');
+        }
       }
       // Checks the booking in and links its preorder to the session; the table shows OCCUPIED.
       await this.tableState.seat(tx, { id, venueId, tableId, userId, reservationId }, now);
@@ -126,7 +136,7 @@ export class FloorService {
    * refused while a waitlist guest is called to it (table_held) or a booking's guest is due
    * (table_reserved, from release_before_min before the booking).
    */
-  async setTableStatus(tableId: string, status: 'FREE' | 'CLEANING' | 'OCCUPIED') {
+  async setTableStatus(tableId: string, status: 'FREE' | 'CLEANING' | 'OCCUPIED'): Promise<{ table: ReturnType<typeof presentTable>; release_by?: string }> {
     await this.repo.transaction(async (tx) => {
       const t = await this.repo.lockTable(tx, tableId);
       if (!t) throw notFound('not_found');
@@ -145,7 +155,10 @@ export class FloorService {
       await this.tableState.seat(tx, { venueId: t.venueId, tableId, userId: '', reservationId: null }, now);
       await this.tableState.refresh(tx, [tableId], now);
     });
-    return presentTable((await this.repo.table(tableId))!);
+    const table = presentTable((await this.repo.table(tableId))!);
+    // A walk-in seated by staff learns when to free the table for its next booking.
+    const walkIn = status === 'OCCUPIED' ? await this.repo.activeSessionOf(tableId) : undefined;
+    return { table, ...(walkIn?.releaseBy ? { release_by: formatDbTime(walkIn.releaseBy) } : {}) };
   }
 
   async createOrder(userId: string, sessionId: string, items: Array<{ menu_item_id: string; qty: number }>) {

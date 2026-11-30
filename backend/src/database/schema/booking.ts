@@ -118,6 +118,10 @@ export const sessions = pgTable(
     status: text().notNull(),
     startedAt: ts('started_at').notNull().defaultNow(),
     closedAt: ts('closed_at'),
+    /** A walk-in must free the table by then: the next booking's time (or announced arrival) − release_before_min (BACKEND_TASKS №43). */
+    releaseBy: ts('release_by'),
+    /** Staff were told to free the table (once, at release_by). */
+    releaseAlertedAt: ts('release_alerted_at'),
   },
   (t) => [index().on(t.userId), index().on(t.venueId, t.status), index().on(t.tableId, t.status), index().on(t.reservationId)],
 );

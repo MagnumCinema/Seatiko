@@ -30,7 +30,7 @@ export class StaffFloorController {
   @HttpCode(200)
   async tableStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: tableStatusBody }) body: z.infer<typeof tableStatusBody>) {
     await this.access.requireStaff(user.id, await this.floor.tableVenue(id));
-    return { table: await this.floor.setTableStatus(id, body.status) };
+    return this.floor.setTableStatus(id, body.status);
   }
 
   @Get('waiter-calls')

@@ -24,9 +24,13 @@ describe('reservations', () => {
     expect(list.body.reservations.map((r: any) => r.id)).toContain(reservation.id);
     expect(list.body.reservations[0].venue_name.ru).toBe('La Plăcinte');
 
-    const updated = await api('PATCH', `/api/v1/reservations/${reservation.id}`, { token: guest.token, body: { guests: 3, notes: 'день рождения' } });
-    expect(updated.status).toBe(200);
-    expect(updated.body.reservation).toMatchObject({ guests: 3, notes: 'день рождения' });
+    // A table seats at most its seats (the party grows only as far as the table allows).
+    const seats = (await api('GET', '/api/v1/venues/venue-1/tables')).body.tables.find((t: any) => t.id === slot.table_id).seats;
+    const tooMany = await api('PATCH', `/api/v1/reservations/${reservation.id}`, { token: guest.token, body: { guests: seats + 1 } });
+    expect(tooMany.body.error).toBe('not_enough_seats');
+    const updated = await api('PATCH', `/api/v1/reservations/${reservation.id}`, { token: guest.token, body: { guests: seats, notes: 'день рождения' } });
+    expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+    expect(updated.body.reservation).toMatchObject({ guests: seats, notes: 'день рождения' });
 
     const cancelled = await api('POST', `/api/v1/reservations/${reservation.id}/cancel`, { token: guest.token });
     expect(cancelled.status).toBe(200);

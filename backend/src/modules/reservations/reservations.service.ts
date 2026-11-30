@@ -225,6 +225,7 @@ export class ReservationsService {
 
   /** "I'm coming": checks the guest in, optionally announcing a late arrival within the venue limit. */
   async confirmArrival(userId: string, id: string, expectedArrival?: Date) {
+    const publish: Array<() => void> = [];
     try {
       await this.repo.transaction(async (tx) => {
         const r = await this.own(tx, userId, id);
@@ -242,7 +243,11 @@ export class ReservationsService {
           status: 'CHECKED_IN',
           updatedAt: now.toISOString(),
         });
+        // Guests sitting at its tables without a booking may stay until the announced arrival (APP_LOGIC §5.3).
+        const extended = await this.tableState.refresh(tx, await this.tableState.tablesOf(tx, id), now);
+        for (const w of extended) publish.push(await this.notifications.notify('TABLE_RELEASE_EXTENDED', [w.userId], { venueId: w.venueId, at: w.releaseBy }, tx));
       });
+      for (const p of publish) p();
     } catch (error) {
       if (overlapped(error)) throw conflict('invalid_status');
       throw error;

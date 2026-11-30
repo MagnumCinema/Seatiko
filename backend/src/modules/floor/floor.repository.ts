@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { reservations, sessions, tables, waiterCalls } from '../../database/schema/index.js';
 
@@ -31,6 +31,11 @@ export class FloorRepository {
 
   async updateSession(tx: Tx, id: string, patch: Partial<typeof sessions.$inferInsert>): Promise<SessionRow> {
     const [row] = await tx.update(sessions).set(patch).where(eq(sessions.id, id)).returning();
+    return row;
+  }
+
+  async activeSessionOf(tableId: string): Promise<SessionRow | undefined> {
+    const [row] = await this.db.select().from(sessions).where(and(eq(sessions.tableId, tableId), eq(sessions.status, 'ACTIVE'))).orderBy(desc(sessions.startedAt)).limit(1);
     return row;
   }
 
