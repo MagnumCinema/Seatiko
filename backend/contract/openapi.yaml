@@ -1158,6 +1158,74 @@ paths:
                 type: string
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/me/ownership-transfers:
+    get:
+      operationId: MyOwnershipTransfers
+      summary: My Ownership Transfers
+      description: Pending offers of venues to the signed-in account (any role, BACKEND_TASKS №21).
+      tags:
+        - Accounts
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfers:
+                    type: array
+                    items: { $ref: '#/components/schemas/OwnershipTransfer' }
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/me/ownership-transfers/{id}/accept:
+    post:
+      operationId: AcceptOwnershipTransfer
+      summary: Accept Ownership Transfer
+      description: >-
+        The recipient takes the venue over in one transaction: they own the application and its venue (a guest or
+        staff account becomes `restaurant`), the previous owner leaves or joins the team with `keep_role` (their
+        account becomes `staff`, or `guest` when they have nothing left). 409 transfer_stale when the venue changed hands.
+      tags:
+        - Accounts
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfer: { $ref: '#/components/schemas/OwnershipTransfer' }
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/me/ownership-transfers/{id}/decline:
+    post:
+      operationId: DeclineOwnershipTransfer
+      summary: Decline Ownership Transfer
+      tags:
+        - Accounts
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfer: { $ref: '#/components/schemas/OwnershipTransfer' }
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/me/venues:
     get:
       operationId: MyVenues
@@ -3096,6 +3164,88 @@ paths:
                     $ref: '#/components/schemas/ProfileChangeRequest'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/applications/{id}/ownership-transfers:
+    post:
+      operationId: OfferOwnershipTransfer
+      summary: Offer Ownership Transfer
+      description: >-
+        The owner (or an admin) offers the venue to an existing account by email (BACKEND_TASKS №21). `keep_role`
+        — the role the current owner keeps in the team (`co_owner` — every permission, no hand-over; or a venue role
+        key); empty — they leave. One pending offer per venue (409 transfer_pending); 404 user_not_found,
+        400 already_owner / unknown_role, 403 owner_only (co-owners may not hand a venue over).
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string }
+                keep_role: { type: string }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfer: { $ref: '#/components/schemas/OwnershipTransfer' }
+        default:
+          $ref: '#/components/responses/APIError'
+    get:
+      operationId: ListOwnershipTransfers
+      summary: List Ownership Transfers
+      description: Offers of the venue, newest first (the owner or an admin).
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfers:
+                    type: array
+                    items: { $ref: '#/components/schemas/OwnershipTransfer' }
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/applications/{id}/ownership-transfers/{transferId}:
+    delete:
+      operationId: CancelOwnershipTransfer
+      summary: Cancel Ownership Transfer
+      description: Withdraws a pending offer (409 not_pending otherwise); the recipient is notified.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: transferId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfer: { $ref: '#/components/schemas/OwnershipTransfer' }
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/restaurant/applications/{id}/change-requests:
     post:
       operationId: SubmitProfileChangeRequest
@@ -4862,6 +5012,24 @@ components:
         A capability of a venue role (BACKEND_TASKS №20). floor.* and guests.verify_18 open parts of the staff panel,
         venue.* parts of the owner's cabinet. Owners and admins have all of them.
       enum: [floor.orders, floor.calls, floor.tables, floor.waitlist, guests.verify_18, venue.menu_stop, venue.menu_edit, venue.floor_edit, venue.rules_edit, venue.reservations, venue.shifts_manage, venue.staff_manage, venue.roles_manage, venue.profile_edit, venue.analytics, venue.audit]
+    OwnershipTransfer:
+      type: object
+      properties:
+        id: { type: string }
+        application_id: { type: string }
+        application_name: { $ref: '#/components/schemas/LocalizedString' }
+        venue_id: { type: string, description: Once published. }
+        from:
+          type: object
+          description: The owner at the time of the offer.
+          properties: { id: { type: string }, name: { type: string }, email: { type: string } }
+        to:
+          type: object
+          properties: { id: { type: string }, name: { type: string }, email: { type: string } }
+        keep_role: { type: string, description: "The role the previous owner keeps; empty — they leave." }
+        status: { type: string, enum: [PENDING, ACCEPTED, DECLINED, CANCELLED] }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
     MyVenue:
       type: object
       required: [venue_id, name, published, role, permissions]
