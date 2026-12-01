@@ -1,0 +1,12 @@
+export const APP_DISPLAY_NAME = 'Seatiko';
+export const APP_DESCRIPTION = 'Рабочее место команды Seatiko: рестораны, модерация, поддержка, продажи и аналитика';
+export const APPLICATION_UNIVERSAL_IDENTIFIER = 'd8d840aa-e895-4073-908e-764e224bff71';
+export const DEFAULT_ROLE_UNIVERSAL_IDENTIFIER = 'f0eefcb3-c9af-41be-9f5a-2727e40fae6c';
+export const HEALTH_CHECK_UNIVERSAL_IDENTIFIER = 'facc23cf-b143-4a05-827b-0e74d7b38de8';
+export const MAIN_PAGE_FRONT_COMPONENT_UNIVERSAL_IDENTIFIER =
+  'b132a34b-dc24-4931-b76e-2377c5100f99';
+export const MAIN_PAGE_LAYOUT_UNIVERSAL_IDENTIFIER = '91321da7-3e83-408f-abd6-8eaffe84289c';
+export const MAIN_PAGE_LAYOUT_TAB_UNIVERSAL_IDENTIFIER = '9da729e1-0548-4870-8713-e2b14665ddaa';
+export const MAIN_PAGE_WIDGET_UNIVERSAL_IDENTIFIER = 'adddcc62-d9e9-4494-8076-877f6e2a509a';
+export const MAIN_PAGE_NAVIGATION_MENU_ITEM_UNIVERSAL_IDENTIFIER =
+  '7920c956-80bd-4c93-b11e-9feb80ca98d5';
