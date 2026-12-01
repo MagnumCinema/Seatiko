@@ -24,6 +24,11 @@ const patchBody = z.object({
   average_check: z.number().int().optional(),
   hours_text: z.string().optional(),
 });
+/** A change request: profile fields, plus photos to add (uploaded with change-photos) and to take down (№49). */
+const changeBody = patchBody.extend({
+  add_photos: z.array(z.string().min(1)).max(8).optional(),
+  remove_photos: z.array(z.string().min(1)).max(8).optional(),
+});
 const photoBody = z.object({ url: z.string().min(1) });
 const reviewBody = z.object({ status: z.string().min(1), reject_reason: z.string().optional() });
 const changeReviewBody = z.object({ status: z.string().min(1), note: z.string().optional() });
@@ -86,9 +91,33 @@ export class ApplicationsController {
     return { application: await this.apps.submit(user.id, id) };
   }
 
+  /** SUBMITTED → DRAFT while no moderator has started (BACKEND_TASKS №50). */
+  @Post('applications/:id/withdraw')
+  @HttpCode(200)
+  async withdraw(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return { application: await this.apps.withdraw(user.id, id) };
+  }
+
+  /** A photo for a change request of an approved or published venue (multipart "photo"); add its URL to `add_photos`. */
+  @Post('applications/:id/change-photos')
+  @UseInterceptors(FileInterceptor('photo', { storage: memoryStorage(), limits: { fileSize: 2 * MAX_IMAGE_BYTES, files: 1 } }))
+  uploadChangePhoto(@CurrentUser() user: AuthUser, @Param('id') id: string, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw badRequest('photo_required');
+    if (file.size > MAX_IMAGE_BYTES) throw badRequest('file_too_large');
+    const data = new Uint8Array(file.buffer);
+    if (!sniffImage(data)) throw badRequest('invalid_file_type');
+    return this.apps.uploadChangePhoto(user.id, id, data);
+  }
+
   @Post('applications/:id/change-requests')
-  async requestChange(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: patchBody }) body: z.infer<typeof patchBody>) {
+  async requestChange(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: changeBody }) body: z.infer<typeof changeBody>) {
     return { change_request: await this.apps.requestChange(user.id, id, body) };
+  }
+
+  /** The owner withdraws a pending request (BACKEND_TASKS №19). */
+  @Delete('applications/:id/change-requests/:requestId')
+  async withdrawChange(@CurrentUser() user: AuthUser, @Param('id') id: string, @Param('requestId') requestId: string) {
+    return { change_request: await this.apps.withdrawChange(user.id, id, requestId) };
   }
 
   @Get('change-requests')

@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { badRequest, conflict, forbidden, notFound } from '../../core/errors/domain-error.js';
 import { randomQr } from '../../core/qr/qr-token.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
+import type { LocalizedString } from '../../database/schema/columns.js';
 import type { ApplicationPatch } from '../../database/schema/restaurant.js';
 import { photoJpeg } from '../../integrations/storage/image.js';
 import { MediaStorage } from '../../integrations/storage/media-storage.js';
@@ -15,6 +16,7 @@ import {
   canReview,
   DEFAULT_LAYOUT,
   MAX_APPLICATION_PHOTOS,
+  photoChangeProblem,
   type Profile,
   REVIEW_STATUSES,
   reviewAction,
@@ -25,6 +27,8 @@ import {
 import { type ActivityRow, type ApplicationRow, ApplicationsRepository, type ChangeRow, type Db } from './applications.repository.js';
 
 const EDITABLE = ['DRAFT', 'REJECTED'];
+/** Statuses whose profile changes go through change requests (BACKEND_TASKS №50: approved, not yet published, too). */
+const CHANGEABLE = ['APPROVED', 'PUBLISHED'];
 
 const profileOf = (a: ApplicationRow): Profile => ({
   name: a.name, description: a.description, address: a.address, cuisine: a.cuisine, venueType: a.venueType, phone: a.phone, email: a.email, website: a.website,
@@ -69,6 +73,8 @@ export function presentApplication(a: ApplicationRow) {
     created_at: formatDbTime(a.createdAt),
     updated_at: formatDbTime(a.updatedAt),
     ...(a.submittedAt ? { submitted_at: formatDbTime(a.submittedAt) } : {}),
+    ...(a.reviewedAt ? { reviewed_at: formatDbTime(a.reviewedAt) } : {}),
+    ...(a.publishedAt ? { published_at: formatDbTime(a.publishedAt) } : {}),
   };
 }
 
@@ -86,7 +92,11 @@ const presentActivity = (e: ActivityRow & { actorName?: string }) => ({
   created_at: formatDbTime(e.createdAt),
 });
 
-const presentChange = (c: ChangeRow) => ({
+/**
+ * A change request; `changes` ("current → asked", for a pending one) and the venue name help the
+ * moderator decide without opening the application.
+ */
+const presentChange = (c: ChangeRow, extra: { changes?: ProfileChange[]; applicationName?: LocalizedString } = {}) => ({
   id: c.id,
   application_id: c.applicationId,
   owner_user_id: c.ownerUserId,
@@ -94,7 +104,13 @@ const presentChange = (c: ChangeRow) => ({
   patch: c.patch,
   created_at: formatDbTime(c.createdAt),
   ...(c.note ? { note: c.note } : {}),
+  ...(c.reviewedAt ? { reviewed_at: formatDbTime(c.reviewedAt), reviewed_by: c.reviewedBy } : {}),
+  ...(extra.applicationName ? { application_name: extra.applicationName } : {}),
+  ...(extra.changes ? { changes: extra.changes } : {}),
 });
+
+/** Where photos uploaded for change requests of an application are stored. */
+const changePhotoPrefix = (appId: string) => `venues/${appId}/changes/`;
 
 /** Restaurant onboarding: owners fill and submit, admins review and publish; later edits go through change requests. */
 @Injectable()
@@ -285,7 +301,9 @@ export class ApplicationsService {
       const cur = await this.repo.lock(tx, id);
       if (!cur) throw notFound('not_found');
       if (!canReview(cur.status) || cur.venueId) throw conflict('invalid_status');
-      const row = await this.repo.update(tx, id, { status, rejectReason: status === 'REJECTED' ? rejectReason : '', updatedAt: this.now() });
+      const now = this.now();
+      const decided = status === 'APPROVED' || status === 'REJECTED';
+      const row = await this.repo.update(tx, id, { status, rejectReason: status === 'REJECTED' ? rejectReason : '', ...(decided ? { reviewedAt: now } : {}), updatedAt: now });
       await this.record(tx, id, adminId, reviewAction(status), { note: rejectReason });
       return row;
     });
@@ -336,21 +354,48 @@ export class ApplicationsService {
         }),
       );
       await this.repo.moveToVenue(tx, id, venueId);
-      const row = await this.repo.update(tx, id, { status: 'PUBLISHED', venueId, updatedAt: this.now() });
+      const now = this.now();
+      const row = await this.repo.update(tx, id, { status: 'PUBLISHED', venueId, publishedAt: now, updatedAt: now });
       await this.record(tx, id, adminId, 'APPLICATION_PUBLISHED');
       return row;
     });
     return { application: presentApplication(app), venue_id: app.venueId };
   }
 
-  /** After publication the owner asks for profile changes; an admin applies them. */
+  /** The owner takes a submitted application back to draft before a moderator starts on it (BACKEND_TASKS №50). */
+  async withdraw(ownerId: string, id: string) {
+    const app = await this.repo.transaction(async (tx) => {
+      const cur = await this.repo.lock(tx, id);
+      if (!cur) throw notFound('not_found');
+      if (cur.ownerUserId !== ownerId) throw forbidden();
+      if (cur.status !== 'SUBMITTED') throw conflict('not_withdrawable');
+      const row = await this.repo.update(tx, id, { status: 'DRAFT', updatedAt: this.now() });
+      await this.record(tx, id, ownerId, 'APPLICATION_WITHDRAWN');
+      return row;
+    });
+    return presentApplication(app);
+  }
+
+  /** A photo for a change request of an approved or published venue (BACKEND_TASKS №49); added only on approval. */
+  async uploadChangePhoto(ownerId: string, id: string, data: Uint8Array) {
+    const app = await this.repo.byId(id);
+    if (!app) throw notFound('not_found');
+    if (app.ownerUserId !== ownerId) throw forbidden();
+    if (!CHANGEABLE.includes(app.status)) throw conflict('conflict');
+    const url = await this.media.put(`${changePhotoPrefix(id)}${randomUUID()}.jpg`, 'image/jpeg', await photoJpeg(data));
+    return { url };
+  }
+
+  /** After approval (and once published) the owner asks for profile changes; an admin applies them. */
   async requestChange(ownerId: string, id: string, patch: ApplicationPatch) {
     const app = await this.repo.byId(id);
     if (!app) throw notFound('not_found');
     if (app.ownerUserId !== ownerId) throw forbidden();
-    if (app.status !== 'PUBLISHED') throw conflict('conflict');
+    if (!CHANGEABLE.includes(app.status)) throw conflict('conflict');
     const cities = await this.catalog.listCities();
     if (!validChangeRequest(patch, app, (c) => cities.some((x) => x.id === c && x.country === 'MD'))) throw badRequest('invalid_fields');
+    const photoProblem = photoChangeProblem(patch, app.photoUrls, (url) => this.media.keyOf(url)?.startsWith(changePhotoPrefix(id)) ?? false);
+    if (photoProblem) throw badRequest(photoProblem);
     const change = await this.repo.transaction(async (tx) => {
       const row = await this.repo.insertChange(tx, { id: randomUUID(), applicationId: id, ownerUserId: ownerId, status: 'PENDING', patch, createdAt: this.now() });
       // What the owner asks for, against the profile as it is now.
@@ -361,32 +406,85 @@ export class ApplicationsService {
     return presentChange(change);
   }
 
+  /** The owner withdraws a pending request; photos uploaded only for it are deleted (BACKEND_TASKS №19). */
+  async withdrawChange(ownerId: string, id: string, changeId: string) {
+    let dropped: string[] = [];
+    const change = await this.repo.transaction(async (tx) => {
+      const c = await this.repo.lockChange(tx, changeId);
+      if (!c || c.applicationId !== id) throw notFound('not_found');
+      if (c.ownerUserId !== ownerId) throw forbidden();
+      if (c.status !== 'PENDING') throw conflict('not_pending');
+      const row = await this.repo.updateChange(tx, changeId, { status: 'WITHDRAWN', reviewedAt: this.now(), reviewedBy: ownerId });
+      await this.record(tx, id, ownerId, 'PROFILE_CHANGE_WITHDRAWN', { changeRequestId: changeId });
+      dropped = await this.unusedUploads(tx, c, c.patch.add_photos ?? []);
+      return row;
+    });
+    await this.deleteFiles(dropped);
+    return presentChange(change);
+  }
+
+  /** Uploads of a request no longer needed: not on the venue and not wanted by another pending request. */
+  private async unusedUploads(db: Db, c: ChangeRow, urls: string[]): Promise<string[]> {
+    if (!urls.length) return [];
+    const app = await this.repo.byId(c.applicationId, db);
+    const keep = new Set([...(app?.photoUrls ?? []), ...(await this.repo.pendingPhotoUploads(db, c.applicationId, c.id))]);
+    return urls.filter((url) => !keep.has(url));
+  }
+
+  private async deleteFiles(urls: string[]) {
+    for (const url of urls) {
+      const key = this.media.keyOf(url);
+      if (key) await this.media.delete(key);
+    }
+  }
+
   async changes(ownerId?: string) {
-    return (await this.repo.changes(ownerId)).map(presentChange);
+    const rows = await this.repo.changes(ownerId);
+    const apps = new Map((await this.repo.byIds([...new Set(rows.map((c) => c.applicationId))])).map((a) => [a.id, a]));
+    return rows.map((c) => {
+      const app = apps.get(c.applicationId);
+      return presentChange(c, {
+        applicationName: app?.name,
+        // What a pending request would change now; decided ones are in the journal (№34).
+        ...(app && c.status === 'PENDING' ? { changes: applyPatch(profileOf(app), c.patch).changes } : {}),
+      });
+    });
   }
 
   async reviewChange(adminId: string, changeId: string, status: string, note = '') {
+    let dropped: string[] = [];
     const change = await this.repo.transaction(async (tx) => {
       const c = await this.repo.lockChange(tx, changeId);
       if (!c) throw notFound('not_found');
       if (c.status !== 'PENDING') throw conflict('conflict');
+      const reviewed = { reviewedAt: this.now(), reviewedBy: adminId, note: note.trim() };
       if (status === 'APPROVED') {
         const app = await this.repo.lock(tx, c.applicationId);
         if (!app) throw notFound('not_found');
         const { next, changed, changes } = applyPatch(profileOf(app), c.patch);
+        // The venue's photos may have changed since the request: it still has to keep 1–8.
+        if (changed.includes('photos') && next.photoUrls.length > MAX_APPLICATION_PHOTOS) throw conflict('max_photos');
+        if (changed.includes('photos') && !next.photoUrls.length) throw conflict('photo_required');
         await this.repo.update(tx, app.id, { ...next, updatedAt: this.now() });
         // The live venue gets only the requested fields; the rest of its profile is left as it is.
-        const venuePatch = venueChanges(next, changed);
+        const venuePatch = {
+          ...venueChanges(next, changed),
+          ...(changed.includes('photos') ? { photoUrls: next.photoUrls, imageUrl: next.photoUrls[0] ?? '' } : {}),
+        };
         if (app.venueId && Object.keys(venuePatch).length) await this.repo.updateVenue(tx, app.venueId, venuePatch);
-        await this.record(tx, app.id, adminId, 'PROFILE_CHANGE_APPROVED', { changed, changes, changeRequestId: c.id, note });
-        return this.repo.updateChange(tx, changeId, { status: 'APPROVED' });
+        await this.record(tx, app.id, adminId, 'PROFILE_CHANGE_APPROVED', { changed, changes, changeRequestId: c.id, note: reviewed.note });
+        // Photos taken down leave storage once the venue no longer shows them.
+        dropped = (c.patch.remove_photos ?? []).filter((url) => !next.photoUrls.includes(url));
+        return this.repo.updateChange(tx, changeId, { status: 'APPROVED', ...reviewed });
       }
       if (status === 'REJECTED') {
-        await this.record(tx, c.applicationId, adminId, 'PROFILE_CHANGE_REJECTED', { changeRequestId: c.id, note });
-        return this.repo.updateChange(tx, changeId, { status: 'REJECTED', note });
+        await this.record(tx, c.applicationId, adminId, 'PROFILE_CHANGE_REJECTED', { changeRequestId: c.id, note: reviewed.note });
+        dropped = await this.unusedUploads(tx, c, c.patch.add_photos ?? []);
+        return this.repo.updateChange(tx, changeId, { status: 'REJECTED', ...reviewed });
       }
       throw badRequest('bad_request');
     });
+    await this.deleteFiles(dropped);
     return presentChange(change);
   }
 }

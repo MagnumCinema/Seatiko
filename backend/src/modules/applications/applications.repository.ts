@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import {
   applicationActivities,
@@ -43,6 +43,19 @@ export class ApplicationsRepository {
 
   byOwner(ownerId: string): Promise<ApplicationRow[]> {
     return this.db.select().from(applications).where(eq(applications.ownerUserId, ownerId)).orderBy(desc(applications.updatedAt));
+  }
+
+  byIds(ids: string[]): Promise<ApplicationRow[]> {
+    return ids.length ? this.db.select().from(applications).where(inArray(applications.id, ids)) : Promise.resolve([]);
+  }
+
+  /** Photos other PENDING requests of the application still want to add (they must stay in storage). */
+  async pendingPhotoUploads(db: Db, appId: string, exceptRequestId: string): Promise<string[]> {
+    const rows = await db
+      .select({ id: profileChangeRequests.id, patch: profileChangeRequests.patch })
+      .from(profileChangeRequests)
+      .where(and(eq(profileChangeRequests.applicationId, appId), eq(profileChangeRequests.status, 'PENDING')));
+    return rows.filter((r) => r.id !== exceptRequestId).flatMap((r) => r.patch.add_photos ?? []);
   }
 
   all(status?: string): Promise<ApplicationRow[]> {

@@ -41,6 +41,9 @@ export const applications = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
     submittedAt: ts('submitted_at'),
+    /** The last moderation decision (APPROVED or REJECTED), BACKEND_TASKS №19. */
+    reviewedAt: ts('reviewed_at'),
+    publishedAt: ts('published_at'),
   },
   (t) => [index().on(t.ownerUserId), index().on(t.status)],
 );
@@ -83,6 +86,10 @@ export type ApplicationPatch = Partial<{
   price_level: number;
   average_check: number;
   hours_text: string;
+  /** Change requests only (BACKEND_TASKS №49): photos uploaded for the request, added on approval. */
+  add_photos: string[];
+  /** Change requests only: published photos to take down on approval. */
+  remove_photos: string[];
 }>;
 
 /** Changes to a published venue profile, applied after admin approval. */
@@ -92,11 +99,14 @@ export const profileChangeRequests = pgTable(
     id: text().primaryKey(),
     applicationId: text().notNull().references(() => applications.id, { onDelete: 'cascade' }),
     ownerUserId: text().notNull(),
-    /** PENDING | APPROVED | REJECTED */
+    /** PENDING | APPROVED | REJECTED | WITHDRAWN (by the owner, BACKEND_TASKS №19) */
     status: text().notNull(),
     patch: jsonb().$type<ApplicationPatch>().notNull(),
     note: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
+    /** When and by whom it was approved, rejected or withdrawn. */
+    reviewedAt: ts('reviewed_at'),
+    reviewedBy: text().notNull().default(''),
   },
   (t) => [index().on(t.status)],
 );

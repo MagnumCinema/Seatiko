@@ -97,6 +97,19 @@ export function applyPatch(cur: Profile, p: ApplicationPatch): { next: Profile; 
     if (at < 0) changes.push(point);
     else changes.splice(at, 0, point);
   }
+  // Photos of a change request (BACKEND_TASKS №49): one journal change per photo taken down or added.
+  if (p.add_photos?.length || p.remove_photos?.length) {
+    const removed = new Set(p.remove_photos ?? []);
+    const kept = cur.photoUrls.filter((url) => !removed.has(url));
+    const added = [...new Set(p.add_photos ?? [])].filter((url) => !kept.includes(url));
+    const photos = [...kept, ...added];
+    if (!sameList(photos, cur.photoUrls)) {
+      next.photoUrls = photos;
+      changed.push('photos');
+      for (const url of cur.photoUrls) if (removed.has(url)) changes.push({ field: 'photos', before: url, after: null });
+      for (const url of added) changes.push({ field: 'photos', before: null, after: url });
+    }
+  }
   return { next, changed, changes };
 }
 
@@ -137,6 +150,22 @@ export function validChangeRequest(p: ApplicationPatch, current: Pick<Profile, '
   if (p.address !== undefined && !filled(p.address)) return false;
   if (p.phone !== undefined && !p.phone.trim()) return false;
   return true;
+}
+
+/**
+ * The photos of a change request: only published photos may be taken down, only photos uploaded for a
+ * request of this venue (`isUpload`) added, and the venue keeps between one and MAX_APPLICATION_PHOTOS.
+ */
+export function photoChangeProblem(p: ApplicationPatch, current: string[], isUpload: (url: string) => boolean): 'invalid_photos' | 'max_photos' | 'photo_required' | null {
+  const add = p.add_photos ?? [];
+  const remove = p.remove_photos ?? [];
+  if (!add.length && !remove.length) return null;
+  if (remove.some((url) => !current.includes(url)) || add.some((url) => !isUpload(url) || current.includes(url))) return 'invalid_photos';
+  if (new Set(add).size !== add.length || new Set(remove).size !== remove.length) return 'invalid_photos';
+  const total = current.filter((url) => !remove.includes(url)).length + add.length;
+  if (total > MAX_APPLICATION_PHOTOS) return 'max_photos';
+  if (total < 1) return 'photo_required';
+  return null;
 }
 
 /** Profile fields a venue row has too (email and photos stay on the application). */
