@@ -1077,6 +1077,7 @@ function LaunchOverview({
   // A returned application goes back through the profile: the moderator's remarks come first.
   const canSubmit = application.status === "DRAFT" && completion === 100;
   const submittedAt = application.submitted_at ? Date.parse(application.submitted_at) : NaN;
+  const reviewedAt = application.reviewed_at ? Date.parse(application.reviewed_at) : NaN;
 
   const steps = [
     {
@@ -1099,7 +1100,10 @@ function LaunchOverview({
     {
       key: "review",
       label: copy.stepReview,
-      hint: cabinet.pipelineReviewHint,
+      hint:
+        stage >= LAUNCH_STAGES.indexOf("APPROVED") && !Number.isNaN(reviewedAt)
+          ? fill(copy.approvedOn, { date: formatDateTime(reviewedAt, locale) })
+          : cabinet.pipelineReviewHint,
       done: stage >= LAUNCH_STAGES.indexOf("APPROVED"),
     },
     { key: "publish", label: copy.stepPublish, hint: copy.stepPublishHint, done: stage >= LAUNCH_STAGES.indexOf("PUBLISHED") },
