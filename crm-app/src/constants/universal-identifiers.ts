@@ -9,12 +9,27 @@ export const POST_INSTALL_UNIVERSAL_IDENTIFIER = 'd5115d5e-0707-4636-bcc6-a225f5
 export const OBJECT = {
   reservation: 'f162236b-678c-47ea-898c-db6300b77388',
   staffShift: '889bc8ea-fcc8-4238-b886-b8b9fc5045ef',
+  supportRequest: '986b62c2-dcd8-40c6-a0e6-d73743ff0a5d',
   changeRequest: '35772115-2973-4eae-8bbc-7e4cecae6b4f',
   venueMonth: 'ba37fba6-65ff-467e-b9c4-97b298010f54',
   eventRequest: 'ff7cb41e-8ad5-48b4-9e6c-6654c43bfd9a',
 } as const;
 
 export const FIELD = {
+  supportRequest: {
+    topic: 'c4f863d8-9c02-4d8d-9e9c-105b7affa372',
+    supportStatus: 'b5dadb3c-23b4-44a2-916e-ef4d1c42fbc0',
+    message: 'd93fb538-31c6-4bc9-a7ad-afbe001f7168',
+    contactEmail: '29a62436-38fb-4a9b-bd15-bf8931a3e02b',
+    contactName: '3cf60599-e08b-4453-8031-288a4c05c2ed',
+    pageUrl: '132a6ee9-a9c2-4358-bfeb-70edfe38c332',
+    submittedAt: '6cb97b7b-94be-45d9-8cf3-fa8ea442ce5e',
+    resolvedAt: 'd3070f1f-ac1b-4125-833f-3350c66cc11e',
+    seatikoSupportId: 'a93921a7-c51b-4b5d-bc3e-efff5df90aa6',
+    person: '4ed25c90-e2ef-4cb8-8a3d-92a3ac3eaa31',
+    restaurant: '2a2b12b2-dd33-46c1-bb75-63eb4d194348',
+    reservation: '139e7772-c925-431c-bcdc-780ab81f563e',
+  },
   changeRequest: {
     requestStatus: 'a8dc5660-7a86-4d98-bd7d-46e6ab424d0b',
     changesText: '71b4ed1f-7fe5-4ecd-b2dc-9bfd9a7a8f76',
@@ -91,6 +106,7 @@ export const FIELD = {
     months: 'e2b8ddcc-cf48-4e04-bd77-6e80353b2d47',
     changeRequests: '8b2e7acc-e62b-4423-a4c2-481c5714972d',
     pendingChangeRequests: '2abac164-9366-4907-94d1-ba855af30676',
+    supportRequests: '0b5c2fef-1f37-4d69-b501-f171d71b4d83',
   },
   person: {
     seatikoUserId: 'b9306597-3d8c-4d34-9d0b-2becabd1a8e7',
@@ -103,6 +119,7 @@ export const FIELD = {
     reservations: '359c7bd7-81a9-4db3-ba4b-f8d2c1f7d656',
     staffShifts: '292abdc7-9eb1-4623-838e-8076e3d02e8c',
     eventRequests: '381864f1-a0a1-4051-9897-79b099759cc8',
+    supportRequests: '90d918f9-afb3-4433-8e11-93021da78ae6',
   },
   task: {
     seatikoTaskKey: '4ae8416d-ed1f-4d3d-b005-39ef8a2fc1a0',
@@ -123,6 +140,7 @@ export const FIELD = {
     seatikoUpdatedAt: '6e218cc7-33f8-4772-94e1-0c83afbf19fc',
     restaurant: '478be580-32f4-42f2-8acb-aba5567f9570',
     guest: '4bea3247-f638-43c1-b73e-dd02a0403f34',
+    supportRequests: 'bac7b5cd-08ce-4d88-985d-e08145a8140b',
   },
   staffShift: {
     shiftDate: 'a9e9587a-7f8b-47c2-8d24-1d1baac23cd8',
@@ -155,6 +173,18 @@ export const FIELD = {
 } as const;
 
 export const OPTION = {
+  supportTopic: {
+    BOOKING: '8e2b3963-3b56-4f68-9df0-adcd346faf4c',
+    COMPLAINT: '88a719b9-9a0b-4d63-a5a2-765142618ac2',
+    VENUE: '2971113f-30b7-458d-bb64-1279c5978aa4',
+    ACCOUNT: '6085ca68-b5a3-4ae4-bf2b-800a902b9752',
+    OTHER: 'b6890771-eabd-48b9-8801-5deaa553c478',
+  },
+  supportStatus: {
+    NEW: 'd4f9afab-fcb8-4246-a58d-a29ebb07e48e',
+    IN_PROGRESS: 'ca5bf42c-c2de-4cb9-be7c-ee749b2005ca',
+    RESOLVED: '21d51bfd-18cb-49d2-ae62-abf6622ef860',
+  },
   changeRequestStatus: {
     PENDING: '8df2c27a-9f85-4d9a-bfe3-208cdb3af380',
     APPROVED: '95685ec5-eac3-4db4-b545-4bb0f336d836',
@@ -197,6 +227,7 @@ export const OPTION = {
 } as const;
 
 export const VIEW = {
+  supportQueue: 'b98390fc-f696-4988-8053-3c4fe7737a34',
   moderationQueue: 'ff5c06b4-ee33-4d11-a065-312efed8758f',
   onboardingKanban: 'e8a5ffe2-98db-41e0-8e3e-4c9e737344d4',
 } as const;
@@ -225,6 +256,7 @@ export const NAVIGATION = {
   reservations: 'c498eb6a-b4ac-4812-bc9d-aa360703ead3',
   staffShifts: '83abde6f-c36b-4415-bf33-ecbf88e9e54c',
   eventRequests: 'fab9350b-b50f-46e3-95dd-7c7192471b3a',
+  supportRequests: '110b4dcc-3710-43a4-8456-ab0e2baa30e5',
   changeRequests: '48c6f74a-554c-416d-ba4a-53f802071315',
   venueMonths: '1147d631-73c8-419f-8635-6b93eb4dd20b',
 } as const;

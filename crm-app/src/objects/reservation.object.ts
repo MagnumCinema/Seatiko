@@ -142,5 +142,16 @@ export default defineObject({
       relationTargetFieldMetadataUniversalIdentifier: FIELD.person.reservations,
       universalSettings: { relationType: RelationType.MANY_TO_ONE, onDelete: OnDeleteAction.SET_NULL, joinColumnName: 'guestId' },
     },
+    {
+      universalIdentifier: FIELD.reservation.supportRequests,
+      type: FieldType.RELATION,
+      name: 'supportRequests',
+      label: 'Обращения',
+      icon: 'IconLifebuoy',
+      isUIEditable: false,
+      relationTargetObjectMetadataUniversalIdentifier: OBJECT.supportRequest,
+      relationTargetFieldMetadataUniversalIdentifier: FIELD.supportRequest.reservation,
+      universalSettings: { relationType: RelationType.ONE_TO_MANY },
+    },
   ],
 });
