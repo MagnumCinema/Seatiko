@@ -326,3 +326,5 @@ export const ACTION_UI = {
   seatBooking: { front: '059e1a96-ce87-4fe8-9616-157e3bbfb836', command: 'f98e0a09-195a-42b3-981b-1535db0bd062' },
   noShowBooking: { front: '133a68bb-1c58-462f-8a0d-ef5fc63625b9', command: 'f4a62998-2784-4e4e-91ba-e384b5e90d7d' },
 } as const;
+
+export const DAILY_SUMMARY_UNIVERSAL_IDENTIFIER = '4484e6b8-f436-44f9-96be-abce366cf7fc';
