@@ -29,6 +29,7 @@ import { VenueRolesModule } from './modules/venue-roles/venue-roles.module.js';
 import { VenueAdminModule } from './modules/venue-admin/venue-admin.module.js';
 import { VenueOverviewModule } from './modules/venue-overview/venue-overview.js';
 import { WaitlistModule } from './modules/waitlist/waitlist.module.js';
+import { SupportModule } from './modules/support/support.module.js';
 import { VenueAccessModule } from './modules/venue-access/venue-access.service.js';
 import { TableStateModule } from './modules/table-state/table-state.repository.js';
 import { VenueActivityModule } from './modules/venue-activity/venue-activity.js';
@@ -68,6 +69,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     MapModule,
     ReservationsModule,
     WaitlistModule,
+    SupportModule,
     FloorModule,
     ApplicationsModule,
     VenueAdminModule,
