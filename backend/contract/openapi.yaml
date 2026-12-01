@@ -2470,6 +2470,69 @@ paths:
                       $ref: '#/components/schemas/VenueApplication'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/activity:
+    get:
+      operationId: ListVenueActivity
+      summary: List Venue Activity
+      description: >-
+        The venue journal (BACKEND_TASKS №33), newest first: bookings (created, changed, cancelled, confirmed,
+        declined, seated, no-show — by the guest, the venue or the system), floor and table states, menu and stop
+        list, team, roles, shifts, booking rules and QR reissues, merged with the application journal (profile,
+        photos, moderation, change requests; source profile). Owners see their venues, admins all.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venue_id, in: query, schema: { type: string }, description: A venue or its application id (403 when not the owner's). }
+        - { name: from, in: query, schema: { type: string, format: date }, description: First venue day. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last venue day. }
+        - { name: actor, in: query, schema: { type: string }, description: User id of the author. }
+        - { name: type, in: query, schema: { type: string }, description: "Action code or its prefix, e.g. RESERVATION or MENU_ITEM_STOPPED." }
+        - { name: target_type, in: query, schema: { type: string, enum: [reservation, table, menu_item, staff, role, shift, rules, qr, profile] } }
+        - { name: target_id, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: Text in the target label, note or author name. }
+        - { name: cursor, in: query, schema: { type: string }, description: next_cursor of the previous page. }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 }, description: Page size, 50 by default. }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  activity:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        venue_id: { type: string }
+                        actor:
+                          type: object
+                          properties:
+                            user_id: { type: string }
+                            role: { type: string, enum: [owner, staff, admin, guest, system] }
+                            name: { type: string }
+                        action: { type: string }
+                        target_type: { type: string }
+                        target_id: { type: string }
+                        target_label: { type: string }
+                        changes:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              field: { type: string }
+                              before: {}
+                              after: {}
+                        note: { type: string }
+                        source: { type: string, enum: [venue, profile] }
+                        created_at: { type: string, format: date-time }
+                  next_cursor: { type: string }
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/restaurant/reservations:
     get:
       operationId: ListRestaurantReservations

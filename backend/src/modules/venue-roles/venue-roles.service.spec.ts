@@ -1,3 +1,4 @@
+import type { VenueActivityService } from '../venue-activity/venue-activity.js';
 import { DomainError } from '../../core/errors/domain-error.js';
 import type { Clock } from '../../core/time/time.js';
 import type { VenueAccessService } from '../venue-access/venue-access.service.js';
@@ -31,7 +32,8 @@ function setup(opts: { type?: string; staff?: string[]; owner?: boolean } = {}) 
     },
   } as unknown as VenueAccessService;
   const clock = { now: () => new Date('2026-11-25T10:00:00Z') } as Clock;
-  return { service: new VenueRolesService(repo, access, clock), roles, staff };
+  const journal = { log: vi.fn(async () => {}) } as unknown as VenueActivityService;
+  return { service: new VenueRolesService(repo, access, clock, journal), roles, staff };
 }
 
 const code = async (p: Promise<unknown>) => p.then(() => 'ok', (e: DomainError) => e.code);

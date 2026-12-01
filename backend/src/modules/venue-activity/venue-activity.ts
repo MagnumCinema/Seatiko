@@ -45,6 +45,11 @@ const ROLE_ALIASES: Record<string, string> = { restaurant: 'owner' };
 export class VenueActivityService {
   constructor(@InjectDrizzle() private readonly db: Database) {}
 
+  /** Appends one entry outside a transaction (single-statement actions). */
+  log(input: ActivityInput): Promise<void> {
+    return this.record(this.db, input);
+  }
+
   /** Appends one entry; the actor's role at this venue and name are taken from the database. */
   async record(db: Db, input: ActivityInput): Promise<void> {
     const actor = input.actorId ? await this.actor(db, input.actorId, input.venueId) : { role: 'system', name: '' };

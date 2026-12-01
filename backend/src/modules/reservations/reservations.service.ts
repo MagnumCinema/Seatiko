@@ -8,7 +8,9 @@ import { tableBusyAt } from '../catalog/domain/availability.js';
 import { bookingDisabledReason, freeCancelBefore, partyLimits, turnoverBuffer, visitMinutes } from '../catalog/domain/booking-rules.js';
 import { bookingTimeProblem } from '../catalog/domain/booking-time.js';
 import { TableStateRepository } from '../table-state/table-state.repository.js';
+import { bookingLabel, changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
+import type { ActivityChange } from '../../database/schema/index.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
@@ -49,8 +51,16 @@ export class ReservationsService {
     private readonly notifications: NotificationsService,
     private readonly access: VenueAccessService,
     private readonly tableState: TableStateRepository,
+    private readonly journal: VenueActivityService,
     private readonly clock: Clock,
   ) {}
+
+  /** A journal entry about a booking (BACKEND_TASKS №33), in the caller's transaction. */
+  private async log(tx: Tx, r: { id: string; venueId: string; reservedFor: string | Date; guests: number }, actorId: string, action: string, extra: { changes?: ActivityChange[]; note?: string } = {}) {
+    const held = await this.repo.heldTables([r.id], tx);
+    const numbers = held.flatMap((h) => (h.number ? [h.number] : []));
+    await this.journal.record(tx, { venueId: r.venueId, actorId, action, target: { type: 'reservation', id: r.id, label: bookingLabel(r.reservedFor, r.guests, numbers) }, ...extra });
+  }
 
   /** 400 party_too_large (a banquet request instead) / party_too_small outside the venue's party sizes (BACKEND_TASKS №39). */
   private checkParty(venue: VenueRecord, guests: number): void {
@@ -151,6 +161,7 @@ export class ReservationsService {
           tstzrange(bookingWindow(input.reservedFor, null, duration, turnoverBuffer(venue))),
         );
         await this.tableState.refresh(tx, tableIds, now);
+        await this.log(tx, { id, venueId: venue.id, reservedFor: at, guests: input.guests }, userId, pending ? 'RESERVATION_REQUESTED' : 'RESERVATION_CREATED');
         if (pending) publish = await this.askToConfirm(tx, venue.id, id, at);
       });
     } catch (error) {
@@ -215,6 +226,11 @@ export class ReservationsService {
           updatedAt: this.clock.now().toISOString(),
         });
         await this.tableState.refresh(tx, [...current, ...tableIds], this.clock.now());
+        const changes = changesOf(
+          { guests: r.guests, reserved_for: dbDate(r.reservedFor).toISOString(), table_ids: current, notes: r.notes, status: r.status },
+          { guests: input.guests, reserved_for: reservedFor.toISOString(), table_ids: tableIds, notes: input.notes || undefined, status: repend ? 'PENDING' : undefined },
+        );
+        if (changes.length) await this.log(tx, { ...r, guests: input.guests, reservedFor }, userId, 'RESERVATION_UPDATED', { changes });
         if (repend) publish = await this.askToConfirm(tx, r.venueId, id, reservedFor.toISOString());
       });
     } catch (error) {
@@ -245,6 +261,7 @@ export class ReservationsService {
           status: 'CHECKED_IN',
           updatedAt: now.toISOString(),
         });
+        await this.log(tx, r, userId, 'RESERVATION_ARRIVAL_CONFIRMED', expectedArrival ? { changes: [{ field: 'expected_arrival', before: r.expectedArrival ? dbDate(r.expectedArrival).toISOString() : null, after: expectedArrival.toISOString() }] } : {});
         // Guests sitting at its tables without a booking may stay until the announced arrival (APP_LOGIC §5.3).
         const extended = await this.tableState.refresh(tx, await this.tableState.tablesOf(tx, id), now);
         for (const w of extended) publish.push(await this.notifications.notify('TABLE_RELEASE_EXTENDED', [w.userId], { venueId: w.venueId, at: w.releaseBy }, tx));
@@ -267,6 +284,7 @@ export class ReservationsService {
       const venue = await this.catalog.publishedVenue(r.venueId, tx);
       const late = r.status !== 'PENDING' && venue !== undefined && now.getTime() > dbDate(r.reservedFor).getTime() - freeCancelBefore(venue) * 60_000;
       await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'guest', cancelledLate: late, statusBeforeCancel: r.status, updatedAt: now.toISOString() });
+      await this.log(tx, r, userId, 'RESERVATION_CANCELLED', { changes: [{ field: 'status', before: r.status, after: 'CANCELLED' }], ...(late ? { note: 'late' } : {}) });
       await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [id]), now);
       publish.push(...(await this.cancelPreorder(tx, r, now.toISOString())));
     });
@@ -294,6 +312,7 @@ export class ReservationsService {
         }
         await this.repo.reactivate(tx, id);
         await this.repo.update(tx, id, { status: r.statusBeforeCancel, cancelledBy: '', cancelledLate: false, statusBeforeCancel: '', updatedAt: now.toISOString() });
+        await this.log(tx, r, userId, 'RESERVATION_RESTORED', { changes: [{ field: 'status', before: 'CANCELLED', after: r.statusBeforeCancel }] });
         await this.tableState.refresh(tx, await this.tableState.tablesOf(tx, id), now);
         // The preorder this cancellation stopped goes back to the kitchen queue.
         const o = await this.orders.cancelledWith(r.id, r.updatedAt, tx);
@@ -379,6 +398,7 @@ export class ReservationsService {
       await this.expected(tx, r);
       const now = this.clock.now();
       await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'venue', cancelReason: reason, updatedAt: now.toISOString() });
+      await this.log(tx, r, userId, 'RESERVATION_CANCELLED', { changes: [{ field: 'status', before: r.status, after: 'CANCELLED' }], note: reason });
       await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [id]), now);
       publish.push(...(await this.cancelPreorder(tx, r, now.toISOString())));
       publish.push(await this.notifications.notify('RESERVATION_CANCELLED', [r.userId], { venueId: r.venueId, reservationId: id, at: r.reservedFor }, tx));
@@ -394,6 +414,7 @@ export class ReservationsService {
       const r = await this.managed(tx, userId, id);
       if (r.status !== 'PENDING') throw conflict('invalid_status');
       await this.repo.update(tx, id, { status: 'CONFIRMED', updatedAt: this.clock.now().toISOString() });
+      await this.log(tx, r, userId, 'RESERVATION_CONFIRMED', { changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }] });
       publish = await this.notifications.notify('RESERVATION_CONFIRMED', [r.userId], { venueId: r.venueId, reservationId: id, at: r.reservedFor }, tx);
     });
     publish();
@@ -406,14 +427,15 @@ export class ReservationsService {
     await this.repo.transaction(async (tx) => {
       const r = await this.managed(tx, userId, id);
       if (r.status !== 'PENDING') throw conflict('invalid_status');
-      publish = await this.decline(tx, r, 'venue', reason, this.clock.now());
+      publish = await this.decline(tx, r, 'venue', reason, this.clock.now(), userId);
     });
     publish();
     return this.present(id);
   }
 
-  private async decline(tx: Tx, r: ReservationRow, by: 'venue' | 'system', reason: string, now: Date): Promise<() => void> {
+  private async decline(tx: Tx, r: ReservationRow, by: 'venue' | 'system', reason: string, now: Date, actorId = ''): Promise<() => void> {
     await this.repo.update(tx, r.id, { status: 'CANCELLED', cancelledBy: by, cancelReason: reason, updatedAt: now.toISOString() });
+    await this.log(tx, r, actorId, 'RESERVATION_DECLINED', { changes: [{ field: 'status', before: 'PENDING', after: 'CANCELLED' }], note: reason });
     await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [r.id]), now);
     return this.notifications.notify('RESERVATION_DECLINED', [r.userId], { venueId: r.venueId, reservationId: r.id, at: r.reservedFor }, tx);
   }
@@ -434,6 +456,7 @@ export class ReservationsService {
       for (const t of tableIds) if (await this.tableState.activeSession(tx, t)) throw conflict('table_occupied');
       // One session at the main table; the booking's other tables count as occupied with it.
       await this.tableState.seat(tx, { venueId: r.venueId, tableId: r.tableId, userId: r.userId, reservationId: id }, now);
+      await this.log(tx, r, userId, 'RESERVATION_SEATED', { changes: [{ field: 'status', before: r.status, after: 'CHECKED_IN' }] });
       await this.tableState.refresh(tx, tableIds, now);
     });
     return this.present(id);
@@ -447,14 +470,15 @@ export class ReservationsService {
       await this.expected(tx, r);
       const now = this.clock.now();
       if (now < dbDate(r.reservedFor)) throw conflict('too_early');
-      publish.push(await this.markNoShow(tx, r, now));
+      publish.push(await this.markNoShow(tx, r, now, userId));
     });
     for (const p of publish) p();
     return this.present(id);
   }
 
-  private async markNoShow(tx: Tx, r: ReservationRow, now: Date): Promise<() => void> {
+  private async markNoShow(tx: Tx, r: ReservationRow, now: Date, actorId = ''): Promise<() => void> {
     await this.repo.update(tx, r.id, { status: 'NO_SHOW', updatedAt: now.toISOString() });
+    await this.log(tx, r, actorId, 'RESERVATION_NO_SHOW', { changes: [{ field: 'status', before: r.status, after: 'NO_SHOW' }] });
     await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [r.id]), now);
     return this.notifications.notify('RESERVATION_NO_SHOW', [r.userId], { venueId: r.venueId, reservationId: r.id, at: r.reservedFor }, tx);
   }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { badRequest, conflict, notFound } from '../../core/errors/domain-error.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
+import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import {
   cleanPermissions,
@@ -44,6 +45,7 @@ export class VenueRolesService {
     private readonly repo: VenueRolesRepository,
     private readonly access: VenueAccessService,
     private readonly clock: Clock,
+    private readonly journal: VenueActivityService,
   ) {}
 
   private rows(venueId: string, seeds: RoleSeed[], startPosition: number, isSystem = (s: RoleSeed) => isPresetKey(s.key)) {
@@ -116,6 +118,7 @@ export class VenueRolesService {
         createdAt: this.clock.now().toISOString(),
       },
     ]);
+    await this.journal.log({ venueId, actorId: ownerId, action: 'ROLE_CREATED', target: { type: 'role', id: roleId, label: name } });
     return presentRole((await this.repo.role(roleId))!);
   }
 
@@ -147,7 +150,11 @@ export class VenueRolesService {
     if (input.position !== undefined) patch.position = input.position;
     if (input.permissions !== undefined) patch.permissions = cleanPermissions(input.permissions);
     if (!Object.keys(patch).length) return presentRole(role);
-    return presentRole(await this.repo.updateRole(role.id, patch));
+    const updated = await this.repo.updateRole(role.id, patch);
+    const pick = (r: RoleRow) => ({ name: r.name, color: r.color, in_schedule: r.inSchedule, position: r.position, permissions: r.permissions });
+    const changes = changesOf(pick(role), pick(updated));
+    if (changes.length) await this.journal.log({ venueId: role.venueId, actorId: ownerId, action: 'ROLE_UPDATED', target: { type: 'role', id: role.id, label: updated.name || role.key }, changes });
+    return presentRole(updated);
   }
 
   /** Custom roles only; members holding it move to `reassignTo` (409 role_in_use without one). */
@@ -160,6 +167,7 @@ export class VenueRolesService {
     if (blocker === 'bad_reassign') throw badRequest(blocker);
     if (blocker) throw conflict(blocker, { members });
     await this.repo.deleteRole(role, target, this.clock.now().toISOString().slice(0, 10));
+    await this.journal.log({ venueId: role.venueId, actorId: ownerId, action: 'ROLE_DELETED', target: { type: 'role', id: role.id, label: role.name || role.key }, ...(target ? { note: `→ ${target}` } : {}) });
     return { ok: true, reassigned: target ? members : 0 };
   }
 
@@ -171,6 +179,7 @@ export class VenueRolesService {
     const missing = missingPresetRoles(await this.repo.venueType(venueId), roles.map((r) => r.key)).filter((s) => !wanted || wanted.has(s.key));
     if (roles.length + missing.length > MAX_ROLES) throw conflict('too_many_roles');
     await this.repo.insertRoles(this.rows(venueId, missing, Math.max(-1, ...roles.map((r) => r.position)) + 1));
+    if (missing.length) await this.journal.log({ venueId, actorId: ownerId, action: 'ROLES_PRESET_ADDED', target: { type: 'role', label: missing.map((m) => m.key).join(', ') } });
     return (await this.repo.roles(venueId)).map(presentRole);
   }
 

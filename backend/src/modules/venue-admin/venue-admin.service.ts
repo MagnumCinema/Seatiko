@@ -9,6 +9,7 @@ import { CatalogService } from '../catalog/catalog.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
 import { normalizeZone } from '../waitlist/waitlist.service.js';
+import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { ageRestricted, clampX, clampY, validBookingRules } from './domain/venue-rules.js';
 import { type TableRow, VenueAdminRepository } from './venue-admin.repository.js';
@@ -66,6 +67,7 @@ export class VenueAdminService {
     private readonly access: VenueAccessService,
     private readonly catalog: CatalogService,
     private readonly orders: OrdersRepository,
+    private readonly journal: VenueActivityService,
     private readonly clock: Clock,
   ) {}
 
@@ -101,6 +103,9 @@ export class VenueAdminService {
         }),
       );
       await this.repo.dropTablesExcept(tx, venueId, layout.map((t) => t.number));
+      const plan = (rows: Array<{ number: number; seats: number }>) => [...rows].sort((a, b) => a.number - b.number).map((t) => `№${t.number}:${t.seats}`).join(', ');
+      const changes = changesOf({ tables: plan([...existing.values()]) }, { tables: plan(layout) });
+      if (changes.length) await this.journal.record(tx, { venueId, actorId: ownerId, action: 'FLOOR_UPDATED', target: { type: 'table', label: `${layout.length}` }, changes });
     });
     const wanted = new Set(layout.map((t) => t.number));
     return (await this.repo.tablesOf(venueId)).filter((t) => wanted.has(t.number)).map(ownerTable);
@@ -119,7 +124,9 @@ export class VenueAdminService {
   async regenerateQr(ownerId: string, id: string) {
     const venueId = await this.owned(ownerId, id);
     await this.repo.transaction(async (tx) => {
-      for (const t of await this.repo.tablesOf(venueId, tx)) await this.repo.setQr(tx, t.id, randomQr());
+      const all = await this.repo.tablesOf(venueId, tx);
+      for (const t of all) await this.repo.setQr(tx, t.id, randomQr());
+      await this.journal.record(tx, { venueId, actorId: ownerId, action: 'QR_REISSUED', target: { type: 'qr', label: `${all.length}` } });
     });
     return (await this.repo.tablesOf(venueId)).map(ownerTable);
   }
@@ -156,6 +163,18 @@ export class VenueAdminService {
       position: cur?.position ?? 0,
       stopped: input.stopped ?? false,
     });
+    const snapshot = (m: { name: { ru: string }; category: { ru: string }; price: number; stopped: boolean; containsAlcohol: boolean; requiresAge18: boolean }) => ({
+      name: m.name.ru,
+      category: m.category.ru,
+      price: m.price,
+      stopped: m.stopped,
+      contains_alcohol: m.containsAlcohol,
+      requires_age_18: m.requiresAge18,
+    });
+    const changes = cur ? changesOf(snapshot(cur), snapshot(saved)) : [];
+    if (!cur || changes.length) {
+      await this.journal.log({ venueId, actorId: ownerId, action: cur ? 'MENU_ITEM_UPDATED' : 'MENU_ITEM_CREATED', target: { type: 'menu_item', id: saved.id, label: saved.name.ru || saved.name.en }, changes });
+    }
     return presentMenuItem(saved);
   }
 
@@ -167,16 +186,27 @@ export class VenueAdminService {
 
   async deleteMenuItem(ownerId: string, id: string, itemId: string) {
     const venueId = await this.owned(ownerId, id);
-    await this.ownItem(venueId, itemId);
+    const item = await this.ownItem(venueId, itemId);
     await this.repo.deleteMenuItem(itemId);
+    await this.journal.log({ venueId, actorId: ownerId, action: 'MENU_ITEM_DELETED', target: { type: 'menu_item', id: itemId, label: item.name.ru || item.name.en } });
     return { ok: true };
   }
 
   /** Stop list: a stopped dish disappears from the guest menu. */
   async setStopped(ownerId: string, id: string, itemId: string, stopped: boolean) {
     const venueId = await this.owned(ownerId, id);
-    await this.ownItem(venueId, itemId);
-    return presentMenuItem(await this.repo.setStopped(itemId, stopped));
+    const item = await this.ownItem(venueId, itemId);
+    const saved = await this.repo.setStopped(itemId, stopped);
+    if (item.stopped !== stopped) {
+      await this.journal.log({
+        venueId,
+        actorId: ownerId,
+        action: stopped ? 'MENU_ITEM_STOPPED' : 'MENU_ITEM_RESUMED',
+        target: { type: 'menu_item', id: itemId, label: item.name.ru || item.name.en },
+        changes: [{ field: 'stopped', before: item.stopped, after: stopped }],
+      });
+    }
+    return presentMenuItem(saved);
   }
 
   async updateRules(ownerId: string, id: string, input: RulesInput) {
@@ -202,7 +232,13 @@ export class VenueAdminService {
       maxVisitDurationMin: input.max_visit_duration_min ?? v.maxVisitDurationMin,
     };
     if (!validBookingRules(next)) throw badRequest('bad_request');
-    await this.repo.updateVenue(venueId, { ...next, allowPreorder: input.allow_preorder ?? v.allowPreorder, bookingPaused: input.booking_paused ?? v.bookingPaused });
+    const allowPreorder = input.allow_preorder ?? v.allowPreorder;
+    const bookingPaused = input.booking_paused ?? v.bookingPaused;
+    await this.repo.updateVenue(venueId, { ...next, allowPreorder, bookingPaused });
+    const snake = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).map(([k, val]) => [k.replace(/[A-Z0-9]+/g, (c) => `_${c.toLowerCase()}`), val]));
+    const before = snake({ ...Object.fromEntries(Object.keys(next).map((k) => [k, v[k as keyof typeof v]])), allowPreorder: v.allowPreorder, bookingPaused: v.bookingPaused });
+    const changes = changesOf(before, snake({ ...next, allowPreorder, bookingPaused }));
+    if (changes.length) await this.journal.log({ venueId, actorId: ownerId, action: 'RULES_UPDATED', target: { type: 'rules' }, changes });
     return presentVenue((await this.catalog.publishedVenue(venueId))!);
   }
 

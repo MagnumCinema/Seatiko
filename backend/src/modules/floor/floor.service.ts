@@ -10,6 +10,7 @@ import { orders } from '../../database/schema/index.js';
 import { presentTable } from '../catalog/catalog.presenter.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { TableStateRepository } from '../table-state/table-state.repository.js';
+import { VenueActivityService } from '../venue-activity/venue-activity.js';
 import { checkNumber, presentOrder } from '../orders/order.presenter.js';
 import { type OrderRecord, OrdersRepository } from '../orders/orders.repository.js';
 import { FloorRepository, type SessionRow, type WaiterCallRow } from './floor.repository.js';
@@ -50,6 +51,7 @@ export class FloorService {
     private readonly orders: OrdersRepository,
     private readonly catalog: CatalogService,
     private readonly tableState: TableStateRepository,
+    private readonly journal: VenueActivityService,
     private readonly clock: Clock,
     config: ConfigService<Env, true>,
   ) {
@@ -94,6 +96,9 @@ export class FloorService {
       // Checks the booking in and links its preorder to the session; the table shows OCCUPIED.
       await this.tableState.seat(tx, { id, venueId, tableId, userId, reservationId }, now);
       await this.tableState.refresh(tx, [tableId], now);
+      if (reservationId) {
+        await this.journal.record(tx, { venueId, actorId: userId, action: 'RESERVATION_SEATED', target: { type: 'reservation', id: reservationId, label: `№${t.number}` }, note: 'qr' });
+      }
     });
     return presentSession((await this.repo.session(id))!);
   }
@@ -136,11 +141,14 @@ export class FloorService {
    * refused while a waitlist guest is called to it (table_held) or a booking's guest is due
    * (table_reserved, from release_before_min before the booking).
    */
-  async setTableStatus(tableId: string, status: 'FREE' | 'CLEANING' | 'OCCUPIED'): Promise<{ table: ReturnType<typeof presentTable>; release_by?: string }> {
+  async setTableStatus(tableId: string, status: 'FREE' | 'CLEANING' | 'OCCUPIED', actorId = ''): Promise<{ table: ReturnType<typeof presentTable>; release_by?: string }> {
     await this.repo.transaction(async (tx) => {
       const t = await this.repo.lockTable(tx, tableId);
       if (!t) throw notFound('not_found');
       const now = this.clock.now();
+      if (t.status !== status) {
+        await this.journal.record(tx, { venueId: t.venueId, actorId, action: 'TABLE_STATUS_CHANGED', target: { type: 'table', id: tableId, label: `№${t.number}` }, changes: [{ field: 'status', before: t.status, after: status }] });
+      }
       if (status !== 'OCCUPIED') {
         const vacated = await this.tableState.vacate(tx, tableId, now);
         await this.tableState.setCleaning(tx, tableId, status === 'CLEANING' ? now : null);

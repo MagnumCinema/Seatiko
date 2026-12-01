@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { badRequest, conflict, forbidden, notFound } from '../../core/errors/domain-error.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
+import { VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
+import type { ActivityChange } from '../../database/schema/index.js';
 import { type RoleLabel, VenueRolesService } from '../venue-roles/venue-roles.service.js';
 import { addDays, dayDiff, SHIFT_RESPONSES, shiftMinutes, shiftsOverlap, validDate } from './domain/shift-rules.js';
 import { type MemberRow, type ShiftRow, StaffTeamRepository } from './staff-team.repository.js';
@@ -50,14 +52,23 @@ const presentShift = (s: ShiftRow, labels?: Labels) => {
 };
 
 /** Venue team (invites, on-shift flag) and the work schedule. */
+
+/** A shift as one readable line for the journal: "Ion Popescu · 2026-12-02 09:00–17:00". */
+const shiftLabel = (s: { staffName: string; date: string; startTime: string; endTime: string }) => `${s.staffName} · ${s.date} ${s.startTime}–${s.endTime}`;
 @Injectable()
 export class StaffTeamService {
   constructor(
     private readonly repo: StaffTeamRepository,
     private readonly access: VenueAccessService,
     private readonly roles: VenueRolesService,
+    private readonly journal: VenueActivityService,
     private readonly clock: Clock,
   ) {}
+
+  /** A journal entry about a team member or shift (BACKEND_TASKS №33). */
+  private log(venueId: string, actorId: string, action: string, target: { type: 'staff' | 'shift'; id: string; label: string }, extra: { changes?: ActivityChange[]; note?: string } = {}) {
+    return this.journal.log({ venueId, actorId, action, target, ...extra });
+  }
 
   /** Shifts presented with role names and colours of their venues. */
   private async presentShifts(rows: ShiftRow[]) {
@@ -92,6 +103,7 @@ export class StaffTeamService {
       createdAt: this.now(),
     });
     if (user) await this.repo.makeStaff(user.id, this.now());
+    await this.log(venueId, ownerId, 'STAFF_INVITED', { type: 'staff', id: member.id, label: member.name || addr }, { changes: [{ field: 'role', before: null, after: roleKey }] });
     return presentMember(member);
   }
 
@@ -112,19 +124,21 @@ export class StaffTeamService {
 
   async remove(ownerId: string, id: string, staffId: string) {
     const venueId = await this.access.requireOwner(ownerId, id);
-    await this.teamMember(venueId, staffId);
+    const m = await this.teamMember(venueId, staffId);
     await this.repo.deleteMember(staffId);
+    await this.log(venueId, ownerId, 'STAFF_REMOVED', { type: 'staff', id: staffId, label: m.name || m.email });
     return { ok: true };
   }
 
   /** Gives a team member another venue role; their upcoming shifts follow. */
   async assignRole(ownerId: string, id: string, staffId: string, role: string) {
     const venueId = await this.access.requireOwner(ownerId, id);
-    await this.teamMember(venueId, staffId);
+    const m = await this.teamMember(venueId, staffId);
     if (!role.trim()) throw badRequest('unknown_role');
     const key = await this.roles.resolveKey(venueId, role);
     const updated = await this.repo.updateMember(staffId, { role: key });
     await this.repo.setUpcomingShiftsRole(staffId, key, this.clock.now().toISOString().slice(0, 10));
+    if (m.role !== key) await this.log(venueId, ownerId, 'STAFF_ROLE_CHANGED', { type: 'staff', id: staffId, label: m.name || m.email }, { changes: [{ field: 'role', before: m.role, after: key }] });
     return presentMember(updated);
   }
 
@@ -144,6 +158,7 @@ export class StaffTeamService {
     if (m.email && m.email.toLowerCase() !== user.email.toLowerCase()) throw forbidden();
     const updated = await this.repo.updateMember(inviteId, { userId, status: 'ACTIVE' });
     await this.repo.makeStaff(userId, this.now());
+    if (m.status !== 'ACTIVE') await this.log(m.venueId, userId, 'STAFF_JOINED', { type: 'staff', id: m.id, label: m.name || m.email }, { changes: [{ field: 'status', before: m.status, after: 'ACTIVE' }] });
     return presentMember(updated);
   }
 
@@ -178,7 +193,9 @@ export class StaffTeamService {
     const end = (input.end_time ?? '').trim();
     if (!validDate(date) || shiftMinutes(start) === undefined || shiftMinutes(end) === undefined) throw badRequest('bad_request');
     if (await this.overlaps(venueId, m.id, date, start, end)) throw conflict('conflict');
-    return this.presentOne(await this.repo.insertShift(this.shiftRow(venueId, m, date, start, end, input.note ?? '')));
+    const shift = await this.repo.insertShift(this.shiftRow(venueId, m, date, start, end, input.note ?? ''));
+    await this.log(venueId, ownerId, 'SHIFT_CREATED', { type: 'shift', id: shift.id, label: shiftLabel(shift) });
+    return this.presentOne(shift);
   }
 
   /** Same hours for several people and days; overlapping ones are skipped (409 when all are). */
@@ -203,6 +220,7 @@ export class StaffTeamService {
       }
     }
     if (!created.length && skipped) throw conflict('conflict');
+    if (created.length) await this.log(venueId, ownerId, 'SHIFTS_CREATED', { type: 'shift', id: '', label: `${created.length} · ${start}–${end}` }, { note: skipped ? `skipped ${skipped}` : '' });
     return this.presentShifts(created);
   }
 
@@ -225,6 +243,7 @@ export class StaffTeamService {
       created.push(await this.repo.insertShift({ ...this.shiftRow(venueId, m, date, s.startTime, s.endTime, s.note), role: m.role || s.role }));
     }
     if (!created.length && skipped) throw conflict('conflict');
+    if (created.length) await this.log(venueId, ownerId, 'SHIFTS_COPIED', { type: 'shift', id: '', label: `${source} → ${target} · ${created.length}` }, { note: skipped ? `skipped ${skipped}` : '' });
     return { shifts: await this.presentShifts(created), created_count: created.length, skipped_count: skipped };
   }
 
@@ -244,6 +263,7 @@ export class StaffTeamService {
     const s = await this.repo.shift(shiftId);
     if (!s || s.venueId !== venueId) throw notFound('not_found');
     await this.repo.deleteShift(shiftId);
+    await this.log(venueId, ownerId, 'SHIFT_DELETED', { type: 'shift', id: shiftId, label: shiftLabel(s) });
     return { ok: true };
   }
 
@@ -255,9 +275,9 @@ export class StaffTeamService {
     const m = await this.repo.member(newStaffId);
     if (!m || m.venueId !== venueId || m.id === s.staffId) throw badRequest('bad_request');
     if (await this.overlaps(venueId, m.id, s.date, s.startTime, s.endTime, s.id)) throw conflict('conflict');
-    return this.presentOne(
-      await this.repo.updateShift(shiftId, { staffId: m.id, staffName: m.name || m.email, role: m.role || s.role, status: 'PENDING', reason: '', updatedAt: this.now() }),
-    );
+    const updated = await this.repo.updateShift(shiftId, { staffId: m.id, staffName: m.name || m.email, role: m.role || s.role, status: 'PENDING', reason: '', updatedAt: this.now() });
+    await this.log(venueId, ownerId, 'SHIFT_REASSIGNED', { type: 'shift', id: shiftId, label: shiftLabel(s) }, { changes: [{ field: 'staff', before: s.staffName, after: updated.staffName }] });
+    return this.presentOne(updated);
   }
 
   /** The staff member's own shifts across venues. */
@@ -279,6 +299,8 @@ export class StaffTeamService {
     const m = await this.repo.member(s.staffId);
     const assigned = Boolean(m && (m.userId === userId || m.email.toLowerCase() === user.email.toLowerCase()));
     if (!assigned && user.role !== 'admin' && !(await this.access.ownerCanManage(userId, s.venueId))) throw forbidden();
-    return this.presentOne(await this.repo.updateShift(shiftId, { status, ...(reason.trim() ? { reason: reason.trim() } : {}), updatedAt: this.now() }));
+    const updated = await this.repo.updateShift(shiftId, { status, ...(reason.trim() ? { reason: reason.trim() } : {}), updatedAt: this.now() });
+    if (s.status !== status) await this.log(s.venueId, userId, 'SHIFT_RESPONDED', { type: 'shift', id: shiftId, label: shiftLabel(s) }, { changes: [{ field: 'status', before: s.status, after: status }], note: reason.trim() });
+    return this.presentOne(updated);
   }
 }
