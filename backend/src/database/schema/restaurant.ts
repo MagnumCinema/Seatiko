@@ -160,3 +160,34 @@ export const workShifts = pgTable(
   },
   (t) => [index().on(t.venueId, t.date), index().on(t.staffId)],
 );
+
+/** One change of a field in the venue journal ("было → стало"); values as the API shows them. */
+export type ActivityChange = { field: string; before: unknown; after: unknown };
+
+/**
+ * Venue journal (BACKEND_TASKS №33): who did what to the venue's bookings, floor, menu, team, shifts,
+ * rules and QR codes. Append-only. `venue_id` is the venue (or its application before publication,
+ * as for staff_members); the target label keeps the entry readable after the object is gone.
+ */
+export const venueActivities = pgTable(
+  'venue_activities',
+  {
+    id: text().primaryKey(),
+    venueId: text().notNull(),
+    actorUserId: text().notNull().default(''),
+    /** owner | staff | admin | guest | system */
+    actorRole: text().notNull().default('system'),
+    /** The actor's name when it happened. */
+    actorName: text().notNull().default(''),
+    /** Stable code: RESERVATION_CANCELLED, MENU_ITEM_STOPPED, SHIFT_UPDATED… */
+    action: text().notNull(),
+    /** reservation | table | menu_item | staff | role | shift | rules | qr */
+    targetType: text().notNull(),
+    targetId: text().notNull().default(''),
+    targetLabel: text().notNull().default(''),
+    changes: jsonb().$type<ActivityChange[]>().notNull().default([]),
+    note: text().notNull().default(''),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [index().on(t.venueId, t.createdAt), index().on(t.actorUserId)],
+);
