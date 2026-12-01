@@ -1,13 +1,18 @@
 import { Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Public } from '../../core/auth/auth.decorators.js';
+import { badRequest } from '../../core/errors/domain-error.js';
+import { CrmActionsService } from './crm-actions.service.js';
 import { CrmService } from './crm.service.js';
 
 /** Twenty integration endpoints the CRM itself calls (no Seatiko token; the webhook is signed). */
 @Public()
 @Controller('api/v1/integrations/twenty')
 export class CrmController {
-  constructor(private readonly crm: CrmService) {}
+  constructor(
+    private readonly crm: CrmService,
+    private readonly actions: CrmActionsService,
+  ) {}
 
   @Get('status')
   status(@Res({ passthrough: true }) res: Response) {
@@ -47,5 +52,14 @@ export class CrmController {
       return { error: 'invalid_webhook' };
     }
     return { accepted: true, applied: result.applied };
+  }
+
+  /** A team decision from the Seatiko Twenty app (T3), signed: X-Seatiko-Signature / -Timestamp. */
+  @Post('actions')
+  @HttpCode(200)
+  action(@Req() req: Request & { rawBody?: Buffer }) {
+    const raw = req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
+    if (raw.length > 64 << 10) throw badRequest('invalid_body');
+    return this.actions.run(raw, String(req.headers['x-seatiko-signature'] ?? ''), String(req.headers['x-seatiko-timestamp'] ?? ''));
   }
 }

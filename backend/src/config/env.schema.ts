@@ -35,6 +35,10 @@ export const envSchema = z.object({
   TWENTY_API_KEY: z.string().optional(),
   TWENTY_WEBHOOK_SECRET: z.string().optional(),
   TWENTY_SYNC_INTERVAL_SECONDS: z.coerce.number().int().min(5).default(15),
+  /** Signs the team's actions sent from the CRM app (TWENTY_PLAN T3); empty turns them off. */
+  TWENTY_ACTIONS_SECRET: z.string().optional(),
+  /** "crm@email=seatiko@email,…": a CRM member acting as a Seatiko admin with another email. */
+  TWENTY_ACTOR_EMAILS: z.string().optional(),
 
   /** First administrator, created at start when no user has this email (real data, no demo accounts). */
   SEATIKO_ADMIN_EMAIL: z.string().optional(),

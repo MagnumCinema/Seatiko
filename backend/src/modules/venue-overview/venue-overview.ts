@@ -266,6 +266,11 @@ export class VenueReportsService {
    */
   async report(userId: string, id: string, q: { from?: string; to?: string }) {
     const venueId = await this.access.requireCapability(userId, id, 'venue.analytics');
+    return this.build(venueId, q);
+  }
+
+  /** The same report without an access check, for the team's CRM (TWENTY_PLAN T2). */
+  async build(venueId: string, q: { from?: string; to?: string }) {
     const now = this.clock.now();
     const today = dayKey(now);
     const to = q.to || today;
@@ -374,5 +379,6 @@ export class VenueOverviewController {
   }
 }
 
-@Module({ providers: [VenueOverviewRepository, VenueOverviewService, VenueReportsService], controllers: [VenueOverviewController] })
+@Module({ providers: [VenueOverviewRepository, VenueOverviewService, VenueReportsService], controllers: [VenueOverviewController], exports: [VenueReportsService] })
 export class VenueOverviewModule {}
+export type VenueReport = Awaited<ReturnType<VenueReportsService['build']>>;

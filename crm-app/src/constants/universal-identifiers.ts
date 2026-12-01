@@ -9,10 +9,26 @@ export const POST_INSTALL_UNIVERSAL_IDENTIFIER = 'd5115d5e-0707-4636-bcc6-a225f5
 export const OBJECT = {
   reservation: 'f162236b-678c-47ea-898c-db6300b77388',
   staffShift: '889bc8ea-fcc8-4238-b886-b8b9fc5045ef',
+  venueMonth: 'ba37fba6-65ff-467e-b9c4-97b298010f54',
   eventRequest: 'ff7cb41e-8ad5-48b4-9e6c-6654c43bfd9a',
 } as const;
 
 export const FIELD = {
+  venueMonth: {
+    month: 'e528867e-348a-4985-923e-86a2b3fa58ca',
+    bookings: 'cf908311-9e36-4fc5-8591-cc8f50ab6ff5',
+    guests: '362e2ca2-369d-470d-9eac-958b3ea7c721',
+    noShows: 'd9d235d2-ada3-409c-9f29-4569026675f2',
+    cancellations: '1e9aa8d6-26f0-4283-8e6b-743337aa2ce3',
+    noShowRate: '50fc09e9-6b52-49f9-be62-aa28a4592fb4',
+    revenueMdl: '6329cc78-7f9e-4653-b6be-615bb26c9f96',
+    orders: 'f1a1a0ff-650d-4e2c-8c8e-633d461f0cf9',
+    avgCheckPerGuestMdl: 'fc55e643-8bc6-42e0-abaf-86e5a4192848',
+    staffHours: '49ef7dbb-f508-42d0-8cdd-a1a6a8f1df43',
+    revenuePerStaffHourMdl: 'dc4695bc-e273-4141-9351-98c549843bc3',
+    seatikoMonthKey: '2d94864b-1c04-430d-8d7a-802546552e17',
+    restaurant: '34c6cdab-436d-40b5-81fe-95aae5692629',
+  },
   company: {
     seatikoId: '4f36317d-6fde-4ffb-8a66-c9036d598f17',
     venueId: '9bb54ecc-fa23-4e59-94a2-b5dc6c135a58',
@@ -43,6 +59,24 @@ export const FIELD = {
     reservations: 'e160865a-fdf2-4b2c-9e05-6254569b589d',
     staffShifts: '6eebf051-9a04-49ca-b7b2-86689267fcc8',
     eventRequests: '05cf782d-f4ec-4451-8f8a-3904ac32d33b',
+    guests30d: '7c0a34cc-a4e7-4b74-b23f-746522508d65',
+    noShowRate30d: '34b75a27-62c7-4bf5-b20d-b6902af94188',
+    cancelRate30d: 'f1fb2cd2-eeda-4fcb-8b8b-7186e8deaaa7',
+    avgParty30d: 'ab325445-45e8-49d6-8eb6-02287409f431',
+    returningGuests30d: 'ae7bcb9e-b78e-4f17-ba0c-c8783d7aeba6',
+    bookingsChange30d: '566226f8-e1b0-4c63-bcce-5b2e621efa29',
+    revenueChange30d: '1e901151-d4dd-4dc7-ad85-01dc1fb32dfc',
+    avgCheckPerGuestMdl: 'e9d451c9-65bc-4d0f-80f0-a996d068bd4e',
+    staffHours30d: '86a1aa4d-fb5f-4827-a36a-ed52ce81907b',
+    revenuePerStaffHourMdl: 'fc3f9ed9-2438-4ae7-bc01-42cb71088df3',
+    bookingSources30d: '5df030a6-e5d8-4f17-860e-57426633f033',
+    leadTimeMedianHours: '4c1b4ecb-6770-4f1e-a0d2-aa5bb22e6be1',
+    sameDayShare30d: '53d6bb04-b265-4fed-a80b-4f87abe2a4a9',
+    bookingsToday: 'dc5c83ea-ce9b-4f3c-820b-8f1319bc33d5',
+    guestsToday: 'a3f1228e-c605-4618-902c-53205443a815',
+    bookingsTomorrow: 'a3f9c4dd-e1ef-4640-a2fc-ccf6bd59313f',
+    guestsTomorrow: 'c63bd861-0a5b-48a7-9b3e-e8e6a068c963',
+    months: 'e2b8ddcc-cf48-4e04-bd77-6e80353b2d47',
   },
   person: {
     seatikoUserId: 'b9306597-3d8c-4d34-9d0b-2becabd1a8e7',
@@ -154,6 +188,12 @@ export const DASHBOARD = {
     reservations: 'f36df959-3910-4cb7-9606-6780023af795',
     applicationsByStatus: 'd51269c9-57ae-4830-9b54-000625f69d2e',
     reservationsByStatus: '34167fed-ce9b-4130-90c9-2884d2a5a4b4',
+    revenueByRestaurant: 'f19d27c0-267f-4660-9acd-c307c1466422',
+    noShowByRestaurant: '49568941-5f0f-4623-b46f-f84742b74530',
+    revenueByMonth: 'd7cb5f0b-91d2-4be0-84cc-7ffa029cc7f0',
+    bookingsByMonth: '85f08b3b-e040-4ea9-87e2-6cf2a44d5dbd',
+    guests30d: 'e7ba79b5-ab0d-4689-8472-8733536b94f0',
+    revenue30d: 'c2ead17e-5076-4178-84ee-37ddffbc5ee5',
     applicationsByCity: '4d89f949-23ae-4ad8-9546-85ab9d2cc1bb',
   },
 } as const;
@@ -164,6 +204,7 @@ export const NAVIGATION = {
   reservations: 'c498eb6a-b4ac-4812-bc9d-aa360703ead3',
   staffShifts: '83abde6f-c36b-4415-bf33-ecbf88e9e54c',
   eventRequests: 'fab9350b-b50f-46e3-95dd-7c7192471b3a',
+  venueMonths: '1147d631-73c8-419f-8635-6b93eb4dd20b',
 } as const;
 
 export const ROLE = {

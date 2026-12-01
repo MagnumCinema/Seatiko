@@ -44,6 +44,65 @@ paths:
                 $ref: '#/components/schemas/CRMStatus'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/integrations/twenty/actions:
+    post:
+      operationId: TwentyAction
+      summary: Team action from the CRM
+      tags:
+        - CRM
+      description: |
+        A decision made with a button of the Seatiko Twenty app (TWENTY_PLAN T3): take, approve, reject or
+        publish an application, approve or reject a profile change request, confirm, decline, cancel, seat or
+        mark a booking as a no-show. Signed with TWENTY_ACTIONS_SECRET: HMAC-SHA256 of `${timestamp}:${body}`.
+        Runs as the Seatiko admin with the member's email (or the one TWENTY_ACTOR_EMAILS maps it to),
+        through the same services as /admin. 503 `crm_actions_disabled` when no secret is set.
+      parameters:
+        - name: X-Seatiko-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: X-Seatiko-Timestamp
+          in: header
+          required: true
+          description: Milliseconds since the epoch; accepted within 5 minutes.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, id, actor_email]
+              properties:
+                action:
+                  type: string
+                  enum: [application.take, application.approve, application.reject, application.publish, change.approve, change.reject, reservation.confirm, reservation.decline, reservation.cancel, reservation.seat, reservation.no_show]
+                id:
+                  type: string
+                  description: Application, change request or booking id in Seatiko.
+                reason:
+                  type: string
+                  description: Required to reject an application and to decline or cancel a booking; the note of a change decision.
+                actor_email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Done; `result` is what the matching /admin or venue endpoint returns.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action, result]
+                properties:
+                  action:
+                    type: string
+                  result:
+                    type: object
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/integrations/twenty/webhook:
     post:
       operationId: TwentyWebhook

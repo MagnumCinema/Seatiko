@@ -34,7 +34,7 @@ function setup(existing: TwentyRecord[] = []) {
     delete: vi.fn(async () => {}),
   };
   const config = { get: (key: string) => (key === 'TWENTY_SYNC_INTERVAL_SECONDS' ? 15 : '') } as unknown as ConfigService<never, true>;
-  const service = new CrmService(repo, { now: () => new Date('2026-12-01T10:00:00Z') } as Clock, config as never);
+  const service = new CrmService(repo, { now: () => new Date('2026-12-01T10:00:00Z') } as Clock, {} as never, config as never);
   const push = (rows: Array<{ seatikoId: string; payload: TwentyRecord }>, opts?: { deleteMissing?: boolean }) =>
     (service as unknown as { push: (c: unknown, k: string, r: unknown, o?: unknown) => Promise<Map<string, string>> }).push(client, 'staffShift', rows, opts);
   const failures = () => (service as unknown as { runFailures: Array<{ id: string }> }).runFailures;

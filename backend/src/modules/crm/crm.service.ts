@@ -13,10 +13,16 @@ import { emailValue, isDemoApplication, isDemoGuest, isDemoUser, localizedValue,
 import { staffTime, shiftHours } from './domain/staff-time.js';
 import { roleTitle, workplaces } from './domain/workplace.js';
 import { verifyWebhook } from './domain/webhook-signature.js';
+import { changeText } from './domain/change-text.js';
+import { type CompanyFigures, companyFigures, EMPTY_FIGURES, monthPayload, monthPeriods } from './domain/report-figures.js';
+import { VenueReportsService } from '../venue-overview/venue-overview.js';
+import { addDays } from '../staff-team/domain/shift-rules.js';
 
 /** Emitted by services after a change the CRM should see; the sync runs shortly after. */
 export const SEATIKO_CHANGED = 'seatiko.changed';
 const MAX_BACKOFF_MS = 5 * 60_000;
+/** Restaurant reports (30 days, 12 months) are recomputed at most this often; syncs in between reuse them. */
+const FIGURES_EVERY_MS = 10 * 60_000;
 
 export type CrmStatus = {
   enabled: boolean;
@@ -32,11 +38,19 @@ export type CrmStatus = {
   failures?: CrmFailure[];
 };
 
-type CrmKind = 'person' | 'company' | 'reservation' | 'staffShift' | 'eventRequest';
+type CrmKind = 'person' | 'company' | 'reservation' | 'staffShift' | 'eventRequest' | 'venueMonth' | 'changeRequest';
 type CrmFailure = { kind: CrmKind; id: string; error: string };
-const PLURAL: Record<CrmKind, string> = { person: 'people', company: 'companies', reservation: 'reservations', staffShift: 'staffShifts', eventRequest: 'eventRequests' };
+const PLURAL: Record<CrmKind, string> = { person: 'people', company: 'companies', reservation: 'reservations', staffShift: 'staffShifts', eventRequest: 'eventRequests', venueMonth: 'venueMonths', changeRequest: 'changeRequests' };
 /** The field holding the Seatiko id on each CRM object. */
-const KEY_FIELD: Record<CrmKind, string> = { person: 'seatikoUserId', company: 'seatikoId', reservation: 'seatikoReservationId', staffShift: 'seatikoShiftId', eventRequest: 'seatikoInquiryId' };
+const KEY_FIELD: Record<CrmKind, string> = {
+  person: 'seatikoUserId',
+  company: 'seatikoId',
+  reservation: 'seatikoReservationId',
+  staffShift: 'seatikoShiftId',
+  eventRequest: 'seatikoInquiryId',
+  venueMonth: 'seatikoMonthKey',
+  changeRequest: 'seatikoChangeRequestId',
+};
 
 const iso = (d: Date) => formatTime(d);
 
@@ -65,6 +79,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   private debounce?: NodeJS.Timeout;
   private failures = 0;
   private tasksAt = 0;
+  private figures?: { at: number; byApp: Map<string, CompanyFigures>; months: Array<{ appId: string; key: string; payload: TwentyRecord }> };
   private readonly bootstrapped = new Set<CrmKind>();
   private runFailures: CrmFailure[] = [];
   private readonly state: CrmStatus;
@@ -73,6 +88,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   constructor(
     private readonly repo: CrmRepository,
     private readonly clock: Clock,
+    private readonly reports: VenueReportsService,
     config: ConfigService<Env, true>,
   ) {
     const key = config.get('TWENTY_API_KEY', { infer: true }) ?? '';
@@ -158,7 +174,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       this.schemaReady = true;
     }
     this.runFailures = [];
-    const [users, apps, activities, cityRows, bookings, staff, shifts, inquiries, roleNames] = await Promise.all([
+    const [users, apps, activities, cityRows, bookings, staff, shifts, inquiries, roleNames, changeRows, approvedChanges] = await Promise.all([
       this.repo.users(),
       this.repo.applications(),
       this.repo.activities(),
@@ -168,6 +184,8 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       this.repo.shifts(),
       this.repo.eventInquiries(),
       this.repo.roleNames(),
+      this.repo.changeRequests(),
+      this.repo.approvedChanges(),
     ]);
     const userById = new Map(users.map((u) => [u.id, u]));
     const cityName = new Map(cityRows.map((c) => [c.id, c.name.ro]));
@@ -184,8 +202,8 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     const p = venueLocalParts(this.clock.now());
     const today = `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
     const { byStaff, venueHoursThisWeek } = staffTime(shifts, today);
-    const since = new Date(this.clock.now().getTime() - 30 * 24 * 3600_000).toISOString();
-    const stats = await this.repo.venueStats([...appOfVenue.keys()], since);
+    const stats = await this.repo.venueStats([...appOfVenue.keys()]);
+    const figures = await this.reportFigures(realApps, today);
 
     // 1. Restaurants.
     const companyIds = await this.push(
@@ -193,7 +211,10 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       'company',
       realApps.map((a) => {
         const ids = [a.id, a.venueId].filter((x): x is string => Boolean(x));
-        const total = (k: 'tables' | 'seats' | 'menuItems' | 'reservations30d' | 'orders30d' | 'revenue30d') => ids.reduce((n, id) => n + (stats.get(id)?.[k] ?? 0), 0);
+        const total = (k: 'tables' | 'seats' | 'menuItems') => ids.reduce((n, id) => n + (stats.get(id)?.[k] ?? 0), 0);
+        // A report that failed this time leaves the CRM's figures as they were.
+        const report = figures.byApp.get(a.id) ?? (a.venueId ? {} : EMPTY_FIGURES);
+        const pendingChanges = changeRows.filter((c) => c.applicationId === a.id && c.status === 'PENDING').length;
         return {
           seatikoId: a.id,
           payload: {
@@ -203,9 +224,8 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
             tablesCount: total('tables'),
             seatsCount: total('seats'),
             menuItemsCount: total('menuItems'),
-            reservations30d: total('reservations30d'),
-            orders30d: total('orders30d'),
-            revenue30dMdl: total('revenue30d'),
+            ...report,
+            pendingChangeRequests: pendingChanges,
           },
         };
       }),
@@ -361,7 +381,46 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       { deleteMissing: true },
     );
 
-    // 6. Onboarding tasks (a few records; listed at most once a minute).
+    // 6. Profile change requests: the moderation queue (TWENTY_PLAN T3). A pending request shows what
+    // it would change now; an approved one what it changed (journal); others what was asked.
+    const appById = new Map(realApps.map((a) => [a.id, a]));
+    await this.push(
+      client,
+      'changeRequest',
+      changeRows.flatMap((c) => {
+        const app = appById.get(c.applicationId);
+        if (!app) return [];
+        const changes = c.status === 'APPROVED' ? (approvedChanges.get(c.id) ?? []) : applyPatch(app, c.patch).changes;
+        return [
+          {
+            seatikoId: c.id,
+            payload: {
+              name: `${localizedValue(app.name)} · ${formatDbTime(c.createdAt).slice(0, 10)}`,
+              seatikoChangeRequestId: c.id,
+              requestStatus: c.status,
+              changesText: changeText(changes),
+              photosAdded: (c.patch.add_photos ?? []).join('\n'),
+              photosRemoved: (c.patch.remove_photos ?? []).join('\n'),
+              submittedAt: formatDbTime(c.createdAt),
+              reviewedAt: c.reviewedAt ? formatDbTime(c.reviewedAt) : null,
+              reviewNote: c.note,
+              restaurantId: companyIds.get(c.applicationId) ?? null,
+            },
+          },
+        ];
+      }),
+      { deleteMissing: true },
+    );
+
+    // 7. Restaurant months (12 months of each published restaurant), from the same reports.
+    await this.push(
+      client,
+      'venueMonth',
+      figures.months.map((m) => ({ seatikoId: m.key, payload: { ...m.payload, seatikoMonthKey: m.key, restaurantId: companyIds.get(m.appId) ?? null } })),
+      { deleteMissing: figures.complete },
+    );
+
+    // 8. Onboarding tasks (a few records; listed at most once a minute).
     if (this.clock.now().getTime() - this.tasksAt >= 60_000) {
       await this.syncTasks(client, realApps, companyIds, activities);
       this.tasksAt = this.clock.now().getTime();
@@ -444,6 +503,35 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     return ids;
   }
 
+  /**
+   * The 30-day and 12-month reports of published restaurants (the cabinet's period report, №45),
+   * recomputed every FIGURES_EVERY_MS. `complete` is false when a restaurant's report failed, so its
+   * months are not deleted from the CRM.
+   */
+  private async reportFigures(apps: ApplicationRow[], today: string) {
+    const now = this.clock.now().getTime();
+    if (this.figures && now - this.figures.at < FIGURES_EVERY_MS) return { ...this.figures, complete: true };
+    const byApp = new Map<string, CompanyFigures>();
+    const months: Array<{ appId: string; key: string; payload: TwentyRecord }> = [];
+    const periods = monthPeriods(today);
+    let complete = true;
+    for (const a of apps) {
+      if (!a.venueId) continue;
+      try {
+        const [last30, near] = await Promise.all([this.reports.build(a.venueId, {}), this.reports.build(a.venueId, { from: today, to: addDays(today, 1) })]);
+        const rows = [];
+        for (const m of periods) rows.push({ appId: a.id, key: `${a.venueId}:${m.key}`, payload: monthPayload(await this.reports.build(a.venueId, m), m, localizedValue(a.name)) });
+        byApp.set(a.id, companyFigures(last30, near));
+        months.push(...rows);
+      } catch (error) {
+        complete = false;
+        this.fail('company', a.id, error);
+      }
+    }
+    this.figures = { at: now, byApp, months };
+    return { ...this.figures, complete };
+  }
+
   private fail(kind: CrmKind, seatikoId: string, error: unknown) {
     const message = String(error instanceof Error ? error.message : error).slice(0, 300);
     this.runFailures.push({ kind, id: seatikoId, error: message });
@@ -522,8 +610,8 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * A signed Twenty webhook: contact edits, descriptive restaurant fields and booking
-   * status come back to Seatiko; changes made by our own API calls are ignored.
+   * A signed Twenty webhook: contact edits, descriptive restaurant fields and banquet status come
+   * back to Seatiko; changes made by our own API calls are ignored.
    */
   async webhook(raw: Buffer, signature: string, timestamp: string): Promise<{ ok: true; applied: boolean } | { ok: false; reason: string }> {
     const invalid = verifyWebhook(this.webhookSecret, timestamp, signature, raw);
@@ -604,16 +692,6 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       return true;
     }
 
-    if (name === 'reservation.updated') {
-      const id = text(data, 'seatikoReservationId');
-      const status = text(data, 'bookingStatus');
-      if (!id || !status) return false;
-      if (!['PENDING', 'CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'].includes(status)) throw new Error('invalid_status');
-      const result = await this.repo.setReservationStatusFromCrm(id, status, now);
-      if (result === 'ok') this.trigger();
-      return result === 'ok';
-    }
-
     if (name === 'eventRequest.updated') {
       const id = text(data, 'seatikoInquiryId');
       const status = text(data, 'requestStatus');
@@ -624,8 +702,9 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       return result === 'ok';
     }
 
-    // Shifts are planned on the site: put back whatever was changed in the CRM.
-    if (name === 'staffShift.updated') {
+    // Shifts are planned on the site, bookings change through the CRM app's buttons (the booking
+    // service, TWENTY_PLAN T3): put back whatever was edited in the CRM.
+    if (name === 'staffShift.updated' || name === 'reservation.updated') {
       this.trigger();
       return false;
     }

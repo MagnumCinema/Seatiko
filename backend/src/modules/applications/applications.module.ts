@@ -11,5 +11,6 @@ import { ApplicationsService } from './applications.service.js';
   imports: [CatalogModule, MediaStorageModule, VenueRolesModule],
   controllers: [ApplicationsController, AdminApplicationsController],
   providers: [ApplicationsRepository, ApplicationsService],
+  exports: [ApplicationsService],
 })
 export class ApplicationsModule {}

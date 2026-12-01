@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, gte, inArray, ne, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import {
   type ActivityChange,
@@ -11,9 +11,8 @@ import {
   cities,
   eventInquiries,
   menuItems,
-  orders,
+  profileChangeRequests,
   reservations,
-  reservationTables,
   staffMembers,
   tables,
   users,
@@ -21,8 +20,8 @@ import {
   workShifts,
 } from '../../database/schema/index.js';
 
-/** Restaurant figures the CRM shows on a company. */
-export type VenueStats = { tables: number; seats: number; menuItems: number; reservations30d: number; orders30d: number; revenue30d: number };
+/** Restaurant figures the CRM shows on a company (bookings and money come from the period report). */
+export type VenueStats = { tables: number; seats: number; menuItems: number };
 
 export type UserRow = typeof users.$inferSelect;
 export type ApplicationRow = typeof applications.$inferSelect;
@@ -99,37 +98,44 @@ export class CrmRepository {
     return this.db.select().from(eventInquiries).orderBy(asc(eventInquiries.createdAt));
   }
 
-  /** Tables, seats, menu, bookings and orders of these venues (bookings and orders since `since`). */
-  async venueStats(venueIds: string[], since: string): Promise<Map<string, VenueStats>> {
-    const out = new Map<string, VenueStats>(venueIds.map((id) => [id, { tables: 0, seats: 0, menuItems: 0, reservations30d: 0, orders30d: 0, revenue30d: 0 }]));
+  /** Tables, seats and menu dishes of these venues. */
+  async venueStats(venueIds: string[]): Promise<Map<string, VenueStats>> {
+    const out = new Map<string, VenueStats>(venueIds.map((id) => [id, { tables: 0, seats: 0, menuItems: 0 }]));
     if (!venueIds.length) return out;
-    const [tableRows, menuRows, bookingRows, orderRows] = await Promise.all([
+    const [tableRows, menuRows] = await Promise.all([
       this.db
         .select({ venueId: tables.venueId, n: sql<number>`count(*)::int`, seats: sql<number>`coalesce(sum(${tables.seats}), 0)::int` })
         .from(tables)
         .where(inArray(tables.venueId, venueIds))
         .groupBy(tables.venueId),
       this.db.select({ venueId: menuItems.venueId, n: sql<number>`count(*)::int` }).from(menuItems).where(inArray(menuItems.venueId, venueIds)).groupBy(menuItems.venueId),
-      this.db
-        .select({ venueId: reservations.venueId, n: sql<number>`count(*)::int` })
-        .from(reservations)
-        .where(and(inArray(reservations.venueId, venueIds), gte(reservations.createdAt, since), ne(reservations.status, 'CANCELLED')))
-        .groupBy(reservations.venueId),
-      this.db
-        .select({
-          venueId: orders.venueId,
-          n: sql<number>`count(*)::int`,
-          revenue: sql<number>`coalesce(sum(${orders.total}) filter (where ${orders.status} in ('PAID', 'CLOSED')), 0)::int`,
-        })
-        .from(orders)
-        .where(and(inArray(orders.venueId, venueIds), gte(orders.createdAt, since), notInArray(orders.status, ['CANCELLED', 'DRAFT'])))
-        .groupBy(orders.venueId),
     ]);
     for (const r of tableRows) Object.assign(out.get(r.venueId)!, { tables: r.n, seats: r.seats });
     for (const r of menuRows) out.get(r.venueId)!.menuItems = r.n;
-    for (const r of bookingRows) out.get(r.venueId)!.reservations30d = r.n;
-    for (const r of orderRows) Object.assign(out.get(r.venueId)!, { orders30d: r.n, revenue30d: r.revenue });
     return out;
+  }
+
+  /** The Seatiko admin with this email (a CRM member acts as them, TWENTY_PLAN T3). */
+  async adminByEmail(email: string): Promise<string | undefined> {
+    const [row] = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, eq(users.role, 'admin'), isNull(users.deletedAt)))
+      .limit(1);
+    return row?.id;
+  }
+
+  changeRequests() {
+    return this.db.select().from(profileChangeRequests).orderBy(asc(profileChangeRequests.createdAt));
+  }
+
+  /** What approved change requests changed, from the profile journal (BACKEND_TASKS №34). */
+  async approvedChanges(): Promise<Map<string, ActivityChange[]>> {
+    const rows = await this.db
+      .select({ changeRequestId: applicationActivities.changeRequestId, changes: applicationActivities.changes })
+      .from(applicationActivities)
+      .where(and(eq(applicationActivities.action, 'PROFILE_CHANGE_APPROVED'), ne(applicationActivities.changeRequestId, '')));
+    return new Map(rows.map((r) => [r.changeRequestId, r.changes]));
   }
 
   /** Banquet request status set in the CRM (the site has no control for it). */
@@ -185,25 +191,6 @@ export class CrmRepository {
     await this.db.transaction(async (tx) => {
       await tx.update(applications).set({ ...patch, updatedAt: at }).where(eq(applications.id, id));
       await tx.insert(applicationActivities).values({ id: randomUUID(), applicationId: id, actorUserId: 'twenty-crm', actorRole: 'system', action: 'CRM_PROFILE_UPDATED', changedFields: changed, changes, createdAt: at });
-    });
-  }
-
-  /** Booking status set in the CRM; a cancellation frees the table and stops blocking it. */
-  async setReservationStatusFromCrm(id: string, status: string, at: string): Promise<'ok' | 'missing'> {
-    return this.db.transaction(async (tx) => {
-      const [r] = await tx.select().from(reservations).where(eq(reservations.id, id)).for('update');
-      if (!r) return 'missing';
-      if (r.status === status) return 'ok';
-      await tx
-        .update(reservations)
-        .set({ status, updatedAt: at, ...(status === 'CHECKED_IN' && !r.arrivalConfirmedAt ? { arrivalConfirmedAt: at } : {}) })
-        .where(eq(reservations.id, id));
-      const active = status === 'PENDING' || status === 'CONFIRMED' || status === 'CHECKED_IN';
-      await tx.update(reservationTables).set({ active }).where(eq(reservationTables.reservationId, id));
-      if (status === 'CANCELLED') {
-        await tx.update(tables).set({ status: 'FREE', reservedFor: null, reservationId: null }).where(eq(tables.reservationId, id));
-      }
-      return 'ok';
     });
   }
 }

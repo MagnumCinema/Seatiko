@@ -38,3 +38,6 @@ backend/data/
 
 # Local database backups (personal data, never commit)
 /.backups/
+
+# Twenty source checkout for reading docs locally; the image comes from twentycrm/twenty (config/twenty)
+/twenty/
