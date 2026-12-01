@@ -42,12 +42,39 @@ export const applications = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
     submittedAt: ts('submitted_at'),
+    /**
+     * Booking rules set before publication (BACKEND_TASKS №37), named as the venue's columns; publication
+     * copies them over the defaults. The older columns above stay as they were.
+     */
+    bookingRules: jsonb().$type<ApplicationBookingRules>().notNull().default({}),
     /** The last moderation decision (APPROVED or REJECTED), BACKEND_TASKS №19. */
     reviewedAt: ts('reviewed_at'),
     publishedAt: ts('published_at'),
   },
   (t) => [index().on(t.ownerUserId), index().on(t.status)],
 );
+
+/** A draft's booking rules, by the venue column they become on publication. */
+export type ApplicationBookingRules = Partial<{
+  bookingIntervalMin: number;
+  holdMinutes: number;
+  preorderLeadMin: number | null;
+  sessionStartBeforeMin: number;
+  releaseBeforeMin: number;
+  maxLateArrivalMin: number | null;
+  confirmMinGuests: number | null;
+  waitlistCallMin: number | null;
+  bookingHorizonDays: number | null;
+  minNoticeMin: number | null;
+  minPartySize: number | null;
+  maxPartySize: number | null;
+  turnoverBufferMin: number | null;
+  freeCancelBeforeMin: number | null;
+  visitDurationMin: number;
+  maxVisitDurationMin: number;
+  allowPreorder: boolean;
+  bookingPaused: boolean;
+}>;
 
 /** Append-only journal of an application (moderation, edits, publication). */
 export const applicationActivities = pgTable(

@@ -345,6 +345,8 @@ export class ApplicationsService {
         visitDurationMin: or(cur.visitDurationMin, 90),
         maxVisitDurationMin: or(cur.maxVisitDurationMin, 180),
         allowPreorder: cur.allowPreorder,
+        // Rules set before publication (BACKEND_TASKS №37) win over the older columns.
+        ...cur.bookingRules,
       });
       await this.repo.insertTables(
         tx,

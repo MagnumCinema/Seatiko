@@ -120,6 +120,13 @@
       "when": 1796114007351,
       "tag": "0016_ownership_transfers",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796114975736,
+      "tag": "0017_application_booking_rules",
+      "breakpoints": true
     }
   ]
 }

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { applications, menuItems, orders, reservations, tables, users, venues, waiterCalls } from '../../database/schema/index.js';
+import { type ApplicationBookingRules, applications, menuItems, orders, reservations, tables, users, venues, waiterCalls } from '../../database/schema/index.js';
 
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 export type TableRow = typeof tables.$inferSelect;
@@ -22,6 +22,15 @@ export class VenueAdminRepository {
   async resolveVenueId(id: string): Promise<string> {
     const [app] = await this.db.select({ venueId: applications.venueId }).from(applications).where(eq(applications.id, id));
     return app?.venueId || id;
+  }
+
+  async application(id: string): Promise<typeof applications.$inferSelect | undefined> {
+    const [row] = await this.db.select().from(applications).where(eq(applications.id, id));
+    return row;
+  }
+
+  async setApplicationRules(id: string, rules: ApplicationBookingRules, at: string): Promise<void> {
+    await this.db.update(applications).set({ bookingRules: rules, updatedAt: at }).where(eq(applications.id, id));
   }
 
   async venue(id: string): Promise<VenueRow | undefined> {

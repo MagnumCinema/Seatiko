@@ -1,4 +1,4 @@
-import { api, chisinauDate, localTime, newGuest, publishedVenue } from './client.js';
+import { api, chisinauDate, DEMO, localTime, login, newGuest, newOwner, pngBlob, publishedVenue, VENUE_PROFILE } from './client.js';
 
 // BACKEND_TASKS №39 (booking window, notice, party size per venue), №40 (turnover buffer),
 // №41 (late cancellations and no-shows). The venue is open "Пн–Вс 10:00–22:00", tables of 2, 4, 4, 6 seats.
@@ -68,5 +68,30 @@ describe('late cancellations and no-shows (№41)', () => {
     const list = (await api('GET', '/api/v1/restaurant/reservations', { token: venue.ownerToken })).body.reservations;
     expect(list.find((x: any) => x.id === r.body.reservation.id)).toMatchObject({ cancelled_late: true, guest_no_shows: 0, guest_late_cancellations: 1 });
     await rules({ free_cancel_before_min: null });
+  });
+});
+
+describe('booking rules of an unpublished venue (№37)', () => {
+  it('saves them in the draft, shows them in the preview and publishes them', async () => {
+    const owner = await newOwner();
+    const appId = (await api('POST', '/api/v1/restaurant/applications', { token: owner.token })).body.application.id;
+    const rules = `/api/v1/restaurant/venues/${appId}/booking-rules`;
+    const saved = await api('PATCH', rules, { token: owner.token, body: { hold_minutes: 25, min_notice_min: 120, allow_preorder: true } });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.venue).toMatchObject({ hold_minutes: 25, min_notice_min: 120, allow_preorder: true });
+    expect((await api('PATCH', rules, { token: owner.token, body: { visit_duration_min: 30, max_visit_duration_min: 20 } })).status).toBe(400);
+    expect((await api('PATCH', rules, { token: (await newOwner()).token, body: { hold_minutes: 5 } })).status).toBe(403);
+    expect((await api('GET', `/api/v1/venues/${appId}`)).body.venue).toMatchObject({ hold_minutes: 25, min_notice_min: 120 });
+
+    // Publication carries them over.
+    const admin = await login(DEMO.admin.email, DEMO.admin.password);
+    await api('PATCH', `/api/v1/restaurant/applications/${appId}`, { token: owner.token, body: VENUE_PROFILE });
+    const form = new FormData();
+    form.append('photo', pngBlob(), 'front.png');
+    await api('POST', `/api/v1/restaurant/applications/${appId}/photos`, { token: owner.token, form });
+    await api('POST', `/api/v1/restaurant/applications/${appId}/submit`, { token: owner.token });
+    for (const status of ['UNDER_REVIEW', 'APPROVED']) await api('POST', `/api/v1/admin/applications/${appId}/review`, { token: admin, body: { status } });
+    const venueId = (await api('POST', `/api/v1/admin/applications/${appId}/publish`, { token: admin })).body.venue_id;
+    expect((await api('GET', `/api/v1/venues/${venueId}`)).body.venue).toMatchObject({ hold_minutes: 25, min_notice_min: 120, allow_preorder: true });
   });
 });

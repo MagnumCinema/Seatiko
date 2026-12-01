@@ -211,8 +211,12 @@ export class VenueAdminService {
   }
 
   async updateRules(ownerId: string, id: string, input: RulesInput) {
-    const venueId = await this.owned(ownerId, id, 'venue.rules_edit');
-    const v = (await this.repo.venue(venueId))!;
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.rules_edit');
+    const venue = await this.repo.venue(venueId);
+    // Not published yet: the rules wait in the application (BACKEND_TASKS №37).
+    const app = venue ? undefined : await this.repo.application(venueId);
+    if (!venue && !app) throw notFound('not_found');
+    const v = venue ?? (await this.catalog.getVenueRecord(venueId));
     const next = {
       bookingIntervalMin: input.booking_interval_min ?? v.bookingIntervalMin,
       holdMinutes: input.hold_minutes ?? v.holdMinutes,
@@ -235,12 +239,13 @@ export class VenueAdminService {
     if (!validBookingRules(next)) throw badRequest('bad_request');
     const allowPreorder = input.allow_preorder ?? v.allowPreorder;
     const bookingPaused = input.booking_paused ?? v.bookingPaused;
-    await this.repo.updateVenue(venueId, { ...next, allowPreorder, bookingPaused });
+    if (venue) await this.repo.updateVenue(venueId, { ...next, allowPreorder, bookingPaused });
+    else await this.repo.setApplicationRules(venueId, { ...next, allowPreorder, bookingPaused }, this.clock.now().toISOString());
     const snake = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).map(([k, val]) => [k.replace(/[A-Z0-9]+/g, (c) => `_${c.toLowerCase()}`), val]));
     const before = snake({ ...Object.fromEntries(Object.keys(next).map((k) => [k, v[k as keyof typeof v]])), allowPreorder: v.allowPreorder, bookingPaused: v.bookingPaused });
     const changes = changesOf(before, snake({ ...next, allowPreorder, bookingPaused }));
     if (changes.length) await this.journal.log({ venueId, actorId: ownerId, action: 'RULES_UPDATED', target: { type: 'rules' }, changes });
-    return presentVenue((await this.catalog.publishedVenue(venueId))!);
+    return presentVenue(venue ? (await this.catalog.publishedVenue(venueId))! : await this.catalog.getVenueRecord(venueId));
   }
 
   /** Owner (or admin) dashboard numbers. */

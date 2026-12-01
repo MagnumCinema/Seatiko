@@ -1,0 +1,1 @@
+ALTER TABLE "applications" ADD COLUMN "booking_rules" jsonb DEFAULT '{}'::jsonb NOT NULL;

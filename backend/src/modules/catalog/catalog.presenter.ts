@@ -119,6 +119,8 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     hoursText: '',
     freeTables: 0,
     tableCount: 0,
+    // Rules the owner set before publication (BACKEND_TASKS №37) over the defaults above.
+    ...app.bookingRules,
     preview: true,
   };
 }
