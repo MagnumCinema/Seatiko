@@ -19,7 +19,6 @@
     "test:watch": "vitest",
     "test:unit": "vitest run --config vitest.unit.config.ts"
   },
-  "dependencies": {},
   "devDependencies": {
     "@types/node": "^24.7.2",
     "@types/react": "^19.0.0",
@@ -27,6 +26,7 @@
     "oxlint": "^0.16.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "twenty": "2.63.0",
     "twenty-client-sdk": "2.63.0",
     "twenty-sdk": "2.63.0",
     "twenty-ui": "2.63.0",
