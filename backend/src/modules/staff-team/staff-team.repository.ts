@@ -47,6 +47,32 @@ export class StaffTeamRepository {
     await this.db.delete(staffMembers).where(eq(staffMembers.id, id));
   }
 
+  /** The membership of this e-mail in the venue, if any (one per e-mail, BACKEND_TASKS №44). */
+  async memberByEmail(venueId: string, email: string): Promise<MemberRow | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(staffMembers)
+      .where(and(eq(staffMembers.venueId, venueId), sql`lower(${staffMembers.email}) = ${email.toLowerCase()}`))
+      .limit(1);
+    return row;
+  }
+
+  /**
+   * Removes or deactivates a member and, unless kept, their shifts from `fromDay` on, in one transaction.
+   * Past shifts stay for history and pay. Returns how many shifts went.
+   */
+  async retire(id: string, mode: 'delete' | 'deactivate', fromDay: string, dropShifts: boolean): Promise<{ member?: MemberRow; deletedShifts: number }> {
+    return this.db.transaction(async (tx) => {
+      const gone = dropShifts ? await tx.delete(workShifts).where(and(eq(workShifts.staffId, id), gte(workShifts.date, fromDay))).returning({ id: workShifts.id }) : [];
+      if (mode === 'delete') {
+        await tx.delete(staffMembers).where(eq(staffMembers.id, id));
+        return { deletedShifts: gone.length };
+      }
+      const [member] = await tx.update(staffMembers).set({ status: 'REVOKED', onShift: false }).where(eq(staffMembers.id, id)).returning();
+      return { member, deletedShifts: gone.length };
+    });
+  }
+
   /** The team with display names of linked accounts. */
   team(venueId: string) {
     return this.db

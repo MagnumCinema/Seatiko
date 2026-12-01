@@ -93,7 +93,7 @@ describe('shifts', () => {
 
     const deleted = await api('DELETE', `/api/v1/restaurant/venues/${venue.venueId}/shifts/${shift.id}`, { token: venue.ownerToken });
     expect(deleted.status).toBe(200);
-    expect(deleted.body).toEqual({ ok: true });
+    expect(deleted.body).toMatchObject({ ok: true });
   });
 
   it('removes a staff member', async () => {
@@ -101,7 +101,7 @@ describe('shifts', () => {
     const member = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: venue.ownerToken, body: { email: extra.email } })).body.staff;
     const removed = await api('DELETE', `/api/v1/restaurant/venues/${venue.venueId}/staff/${member.id}`, { token: venue.ownerToken });
     expect(removed.status).toBe(200);
-    expect(removed.body).toEqual({ ok: true });
+    expect(removed.body).toMatchObject({ ok: true });
     const team = await api('GET', `/api/v1/restaurant/venues/${venue.venueId}/staff`, { token: venue.ownerToken });
     expect(team.body.staff.map((m: any) => m.id)).not.toContain(member.id);
   });
@@ -115,7 +115,7 @@ describe('application deletion', () => {
     expect((await api('DELETE', `/api/v1/restaurant/applications/${app.id}`, { token: stranger.token })).status).toBe(403);
     const deleted = await api('DELETE', `/api/v1/restaurant/applications/${app.id}`, { token: owner.token });
     expect(deleted.status).toBe(200);
-    expect(deleted.body).toEqual({ ok: true });
+    expect(deleted.body).toMatchObject({ ok: true });
     expect((await api('GET', `/api/v1/restaurant/applications/${app.id}`, { token: owner.token })).status).toBe(404);
   });
 });

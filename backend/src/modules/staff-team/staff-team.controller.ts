@@ -16,7 +16,14 @@ const batchBody = z.object({
 const copyBody = z.object({ source_start_date: z.string().default(''), target_start_date: z.string().default('') });
 const swapBody = z.object({ new_staff_id: z.string().min(1) });
 const respondBody = z.object({ status: z.string().min(1), reason: z.string().optional() });
-const roleBody = z.object({ role: z.string().min(1).max(64) });
+const memberBody = z
+  .object({
+    role: z.string().min(1).max(64).optional(),
+    name: z.string().trim().max(120).optional(),
+    phone: z.string().trim().max(32).regex(/^[+\d\s()-]*$/, 'invalid_phone').optional(),
+  })
+  .refine((b) => b.role !== undefined || b.name !== undefined || b.phone !== undefined, { message: 'bad_request' });
+const futureShifts = (v?: string) => (v === 'keep' ? 'keep' : 'delete');
 const onShiftBody = z.object({ on_shift: z.boolean().optional() });
 
 /** Team and schedule in the restaurant cabinet (roles restaurant, admin). */
@@ -35,15 +42,30 @@ export class StaffTeamController {
     return { staff: await this.team.team(user.id, id) };
   }
 
+  /** ?future_shifts=delete (default) | keep: their shifts from today on go with them (№44). */
   @Delete('staff/:staffId')
-  remove(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string) {
-    return this.team.remove(user.id, id, staffId);
+  remove(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string, @Query('future_shifts') shifts?: string) {
+    return this.team.remove(user.id, id, staffId, futureShifts(shifts));
   }
 
-  /** Assigns a venue role (key from GET roles). */
+  /** Role (key from GET roles), name and work phone. */
   @Patch('staff/:staffId')
-  async assign(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string, @Body({ schema: roleBody }) body: z.infer<typeof roleBody>) {
-    return { staff: await this.team.assignRole(user.id, id, staffId, body.role) };
+  async update(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string, @Body({ schema: memberBody }) body: z.infer<typeof memberBody>) {
+    if (body.name !== undefined || body.phone !== undefined) await this.team.updateDetails(user.id, id, staffId, { name: body.name, phone: body.phone });
+    return { staff: body.role !== undefined ? await this.team.assignRole(user.id, id, staffId, body.role) : await this.team.updateDetails(user.id, id, staffId, {}) };
+  }
+
+  /** No access to /staff and no new shifts; history stays. ?future_shifts=delete (default) | keep. */
+  @Post('staff/:staffId/deactivate')
+  @HttpCode(200)
+  deactivate(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string, @Query('future_shifts') shifts?: string) {
+    return this.team.deactivate(user.id, id, staffId, futureShifts(shifts));
+  }
+
+  @Post('staff/:staffId/reactivate')
+  @HttpCode(200)
+  async reactivate(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string) {
+    return { staff: await this.team.reactivate(user.id, id, staffId) };
   }
 
   /** Body optional: {on_shift} sets it, without it the flag flips. */

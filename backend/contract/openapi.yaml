@@ -4559,6 +4559,7 @@ paths:
     delete:
       operationId: RemoveVenueStaff
       summary: Remove Venue Staff
+      description: Removes the member and, unless future_shifts=keep, their shifts from today on, in one transaction (BACKEND_TASKS №44). Past shifts stay for history and pay.
       tags:
         - Restaurant owner
       security:
@@ -4574,6 +4575,12 @@ paths:
           required: true
           schema:
             type: string
+        - name: future_shifts
+          in: query
+          schema:
+            type: string
+            enum: [delete, keep]
+            default: delete
       responses:
         '200':
           description: OK
@@ -4584,11 +4591,14 @@ paths:
                 properties:
                   ok:
                     type: boolean
+                  deleted_shifts:
+                    type: integer
         default:
           $ref: '#/components/responses/APIError'
     patch:
       operationId: AssignVenueStaffRole
-      summary: Assign A Venue Role To A Team Member
+      summary: Change a team member's role, name or work phone
+      description: Any of role, name, phone (BACKEND_TASKS №44). 400 invalid_phone.
       tags:
         - Restaurant owner
       security:
@@ -4610,11 +4620,87 @@ paths:
           application/json:
             schema:
               type: object
-              required:
-                - role
               properties:
                 role:
                   type: string
+                name:
+                  type: string
+                  maxLength: 120
+                phone:
+                  type: string
+                  maxLength: 32
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/staff/{staffId}/deactivate:
+    post:
+      operationId: DeactivateVenueStaff
+      summary: Deactivate a team member
+      description: No access to /staff and no new shifts; history and past shifts stay. Their shifts from today on go unless future_shifts=keep. 409 already_inactive.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: staffId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: future_shifts
+          in: query
+          schema:
+            type: string
+            enum: [delete, keep]
+            default: delete
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+                  deleted_shifts:
+                    type: integer
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/staff/{staffId}/reactivate:
+    post:
+      operationId: ReactivateVenueStaff
+      summary: Reactivate a team member
+      description: Back to ACTIVE (INVITED when no account yet). 409 not_inactive.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: staffId
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: OK
@@ -6528,6 +6614,9 @@ components:
         role:
           type: string
         status:
+          type: string
+          description: INVITED | ACTIVE | REVOKED (deactivated, BACKEND_TASKS №44)
+        phone:
           type: string
         created_at:
           type: string

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { badRequest, conflict, forbidden, notFound } from '../../core/errors/domain-error.js';
-import { Clock, formatDbTime } from '../../core/time/time.js';
+import { badRequest, conflict, forbidden, notFound, pgCode } from '../../core/errors/domain-error.js';
+import { Clock, formatDbTime, venueLocalParts } from '../../core/time/time.js';
 import { VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import type { ActivityChange } from '../../database/schema/index.js';
@@ -23,6 +23,7 @@ const presentMember = (m: MemberRow, displayName?: string | null) => {
     role: m.role,
     status: m.status,
     on_shift: m.onShift,
+    ...(m.phone ? { phone: m.phone } : {}),
     created_at: formatDbTime(m.createdAt),
   };
 };
@@ -92,8 +93,12 @@ export class StaffTeamService {
     if (!addr) throw badRequest('bad_request');
     const roleKey = await this.roles.resolveKey(venueId, role);
     await this.roles.checkGrant(standing, roleKey);
+    // One membership per e-mail: a second invite would make one person two in the schedule (№44).
+    const existing = await this.repo.memberByEmail(venueId, addr);
+    if (existing) throw conflict('already_member', { staff_id: existing.id, status: existing.status });
     const user = await this.repo.userByEmail(addr);
-    const member = await this.repo.insertMember({
+    const member = await this.repo
+      .insertMember({
       id: randomUUID(),
       venueId,
       userId: user?.id ?? '',
@@ -103,7 +108,11 @@ export class StaffTeamService {
       status: user ? 'ACTIVE' : 'INVITED',
       onShift: false,
       createdAt: this.now(),
-    });
+    })
+      .catch((error: unknown) => {
+        if (pgCode(error) === '23505') throw conflict('already_member');
+        throw error;
+      });
     if (user) await this.repo.makeStaff(user.id, this.now());
     await this.log(venueId, ownerId, 'STAFF_INVITED', { type: 'staff', id: member.id, label: member.name || addr }, { changes: [{ field: 'role', before: null, after: roleKey }] });
     return presentMember(member);
@@ -124,14 +133,56 @@ export class StaffTeamService {
     return m;
   }
 
-  async remove(ownerId: string, id: string, staffId: string) {
+  private venueToday(): string {
+    const p = venueLocalParts(this.clock.now());
+    return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+  }
+
+  /** Removes a member with their shifts from today on (unless kept), in one transaction (№44). */
+  async remove(ownerId: string, id: string, staffId: string, futureShifts: 'delete' | 'keep' = 'delete') {
     const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
     const venueId = standing.venueId;
     const m = await this.teamMember(venueId, staffId);
     await this.roles.checkGrant(standing, m.role);
-    await this.repo.deleteMember(staffId);
-    await this.log(venueId, ownerId, 'STAFF_REMOVED', { type: 'staff', id: staffId, label: m.name || m.email });
-    return { ok: true };
+    const { deletedShifts } = await this.repo.retire(staffId, 'delete', this.venueToday(), futureShifts === 'delete');
+    await this.log(venueId, ownerId, 'STAFF_REMOVED', { type: 'staff', id: staffId, label: m.name || m.email }, deletedShifts ? { note: String(deletedShifts) } : {});
+    return { ok: true, deleted_shifts: deletedShifts };
+  }
+
+  /** No access to /staff and no new shifts; history and past shifts stay (№44). */
+  async deactivate(ownerId: string, id: string, staffId: string, futureShifts: 'delete' | 'keep' = 'delete') {
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
+    const venueId = standing.venueId;
+    const m = await this.teamMember(venueId, staffId);
+    await this.roles.checkGrant(standing, m.role);
+    if (m.status === 'REVOKED') throw conflict('already_inactive');
+    const { member, deletedShifts } = await this.repo.retire(staffId, 'deactivate', this.venueToday(), futureShifts === 'delete');
+    await this.log(venueId, ownerId, 'STAFF_DEACTIVATED', { type: 'staff', id: staffId, label: m.name || m.email }, { changes: [{ field: 'status', before: m.status, after: 'REVOKED' }], ...(deletedShifts ? { note: String(deletedShifts) } : {}) });
+    return { staff: presentMember(member!), deleted_shifts: deletedShifts };
+  }
+
+  async reactivate(ownerId: string, id: string, staffId: string) {
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
+    const venueId = standing.venueId;
+    const m = await this.teamMember(venueId, staffId);
+    await this.roles.checkGrant(standing, m.role);
+    if (m.status !== 'REVOKED') throw conflict('not_inactive');
+    const status = m.userId ? 'ACTIVE' : 'INVITED';
+    const updated = await this.repo.updateMember(staffId, { status });
+    await this.log(venueId, ownerId, 'STAFF_REACTIVATED', { type: 'staff', id: staffId, label: m.name || m.email }, { changes: [{ field: 'status', before: 'REVOKED', after: status }] });
+    return presentMember(updated);
+  }
+
+  /** Name and work phone of a member (the role has its own checks in assignRole). */
+  async updateDetails(ownerId: string, id: string, staffId: string, patch: { name?: string; phone?: string }) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
+    const m = await this.teamMember(venueId, staffId);
+    const next = { name: patch.name?.trim() ?? m.name, phone: patch.phone?.trim() ?? m.phone };
+    const changes = (['name', 'phone'] as const).filter((k) => next[k] !== m[k]).map((k) => ({ field: k, before: m[k] || null, after: next[k] || null }));
+    if (!changes.length) return presentMember(m);
+    const updated = await this.repo.updateMember(staffId, next);
+    await this.log(venueId, ownerId, 'STAFF_UPDATED', { type: 'staff', id: staffId, label: next.name || m.email }, { changes });
+    return presentMember(updated);
   }
 
   /** Gives a team member another venue role; their upcoming shifts follow. */
@@ -195,6 +246,7 @@ export class StaffTeamService {
     const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     const m = await this.repo.member((input.staff_id ?? '').trim());
     if (!m || m.venueId !== venueId) throw badRequest('bad_request');
+    if (m.status === 'REVOKED') throw conflict('staff_inactive');
     const date = (input.date ?? '').trim();
     const start = (input.start_time ?? '').trim();
     const end = (input.end_time ?? '').trim();
@@ -215,7 +267,7 @@ export class StaffTeamService {
     let skipped = 0;
     for (const staffId of input.staff_ids) {
       const m = await this.repo.member(staffId.trim());
-      if (!m || m.venueId !== venueId) continue;
+      if (!m || m.venueId !== venueId || m.status === 'REVOKED') continue;
       for (const raw of input.dates) {
         const date = raw.trim();
         if (!validDate(date)) continue;
@@ -241,7 +293,7 @@ export class StaffTeamService {
       const diff = dayDiff(source, s.date);
       if (s.status === 'DECLINED' || !validDate(s.date) || diff < 0 || diff > 6) continue;
       const m = await this.repo.member(s.staffId);
-      if (!m || m.venueId !== venueId) continue;
+      if (!m || m.venueId !== venueId || m.status === 'REVOKED') continue;
       const date = addDays(target, diff);
       if (await this.overlaps(venueId, m.id, date, s.startTime, s.endTime)) {
         skipped++;
@@ -279,6 +331,7 @@ export class StaffTeamService {
     if (!s || s.venueId !== venueId) throw notFound('not_found');
     const m = await this.repo.member(newStaffId);
     if (!m || m.venueId !== venueId || m.id === s.staffId) throw badRequest('bad_request');
+    if (m.status === 'REVOKED') throw conflict('staff_inactive');
     if (await this.overlaps(venueId, m.id, s.date, s.startTime, s.endTime, s.id)) throw conflict('conflict');
     const updated = await this.repo.updateShift(shiftId, { staffId: m.id, staffName: m.name || m.email, role: m.role || s.role, status: 'PENDING', reason: '', updatedAt: this.now() });
     await this.log(venueId, ownerId, 'SHIFT_REASSIGNED', { type: 'shift', id: shiftId, label: shiftLabel(s) }, { changes: [{ field: 'staff', before: s.staffName, after: updated.staffName }] });
