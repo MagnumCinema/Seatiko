@@ -261,7 +261,8 @@ export class VenueAdminService {
 
   /** Bookings at the owner's venues (every venue for an admin), with preorders. */
   /** Bookings of the venues the user may see bookings of (owned, or staffed with venue.reservations; all for admins). */
-  async reservations(userId: string, _role: string) {
+  /** Bookings of every venue the user owns or may handle bookings at (all for admins). */
+  async reservations(userId: string) {
     const venueIds = await this.access.venuesWith(userId, 'venue.reservations');
     const rows = await this.repo.ownerReservations(venueIds);
     const preorders = await this.orders.activePreorders(rows.map((x) => x.r.id));

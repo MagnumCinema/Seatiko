@@ -88,10 +88,15 @@ export class VenueAccessService {
    * role allows it); 403 permission_required for a member without it, 403 forbidden for anyone else.
    */
   async requireCapability(userId: string, venueOrAppId: string, ...capabilities: Capability[]): Promise<string> {
+    return (await this.requireStanding(userId, venueOrAppId, ...capabilities)).venueId;
+  }
+
+  /** As requireCapability, with the standing itself (for checks of what the user may hand out). */
+  async requireStanding(userId: string, venueOrAppId: string, ...capabilities: Capability[]): Promise<VenueStanding> {
     const s = await this.standing(userId, venueOrAppId);
     if (!s) throw forbidden();
     if (!capabilities.some((c) => s.permissions.has(c))) throw forbidden('permission_required');
-    return s.venueId;
+    return s;
   }
 
   /** Staff routes: 400 venue_id_required without a venue, 403 when the user may not work it (gateStaffVenue) or lacks the capability. */
@@ -170,6 +175,19 @@ export class VenueAccessService {
     if (await this.isActiveStaff(user, venueId)) return { user, role: 'waiter' };
     return undefined;
   }
+}
+
+/**
+ * A member hands out (or takes away) only what they may do themselves: a role, its permissions or a
+ * colleague's role that may do more is 403 permission_required. Owners and admins may hand out anything.
+ */
+export function assertGrantable(s: VenueStanding, permissions: readonly string[]): void {
+  if (s.role === 'staff' && permissions.some((p) => !s.permissions.has(p))) throw forbidden('permission_required');
+}
+
+/** What a member may do when the venue no longer has their role. */
+export function permissionsOrFallback(permissions: readonly string[] | undefined): readonly string[] {
+  return permissions ?? FALLBACK_PERMISSIONS;
 }
 
 /** Display name of a staff member for audits (staffDisplayName in Go). */

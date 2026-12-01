@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { badRequest, conflict, notFound } from '../../core/errors/domain-error.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
-import { VenueAccessService } from '../venue-access/venue-access.service.js';
+import { assertGrantable, permissionsOrFallback, VenueAccessService, type VenueStanding } from '../venue-access/venue-access.service.js';
 import {
   cleanPermissions,
   cleanRoleName,
@@ -95,7 +95,10 @@ export class VenueRolesService {
   }
 
   async create(ownerId: string, id: string, input: RoleInput) {
-    const venueId = await this.access.requireCapability(ownerId, id, 'venue.roles_manage');
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.roles_manage');
+    const venueId = standing.venueId;
+    const permissions = cleanPermissions(input.permissions ?? []);
+    assertGrantable(standing, permissions);
     const roles = await this.ensure(venueId);
     if (roles.length >= MAX_ROLES) throw conflict('too_many_roles');
     const name = cleanRoleName(input.name ?? '');
@@ -114,7 +117,7 @@ export class VenueRolesService {
         inSchedule: input.in_schedule ?? true,
         position: Math.max(-1, ...roles.map((r) => r.position)) + 1,
         isSystem: false,
-        permissions: cleanPermissions(input.permissions ?? []),
+        permissions,
         createdAt: this.clock.now().toISOString(),
       },
     ]);
@@ -122,16 +125,25 @@ export class VenueRolesService {
     return presentRole((await this.repo.role(roleId))!);
   }
 
-  private async venueRole(ownerId: string, id: string, roleId: string): Promise<RoleRow> {
-    const venueId = await this.access.requireCapability(ownerId, id, 'venue.roles_manage');
+  /** A role of the venue the user may manage roles of; a member may not touch a role that may do more than they may. */
+  private async venueRole(ownerId: string, id: string, roleId: string): Promise<{ role: RoleRow; standing: VenueStanding }> {
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.roles_manage');
     const role = await this.repo.role(roleId);
-    if (!role || role.venueId !== venueId) throw notFound('not_found');
-    return role;
+    if (!role || role.venueId !== standing.venueId) throw notFound('not_found');
+    assertGrantable(standing, role.permissions);
+    return { role, standing };
+  }
+
+  /** 403 permission_required when a member would hand out (or take away) a role that may do more than they may. */
+  async checkGrant(standing: VenueStanding, key: string): Promise<void> {
+    if (standing.role !== 'staff') return;
+    const role = (await this.ensure(standing.venueId)).find((r) => r.key === key);
+    assertGrantable(standing, permissionsOrFallback(role?.permissions));
   }
 
   /** Rename (empty name on a preset role restores its translated name), recolour, planner flag, order. */
   async update(ownerId: string, id: string, roleId: string, input: RoleInput) {
-    const role = await this.venueRole(ownerId, id, roleId);
+    const { role, standing } = await this.venueRole(ownerId, id, roleId);
     const patch: Partial<RoleRow> = {};
     if (input.name !== undefined) {
       const name = cleanRoleName(input.name);
@@ -148,7 +160,10 @@ export class VenueRolesService {
     }
     if (input.in_schedule !== undefined) patch.inSchedule = input.in_schedule;
     if (input.position !== undefined) patch.position = input.position;
-    if (input.permissions !== undefined) patch.permissions = cleanPermissions(input.permissions);
+    if (input.permissions !== undefined) {
+      patch.permissions = cleanPermissions(input.permissions);
+      assertGrantable(standing, patch.permissions);
+    }
     if (!Object.keys(patch).length) return presentRole(role);
     const updated = await this.repo.updateRole(role.id, patch);
     const pick = (r: RoleRow) => ({ name: r.name, color: r.color, in_schedule: r.inSchedule, position: r.position, permissions: r.permissions });
@@ -159,9 +174,10 @@ export class VenueRolesService {
 
   /** Custom roles only; members holding it move to `reassignTo` (409 role_in_use without one). */
   async remove(ownerId: string, id: string, roleId: string, reassignTo?: string) {
-    const role = await this.venueRole(ownerId, id, roleId);
+    const { role, standing } = await this.venueRole(ownerId, id, roleId);
     const target = reassignTo?.trim() || undefined;
     if (target && !(await this.repo.roles(role.venueId)).some((r) => r.key === target)) throw badRequest('bad_reassign');
+    if (target) await this.checkGrant(standing, target);
     const members = await this.repo.membersWithRole(role.venueId, role.key);
     const blocker = deleteBlocker(role, members, target);
     if (blocker === 'bad_reassign') throw badRequest(blocker);
@@ -173,10 +189,12 @@ export class VenueRolesService {
 
   /** Adds the preset roles of the venue type it is missing (all, or the listed keys). */
   async addPreset(ownerId: string, id: string, keys?: string[]) {
-    const venueId = await this.access.requireCapability(ownerId, id, 'venue.roles_manage');
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.roles_manage');
+    const venueId = standing.venueId;
     const roles = await this.ensure(venueId);
     const wanted = keys?.length ? new Set(keys) : undefined;
     const missing = missingPresetRoles(await this.repo.venueType(venueId), roles.map((r) => r.key)).filter((s) => !wanted || wanted.has(s.key));
+    assertGrantable(standing, missing.flatMap((s) => s.permissions));
     if (roles.length + missing.length > MAX_ROLES) throw conflict('too_many_roles');
     await this.repo.insertRoles(this.rows(venueId, missing, Math.max(-1, ...roles.map((r) => r.position)) + 1));
     if (missing.length) await this.journal.log({ venueId, actorId: ownerId, action: 'ROLES_PRESET_ADDED', target: { type: 'role', label: missing.map((m) => m.key).join(', ') } });

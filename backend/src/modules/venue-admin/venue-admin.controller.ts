@@ -2,7 +2,6 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req }
 import type { Request } from 'express';
 import { z } from 'zod';
 import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorators.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { VenueAdminService } from './venue-admin.service.js';
 
 const text = z.object({ ru: z.string().default(''), en: z.string().default(''), ro: z.string().default('') });
@@ -57,15 +56,11 @@ const stopBody = z.object({ stopped: z.boolean().optional() });
 @Roles('staff', 'restaurant', 'admin')
 @Controller('api/v1/restaurant')
 export class VenueAdminController {
-  constructor(
-    private readonly venues: VenueAdminService,
-    private readonly accounts: AccountsService,
-  ) {}
+  constructor(private readonly venues: VenueAdminService) {}
 
   @Get('reservations')
   async reservations(@CurrentUser() user: AuthUser) {
-    const me = await this.accounts.user(user.id);
-    return { reservations: await this.venues.reservations(user.id, me.role) };
+    return { reservations: await this.venues.reservations(user.id) };
   }
 
   @Put('venues/:venueId/tables')

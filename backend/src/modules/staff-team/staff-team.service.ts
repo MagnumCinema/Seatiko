@@ -86,10 +86,12 @@ export class StaffTeamService {
 
   /** An existing account joins at once (and becomes staff); a new email gets an invite to accept after sign-up. */
   async invite(ownerId: string, id: string, email: string, name = '', role = '') {
-    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
+    const venueId = standing.venueId;
     const addr = email.trim().toLowerCase();
     if (!addr) throw badRequest('bad_request');
     const roleKey = await this.roles.resolveKey(venueId, role);
+    await this.roles.checkGrant(standing, roleKey);
     const user = await this.repo.userByEmail(addr);
     const member = await this.repo.insertMember({
       id: randomUUID(),
@@ -123,8 +125,10 @@ export class StaffTeamService {
   }
 
   async remove(ownerId: string, id: string, staffId: string) {
-    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
+    const venueId = standing.venueId;
     const m = await this.teamMember(venueId, staffId);
+    await this.roles.checkGrant(standing, m.role);
     await this.repo.deleteMember(staffId);
     await this.log(venueId, ownerId, 'STAFF_REMOVED', { type: 'staff', id: staffId, label: m.name || m.email });
     return { ok: true };
@@ -132,10 +136,13 @@ export class StaffTeamService {
 
   /** Gives a team member another venue role; their upcoming shifts follow. */
   async assignRole(ownerId: string, id: string, staffId: string, role: string) {
-    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
+    const venueId = standing.venueId;
     const m = await this.teamMember(venueId, staffId);
     if (!role.trim()) throw badRequest('unknown_role');
     const key = await this.roles.resolveKey(venueId, role);
+    await this.roles.checkGrant(standing, m.role);
+    await this.roles.checkGrant(standing, key);
     const updated = await this.repo.updateMember(staffId, { role: key });
     await this.repo.setUpcomingShiftsRole(staffId, key, this.clock.now().toISOString().slice(0, 10));
     if (m.role !== key) await this.log(venueId, ownerId, 'STAFF_ROLE_CHANGED', { type: 'staff', id: staffId, label: m.name || m.email }, { changes: [{ field: 'role', before: m.role, after: key }] });

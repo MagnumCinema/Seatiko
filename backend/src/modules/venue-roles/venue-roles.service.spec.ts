@@ -6,7 +6,7 @@ import type { RoleRow, VenueRolesRepository } from './venue-roles.repository.js'
 import { VenueRolesService } from './venue-roles.service.js';
 
 /** In-memory roles and team of one venue. */
-function setup(opts: { type?: string; staff?: string[]; owner?: boolean } = {}) {
+function setup(opts: { type?: string; staff?: string[]; owner?: boolean; member?: string[] } = {}) {
   const roles: RoleRow[] = [];
   const staff = [...(opts.staff ?? [])];
   const repo = {
@@ -25,11 +25,13 @@ function setup(opts: { type?: string; staff?: string[]; owner?: boolean } = {}) 
     usedKeys: async () => [...new Set(staff)],
     venueType: async () => opts.type ?? '',
   } as unknown as VenueRolesRepository;
+  const standing = async () => {
+    if (opts.owner === false) throw new DomainError('forbidden', 403);
+    return opts.member ? { venueId: 'venue-1', role: 'staff' as const, permissions: new Set(opts.member) } : { venueId: 'venue-1', role: 'owner' as const, permissions: new Set<string>() };
+  };
   const access = {
-    requireCapability: async () => {
-      if (opts.owner === false) throw new DomainError('forbidden', 403);
-      return 'venue-1';
-    },
+    requireStanding: standing,
+    requireCapability: async () => (await standing()).venueId,
   } as unknown as VenueAccessService;
   const clock = { now: () => new Date('2026-11-25T10:00:00Z') } as Clock;
   const journal = { log: vi.fn(async () => {}) } as unknown as VenueActivityService;
@@ -92,6 +94,22 @@ describe('VenueRolesService', () => {
     const { service } = setup({ owner: false });
     expect(await code(service.list('guest', 'venue-1'))).toBe('forbidden');
     expect(await code(service.create('guest', 'venue-1', { name: 'X' }))).toBe('forbidden');
+  });
+
+  it('lets a member hand out only what they may do themselves (№20)', async () => {
+    const lead = ['floor.orders', 'floor.tables', 'venue.menu_stop', 'venue.roles_manage', 'venue.staff_manage'];
+    const { service, roles } = setup({ type: 'restaurant', member: lead });
+    await service.ensure('venue-1');
+    const inside = await service.create('lead', 'venue-1', { name: 'Раннер', permissions: ['floor.orders'] });
+    expect(inside.permissions).toEqual(['floor.orders']);
+    expect(await code(service.create('lead', 'venue-1', { name: 'Аналитик', permissions: ['venue.analytics'] }))).toBe('permission_required');
+    expect(await code(service.update('lead', 'venue-1', inside.id, { permissions: ['floor.orders', 'venue.audit'] }))).toBe('permission_required');
+    const manager = roles.find((r) => r.key === 'manager')!;
+    expect(await code(service.update('lead', 'venue-1', manager.id, { name: 'Босс' }))).toBe('permission_required');
+    const member = { venueId: 'venue-1', role: 'staff' as const, permissions: new Set(lead) };
+    expect(await code(service.checkGrant(member, 'manager'))).toBe('permission_required');
+    expect(await code(service.checkGrant(member, 'cook'))).toBe('ok');
+    expect(await code(service.addPreset('lead', 'venue-1'))).toBe('ok');
   });
 
   it('resolves invite roles: empty picks the first planner role, unknown fails', async () => {
