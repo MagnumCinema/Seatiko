@@ -21,7 +21,7 @@ async function main() {
     await db.execute(sql`
       TRUNCATE reservation_tables, reservations, table_watches, waitlist_entries, event_inquiries,
         order_items, orders, waiter_calls, sessions, notifications, adult_permission_log,
-        work_shifts, staff_members, ownership_transfers, profile_change_requests, application_activities, applications,
+        work_shifts, staff_members, ownership_transfers, crm_links, profile_change_requests, application_activities, applications,
         menu_items, tables, collections, user_identities, users, app_meta`);
     await db.execute(sql`DELETE FROM venues`);
     console.log('demo data removed; cities and open places kept');

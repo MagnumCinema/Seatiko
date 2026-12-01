@@ -6,6 +6,7 @@ import type { Database } from '../../database/database.module.js';
 import {
   type ActivityChange,
   applicationActivities,
+  crmLinks,
   applications,
   cities,
   eventInquiries,
@@ -16,6 +17,7 @@ import {
   staffMembers,
   tables,
   users,
+  venueRoles,
   workShifts,
 } from '../../database/schema/index.js';
 
@@ -33,6 +35,42 @@ export type ApplicationRow = typeof applications.$inferSelect;
 @Injectable()
 export class CrmRepository {
   constructor(@InjectDrizzle() private readonly db: Database) {}
+
+  /** Links of one kind: Seatiko id → Twenty id and the hash of the last accepted payload. */
+  async links(kind: string): Promise<Map<string, { twentyId: string; hash: string }>> {
+    const rows = await this.db.select().from(crmLinks).where(eq(crmLinks.kind, kind));
+    return new Map(rows.map((r) => [r.seatikoId, { twentyId: r.twentyId, hash: r.hash }]));
+  }
+
+  async saveLinks(kind: string, rows: Array<{ seatikoId: string; twentyId: string; hash: string }>): Promise<void> {
+    const at = new Date().toISOString();
+    for (let i = 0; i < rows.length; i += 500) {
+      await this.db
+        .insert(crmLinks)
+        .values(rows.slice(i, i + 500).map((r) => ({ kind, ...r, syncedAt: at })))
+        .onConflictDoUpdate({ target: [crmLinks.kind, crmLinks.seatikoId], set: { twentyId: sql`excluded.twenty_id`, hash: sql`excluded.hash`, syncedAt: sql`excluded.synced_at` } });
+    }
+  }
+
+  async dropLinks(kind: string, seatikoIds: string[]): Promise<void> {
+    if (seatikoIds.length) await this.db.delete(crmLinks).where(and(eq(crmLinks.kind, kind), inArray(crmLinks.seatikoId, seatikoIds)));
+  }
+
+  /** A record changed in the CRM: the next sync sends Seatiko's values again. */
+  async invalidateLink(twentyId: string): Promise<void> {
+    await this.db.update(crmLinks).set({ hash: '' }).where(eq(crmLinks.twentyId, twentyId));
+  }
+
+  /** Every link forgets its hash: the next sync sends everything (a full reconcile). */
+  async invalidateAll(): Promise<void> {
+    await this.db.update(crmLinks).set({ hash: '' });
+  }
+
+  /** Venue id + role key → the venue's own name for the role (custom roles, renamed presets). */
+  async roleNames(): Promise<Map<string, string>> {
+    const rows = await this.db.select({ venueId: venueRoles.venueId, key: venueRoles.key, name: venueRoles.name }).from(venueRoles);
+    return new Map(rows.filter((r) => r.name.trim()).map((r) => [`${r.venueId}\u0000${r.key}`, r.name.trim()]));
+  }
 
   users(): Promise<UserRow[]> {
     return this.db.select().from(users).orderBy(asc(users.createdAt));

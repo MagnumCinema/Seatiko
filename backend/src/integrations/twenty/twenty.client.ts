@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 
 export type TwentyRecord = Record<string, unknown>;
-type MetadataField = { id: string; name: string; type: string; options?: Array<Record<string, unknown>> };
+type MetadataField = { id: string; name: string; type: string; isActive?: boolean; options?: Array<Record<string, unknown>> };
 export type MetadataObject = { id: string; nameSingular: string; fields: MetadataField[] };
 /** target: the related object; targetLabel / targetIcon: how the reverse field shows on it. */
 type RequiredField = { name: string; label: string; type: string; options?: string[]; target?: string; targetLabel?: string; targetIcon?: string };
@@ -94,7 +94,8 @@ const REQUIRED_SCHEMA: Array<{ object: string; fields: RequiredField[] }> = [
       f('hours', 'Часов', 'NUMBER'),
       f('note', 'Заметка', 'TEXT'),
       f('reason', 'Причина (отказ / замена)', 'TEXT'),
-      { name: 'staffRole', label: 'Роль', type: 'SELECT', options: ['WAITER', 'COOK'] },
+      // The venue role's name: venues have their own roles (BACKEND_TASKS №20), so not a fixed select.
+      f('roleName', 'Роль', 'TEXT'),
       { name: 'shiftStatus', label: 'Статус смены', type: 'SELECT', options: ['PENDING', 'CONFIRMED', 'DECLINED', 'SWAP_REQUESTED'] },
       { name: 'employee', label: 'Сотрудник', type: 'RELATION', target: 'person', targetLabel: 'Staff Shifts', targetIcon: 'IconClockHour4' },
       { name: 'restaurant', label: 'Ресторан', type: 'RELATION', target: 'company', targetLabel: 'Staff Shifts', targetIcon: 'IconClockHour4' },
@@ -119,6 +120,14 @@ const REQUIRED_SCHEMA: Array<{ object: string; fields: RequiredField[] }> = [
   },
 ];
 
+/** Fields Seatiko no longer writes; deactivated so the team does not read stale values. */
+const RETIRED_FIELDS: Array<{ object: string; name: string }> = [{ object: 'staffShift', name: 'staffRole' }];
+
+/** Records per batch request (Twenty accepts up to 200). */
+export const BATCH_SIZE = 100;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export const recordId = (r: TwentyRecord | undefined) => (typeof r?.id === 'string' ? r.id : '');
 export const stringField = (r: TwentyRecord | undefined, name: string) => (typeof r?.[name] === 'string' ? (r[name] as string) : '');
 export const compositeString = (r: TwentyRecord | undefined, field: string, key: string) => {
@@ -135,18 +144,59 @@ const sameInstant = (a: string, b: string) => {
 
 /** One call to Twenty: REST under /rest, metadata GraphQL under /metadata. */
 export class TwentyClient {
+  private nextAt = 0;
+  private readonly gapMs: number;
+
+  /** `perMinute`: requests this client sends at most (Twenty limits an API key to 100 a minute by default). */
   constructor(
     private readonly baseUrl: string,
     private readonly apiKey: string,
-  ) {}
+    perMinute = 80,
+  ) {
+    this.gapMs = Math.ceil(60_000 / Math.max(1, perMinute));
+  }
 
+  /** Spaces requests evenly under the rate limit. */
+  private async pace(): Promise<void> {
+    const now = Date.now();
+    const at = Math.max(now, this.nextAt);
+    this.nextAt = at + this.gapMs;
+    if (at > now) await sleep(at - now);
+  }
+
+  /** One call; a rate limit (429) waits for the window and retries, a 5xx or network error retries twice. */
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(this.baseUrl.replace(/\/+$/, '') + path, {
-      method,
-      headers: { Authorization: `Bearer ${this.apiKey}`, Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(10_000),
-    });
+    for (let attempt = 0; ; attempt++) {
+      await this.pace();
+      let res: Response;
+      try {
+        res = await fetch(this.baseUrl.replace(/\/+$/, '') + path, {
+          method,
+          headers: { Authorization: `Bearer ${this.apiKey}`, Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(20_000),
+        });
+      } catch (error) {
+        if (attempt < 2) {
+          await sleep(2_000 * (attempt + 1));
+          continue;
+        }
+        throw error;
+      }
+      if (res.status === 429 && attempt < 3) {
+        const retryAfter = Number(res.headers.get('retry-after'));
+        await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 61_000);
+        continue;
+      }
+      if (res.status >= 500 && attempt < 2) {
+        await sleep(2_000 * (attempt + 1));
+        continue;
+      }
+      return this.read<T>(res, method, path);
+    }
+  }
+
+  private async read<T>(res: Response, method: string, path: string): Promise<T> {
     const text = await res.text();
     if (!res.ok) {
       let message = text.trim();
@@ -187,6 +237,17 @@ export class TwentyClient {
 
   async update(plural: string, id: string, payload: TwentyRecord): Promise<void> {
     await this.request('PATCH', `/rest/${plural}/${encodeURIComponent(id)}?depth=0`, payload);
+  }
+
+  /**
+   * Creates or updates many records in one call: a payload with `id` updates that record, one without
+   * creates it. Returns the records Twenty stored (with their ids), in no guaranteed order.
+   */
+  async batchUpsert(plural: string, payloads: TwentyRecord[]): Promise<TwentyRecord[]> {
+    if (!payloads.length) return [];
+    const env = await this.request<{ data: Record<string, unknown> }>('POST', `/rest/batch/${plural}?upsert=true&depth=0`, payloads);
+    const key = `create${plural.charAt(0).toUpperCase()}${plural.slice(1)}`;
+    return TwentyClient.collection(env.data?.[key] ?? env.data, plural);
   }
 
   async delete(plural: string, id: string): Promise<void> {
@@ -239,6 +300,10 @@ export class TwentyClient {
       const object = map.get(spec.object);
       if (!object) throw new Error(`Twenty schema is missing required object "${spec.object}"`);
       for (const field of spec.fields) await this.ensureField(object, field, field.target ? map.get(field.target) : undefined);
+    }
+    for (const retired of RETIRED_FIELDS) {
+      const field = map.get(retired.object)?.fields.find((x) => x.name === retired.name);
+      if (field && field.isActive !== false) await this.request('PATCH', `/rest/metadata/fields/${encodeURIComponent(field.id)}`, { isActive: false });
     }
   }
 

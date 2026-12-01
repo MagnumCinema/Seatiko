@@ -8,13 +8,37 @@ export type WorkplaceApplication = { id: string; ownerUserId: string; venueId: s
 export type WorkplaceStaff = { userId: string; venueId: string; role: string; status: string; createdAt: string };
 export type Workplace = { applicationId: string; jobTitle: string };
 
-export const JOB_TITLES: Record<string, string> = { owner: 'Владелец', waiter: 'Официант', cook: 'Повар' };
+/** Russian names of the owner and the preset venue roles (the site translates them; the CRM team reads Russian). */
+export const JOB_TITLES: Record<string, string> = {
+  owner: 'Владелец',
+  co_owner: 'Совладелец',
+  waiter: 'Официант',
+  cook: 'Повар',
+  chef: 'Шеф-повар',
+  host: 'Хостес',
+  manager: 'Управляющий',
+  barista: 'Бариста',
+  pastry_chef: 'Кондитер',
+  cashier: 'Кассир',
+  shift_lead: 'Старший смены',
+  sommelier: 'Сомелье',
+  bartender: 'Бармен',
+  head_bartender: 'Старший бармен',
+  runner: 'Раннер',
+  pizzaiolo: 'Пиццайоло',
+  baker: 'Пекарь',
+};
+
+/** A venue role's name: the venue's own name for it, else the preset's, else the key. */
+export function roleTitle(key: string, customName = ''): string {
+  return customName.trim() || JOB_TITLES[key] || (key.startsWith('custom-') ? 'Сотрудник' : key);
+}
 
 const earlier = (a: { createdAt: string; id?: string }, b: { createdAt: string; id?: string }) =>
   a.createdAt < b.createdAt || (a.createdAt === b.createdAt && (a.id ?? '') < (b.id ?? ''));
 
-/** User id → workplace. Owners win over a staff membership of the same person. */
-export function workplaces(apps: WorkplaceApplication[], staff: WorkplaceStaff[]): Map<string, Workplace> {
+/** User id → workplace. Owners win over a staff membership of the same person; `roleNames`: venue id + key → the venue's name. */
+export function workplaces(apps: WorkplaceApplication[], staff: WorkplaceStaff[], roleNames: Map<string, string> = new Map()): Map<string, Workplace> {
   const result = new Map<string, Workplace>();
 
   const best = new Map<string, WorkplaceApplication>();
@@ -36,7 +60,7 @@ export function workplaces(apps: WorkplaceApplication[], staff: WorkplaceStaff[]
     if (result.has(s.userId)) continue;
     const app = byVenue.get(s.venueId);
     if (!app) continue; // a venue without an application (seed / open data) is not in the CRM
-    result.set(s.userId, { applicationId: app.id, jobTitle: JOB_TITLES[s.role] ?? JOB_TITLES.waiter });
+    result.set(s.userId, { applicationId: app.id, jobTitle: roleTitle(s.role, roleNames.get(`${s.venueId}\u0000${s.role}`)) });
   }
   return result;
 }
