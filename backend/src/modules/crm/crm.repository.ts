@@ -11,6 +11,7 @@ import {
   cities,
   eventInquiries,
   menuItems,
+  openPlaces,
   profileChangeRequests,
   supportRequests,
   reservations,
@@ -124,6 +125,11 @@ export class CrmRepository {
       .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, eq(users.role, 'admin'), isNull(users.deletedAt)))
       .limit(1);
     return row?.id;
+  }
+
+  /** Open places (OSM / Overture): the sales team's leads (TWENTY_PLAN T5). */
+  openPlaces() {
+    return this.db.select().from(openPlaces).orderBy(asc(openPlaces.id));
   }
 
   supportRequests() {

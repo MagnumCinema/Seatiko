@@ -38,9 +38,9 @@ export type CrmStatus = {
   failures?: CrmFailure[];
 };
 
-type CrmKind = 'person' | 'company' | 'reservation' | 'staffShift' | 'eventRequest' | 'venueMonth' | 'changeRequest' | 'supportRequest';
+type CrmKind = 'person' | 'company' | 'reservation' | 'staffShift' | 'eventRequest' | 'venueMonth' | 'changeRequest' | 'supportRequest' | 'lead';
 type CrmFailure = { kind: CrmKind; id: string; error: string };
-const PLURAL: Record<CrmKind, string> = { person: 'people', company: 'companies', reservation: 'reservations', staffShift: 'staffShifts', eventRequest: 'eventRequests', venueMonth: 'venueMonths', changeRequest: 'changeRequests', supportRequest: 'supportRequests' };
+const PLURAL: Record<CrmKind, string> = { person: 'people', company: 'companies', reservation: 'reservations', staffShift: 'staffShifts', eventRequest: 'eventRequests', venueMonth: 'venueMonths', changeRequest: 'changeRequests', supportRequest: 'supportRequests', lead: 'leads' };
 /** The field holding the Seatiko id on each CRM object. */
 const KEY_FIELD: Record<CrmKind, string> = {
   person: 'seatikoUserId',
@@ -51,6 +51,7 @@ const KEY_FIELD: Record<CrmKind, string> = {
   venueMonth: 'seatikoMonthKey',
   changeRequest: 'seatikoChangeRequestId',
   supportRequest: 'seatikoSupportId',
+  lead: 'seatikoPlaceId',
 };
 
 const iso = (d: Date) => formatTime(d);
@@ -175,7 +176,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       this.schemaReady = true;
     }
     this.runFailures = [];
-    const [users, apps, activities, cityRows, bookings, staff, shifts, inquiries, roleNames, changeRows, approvedChanges, supportRows] = await Promise.all([
+    const [users, apps, activities, cityRows, bookings, staff, shifts, inquiries, roleNames, changeRows, approvedChanges, supportRows, places] = await Promise.all([
       this.repo.users(),
       this.repo.applications(),
       this.repo.activities(),
@@ -188,6 +189,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       this.repo.changeRequests(),
       this.repo.approvedChanges(),
       this.repo.supportRequests(),
+      this.repo.openPlaces(),
     ]);
     const userById = new Map(users.map((u) => [u.id, u]));
     const cityName = new Map(cityRows.map((c) => [c.id, c.name.ro]));
@@ -443,7 +445,37 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       }),
     );
 
-    // 8. Restaurant months (12 months of each published restaurant), from the same reports.
+    // 8. Leads: open places not yet with Seatiko (TWENTY_PLAN T5). The stage is the sales team's: it is
+    // sent only when the place became a partner (SIGNED); otherwise the CRM's default and edits stay.
+    await this.push(
+      client,
+      'lead',
+      places.map((p) => {
+        const app = p.venueId ? appOfVenue.get(p.venueId) : undefined;
+        return {
+          seatikoId: p.id,
+          payload: {
+            name: localizedValue(p.name) || p.id,
+            seatikoPlaceId: p.id,
+            placeCategory: p.category,
+            cuisine: p.cuisine.join(', '),
+            address: localizedValue(p.address),
+            phones: phoneValue(p.phone),
+            website: p.website,
+            openingHours: p.openingHours,
+            latitude: p.lat,
+            longitude: p.lng,
+            sources: p.sources.join(', '),
+            isPartner: Boolean(p.venueId),
+            restaurantId: app ? (companyIds.get(app.id) ?? null) : null,
+            ...(p.venueId ? { leadStage: 'SIGNED' } : {}),
+          },
+        };
+      }),
+      { deleteMissing: true },
+    );
+
+    // 9. Restaurant months (12 months of each published restaurant), from the same reports.
     await this.push(
       client,
       'venueMonth',
@@ -451,7 +483,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       { deleteMissing: figures.complete },
     );
 
-    // 9. Onboarding tasks (a few records; listed at most once a minute).
+    // 10. Onboarding tasks (a few records; listed at most once a minute).
     if (this.clock.now().getTime() - this.tasksAt >= 60_000) {
       await this.syncTasks(client, realApps, companyIds, activities);
       this.tasksAt = this.clock.now().getTime();
