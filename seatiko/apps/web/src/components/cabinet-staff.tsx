@@ -72,6 +72,9 @@ export function CabinetStaffPanel({ venueId }: { venueId: string }) {
   return <TeamPanel key={venueId} venueId={venueId} view={view} onView={setView} />;
 }
 
+/** The system co-owner role (BACKEND_TASKS №21); colour as on the API. */
+const CO_OWNER = { value: "co_owner", color: "#b45309" };
+
 function TeamPanel({ venueId, view, onView }: { venueId: string; view: View; onView: (v: View) => void }) {
   const { locale } = useLocale();
   const site = getSiteCopy(locale);
@@ -283,10 +286,12 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
   }
 
   const roleOptions = (current?: string) => [
-    ...(current && !roles.some((r) => r.key === current)
+    ...(current && current !== CO_OWNER.value && !roles.some((r) => r.key === current)
       ? [{ value: current, label: roleNameByKey(current, roles, presetNames), color: roleColor(current, roles) }]
       : []),
     ...orderedRoles.map((r) => ({ value: r.key, label: roleLabel(r, presetNames), color: r.color || "#64748b" })),
+    // Every venue has the system co-owner role (BACKEND_TASKS №21): the whole cabinet, no hand-over.
+    { ...CO_OWNER, label: presetNames[CO_OWNER.value] ?? CO_OWNER.value },
   ];
 
   async function changeRole(member: StaffMember, role: string) {
@@ -714,7 +719,10 @@ function InviteForm({
             value={role}
             onChange={setRole}
             ariaLabelledBy={`${id}-role`}
-            options={sortRoles(roles).map((r) => ({ value: r.key, label: roleLabel(r, presetNames), color: r.color || "#64748b" }))}
+            options={[
+              ...sortRoles(roles).map((r) => ({ value: r.key, label: roleLabel(r, presetNames), color: r.color || "#64748b" })),
+              { ...CO_OWNER, label: presetNames[CO_OWNER.value] ?? CO_OWNER.value },
+            ]}
           />
         </div>
       </div>
