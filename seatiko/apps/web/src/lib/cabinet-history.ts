@@ -14,6 +14,7 @@ export const KNOWN_ACTIONS = [
   "PHOTO_ADDED",
   "PHOTO_REMOVED",
   "APPLICATION_SUBMITTED",
+  "APPLICATION_WITHDRAWN",
   "REVIEW_STARTED",
   "APPLICATION_APPROVED",
   "APPLICATION_REJECTED",
@@ -21,6 +22,7 @@ export const KNOWN_ACTIONS = [
   "PROFILE_CHANGE_REQUESTED",
   "PROFILE_CHANGE_APPROVED",
   "PROFILE_CHANGE_REJECTED",
+  "PROFILE_CHANGE_WITHDRAWN",
   "CRM_PROFILE_UPDATED",
   "RESERVATION_CREATED",
   "RESERVATION_REQUESTED",
@@ -94,6 +96,7 @@ const ACTION_META: Record<KnownAction, ActionMeta> = {
   PHOTO_ADDED: m("photos", "info", "profile"),
   PHOTO_REMOVED: m("photos", "warn", "profile"),
   APPLICATION_SUBMITTED: m("moderation", "info", "overview"),
+  APPLICATION_WITHDRAWN: m("moderation", "muted", "profile"),
   REVIEW_STARTED: m("moderation", "muted", "overview"),
   APPLICATION_APPROVED: m("moderation", "ok", "overview"),
   APPLICATION_REJECTED: m("moderation", "danger", "profile"),
@@ -101,6 +104,7 @@ const ACTION_META: Record<KnownAction, ActionMeta> = {
   PROFILE_CHANGE_REQUESTED: m("changes", "info", "profile"),
   PROFILE_CHANGE_APPROVED: m("changes", "ok", "profile"),
   PROFILE_CHANGE_REJECTED: m("changes", "danger", "profile"),
+  PROFILE_CHANGE_WITHDRAWN: m("changes", "muted", "profile"),
   CRM_PROFILE_UPDATED: m("profile", "info", "profile"),
   RESERVATION_CREATED: m("bookings", "info", "reservations"),
   RESERVATION_REQUESTED: m("bookings", "info", "reservations"),
@@ -208,6 +212,8 @@ export function normalizeFields(keys: readonly string[] | null | undefined): str
   return [...FIELD_ORDER.filter((field) => known.has(field)), ...unknown];
 }
 
+export type HistoryPhoto = { url: string; removed: boolean };
+
 export type HistoryEntry = {
   id: string;
   /** The cabinet application the entry belongs to. */
@@ -231,8 +237,8 @@ export type HistoryEntry = {
    * (older ones carry field names only, see `fields`).
    */
   changes: VenueActivityChange[];
-  /** The added or removed photo (PHOTO_ADDED / PHOTO_REMOVED since №34), "" when unknown. */
-  photoUrl: string;
+  /** Photos added or taken down (PHOTO_ADDED / _REMOVED since №34, change requests since №49). */
+  photos: HistoryPhoto[];
   /** The change request a PROFILE_CHANGE_* entry belongs to ("" for older entries: see linkChangeRequests). */
   changeRequestId: string;
   source: "venue" | "profile";
@@ -255,11 +261,14 @@ export function toHistoryEntry(raw: VenueActivity, ownerId: string, appId: strin
   const meta = actionMeta(raw.action);
   const profile = raw.source === "profile";
   const photo = meta.category === "photos";
-  const changes = raw.changes ?? [];
+  const all = raw.changes ?? [];
+  // Photo changes carry a URL on one side; they show as thumbnails, not as "was → became" rows.
+  const photos = all.flatMap((c): HistoryPhoto[] =>
+    c.field !== "photos" ? [] : typeof c.after === "string" ? [{ url: c.after, removed: false }] : typeof c.before === "string" ? [{ url: c.before, removed: true }] : [],
+  );
+  const changes = all.filter((c) => c.field !== "photos" || !photos.length);
   // Profile entries before №34 list field names with empty values.
   const valued = changes.some((c) => (c.before ?? null) !== null || (c.after ?? null) !== null);
-  const photoChange = photo ? changes.find((c) => c.field === "photos") : undefined;
-  const photoValue = raw.action === "PHOTO_REMOVED" ? photoChange?.before : photoChange?.after;
   return {
     id: raw.id,
     appId,
@@ -273,9 +282,9 @@ export function toHistoryEntry(raw: VenueActivity, ownerId: string, appId: strin
     actorName: (raw.actor?.name ?? "").trim(),
     // The profile journal names the venue as its target; the feed already shows the venue.
     targetLabel: profile ? "" : (raw.target_label ?? "").trim(),
-    fields: profile && !photo ? normalizeFields(changes.map((c) => c.field)) : [],
+    fields: profile && !photo ? normalizeFields(all.map((c) => c.field)).filter((f) => f !== "photos" || !photos.length) : [],
     changes: photo || (profile && !valued) ? [] : changes,
-    photoUrl: typeof photoValue === "string" ? photoValue : "",
+    photos,
     changeRequestId: raw.change_request_id ?? "",
     source: profile ? "profile" : "venue",
     note: (raw.note ?? "").trim(),

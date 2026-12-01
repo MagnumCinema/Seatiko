@@ -140,9 +140,26 @@ describe("toHistoryEntry", () => {
     );
     expect(updated).toMatchObject({ fields: ["phone"], changes: [{ field: "phone", before: "+373 1", after: "+373 2" }], source: "profile" });
     const added = entry({ id: "ph", action: "PHOTO_ADDED", created_at: "2026-11-26T10:00:00Z", changes: [{ field: "photos", before: null, after: "https://cdn/x.jpg" }] });
-    expect(added).toMatchObject({ photoUrl: "https://cdn/x.jpg", changes: [], fields: [] });
+    expect(added).toMatchObject({ photos: [{ url: "https://cdn/x.jpg", removed: false }], changes: [], fields: [] });
     const removed = entry({ id: "pr", action: "PHOTO_REMOVED", created_at: "2026-11-26T10:00:00Z", changes: [{ field: "photos", before: "https://cdn/y.jpg", after: null }] });
-    expect(removed.photoUrl).toBe("https://cdn/y.jpg");
+    expect(removed.photos).toEqual([{ url: "https://cdn/y.jpg", removed: true }]);
+    // An approved request mixes fields and photos (№49): photos become thumbnails, fields stay rows.
+    const approved = entry({
+      id: "pa",
+      action: "PROFILE_CHANGE_APPROVED",
+      created_at: "2026-11-26T10:00:00Z",
+      changes: [
+        { field: "phone", before: "1", after: "2" },
+        { field: "photos", before: "https://cdn/old.jpg", after: null },
+        { field: "photos", before: null, after: "https://cdn/new.jpg" },
+      ],
+    });
+    expect(approved.changes).toEqual([{ field: "phone", before: "1", after: "2" }]);
+    expect(approved.photos).toEqual([
+      { url: "https://cdn/old.jpg", removed: true },
+      { url: "https://cdn/new.jpg", removed: false },
+    ]);
+    expect(approved.fields).toEqual(["phone"]);
   });
 
   it("skips rows with a broken date", () => {

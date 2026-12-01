@@ -964,18 +964,24 @@ export function CabinetHistoryPanel({
                           )
                         )}
 
-                        {entry.photoUrl && (
-                          // eslint-disable-next-line @next/next/no-img-element -- venue photos from storage, as in the profile tab
-                          <img
-                            className={`ch-photo${entry.action === "PHOTO_REMOVED" ? " is-removed" : ""}`}
-                            src={entry.photoUrl}
-                            alt=""
-                            loading="lazy"
-                            // A removed photo is gone from storage: hide the broken image.
-                            onError={(event) => {
-                              event.currentTarget.hidden = true;
-                            }}
-                          />
+                        {entry.photos.length > 0 && (
+                          <div className="ch-photos">
+                            {entry.photos.map((photo) => (
+                              // eslint-disable-next-line @next/next/no-img-element -- venue photos from storage, as in the profile tab
+                              <img
+                                key={`${photo.url}-${photo.removed}`}
+                                className={`ch-photo${photo.removed ? " is-removed" : ""}`}
+                                src={photo.url}
+                                alt={photo.removed ? copy.photoRemoved : copy.photoAdded}
+                                title={photo.removed ? copy.photoRemoved : copy.photoAdded}
+                                loading="lazy"
+                                // A removed photo is gone from storage: hide the broken image.
+                                onError={(event) => {
+                                  event.currentTarget.hidden = true;
+                                }}
+                              />
+                            ))}
+                          </div>
                         )}
 
                         {entry.note && (
