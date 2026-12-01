@@ -149,7 +149,6 @@ export const VIEW = {
 export const DASHBOARD = {
   layout: '77c5da07-c401-478f-8bb7-3b0dfbb89dc4',
   tab: '788fd58c-36b3-44a9-8265-112c9f374a85',
-  record: 'd3b7d10e-dc4f-5bf9-b54d-2da803ef9572',
   widgets: {
     applications: '8382056d-289b-495b-b24a-2cecd5b7f0ac',
     reservations: 'f36df959-3910-4cb7-9606-6780023af795',
