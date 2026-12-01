@@ -22,6 +22,7 @@ const SOURCES = {
   company: { object: COMPANY.universalIdentifier, id: COMPANY.fields.id.universalIdentifier, seatikoId: FIELD.company.seatikoId },
   reservation: { object: OBJECT.reservation, id: RESERVATION_ID, seatikoId: FIELD.reservation.seatikoReservationId },
   venueMonth: { object: OBJECT.venueMonth, id: FIELD.venueMonth.seatikoMonthKey, seatikoId: FIELD.venueMonth.seatikoMonthKey },
+  lead: { object: OBJECT.lead, id: FIELD.lead.seatikoPlaceId, seatikoId: FIELD.lead.seatikoPlaceId },
 } as const;
 
 type Chart = {
@@ -99,6 +100,7 @@ export default definePageLayout({
         chart({ universalIdentifier: W.noShowByRestaurant, title: 'Неявки по ресторанам за 30 дней, %', source: 'company', filterId: '5c2d8e7a-1b4f-4e6a-8d3c-9f0a2b7e4c15', position: half(8, 6), value: { field: FIELD.company.noShowRate30d, operation: AggregateOperations.AVG }, groupBy: COMPANY.fields.name.universalIdentifier }),
         chart({ universalIdentifier: W.applicationsByStatus, title: 'Заявки по статусам', source: 'company', filterId: '151762b6-d4f4-4db9-9371-7a0ee807297c', position: half(14, 0), groupBy: FIELD.company.restaurantStatus }),
         chart({ universalIdentifier: W.reservationsByStatus, title: 'Бронирования по статусам', source: 'reservation', filterId: '52130884-21cf-4305-9cd1-dee29d772ddb', position: half(14, 6), groupBy: FIELD.reservation.bookingStatus }),
+        chart({ universalIdentifier: W.leadsByStage, title: 'Воронка продаж: лиды по этапам', source: 'lead', filterId: 'b4d6e8f0-2a3c-4e5f-9a1b-3c5d7e9f1a20', position: { row: 26, column: 0, rowSpan: 6, columnSpan: 12 }, groupBy: FIELD.lead.leadStage }),
         chart({ universalIdentifier: W.applicationsByCity, title: 'Заявки по городам', source: 'company', filterId: '14e6af79-dd36-4bf6-ac9a-29c48a74494a', position: { row: 20, column: 0, rowSpan: 6, columnSpan: 12 }, groupBy: FIELD.company.cityName }),
       ],
     },

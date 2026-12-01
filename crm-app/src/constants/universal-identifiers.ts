@@ -9,6 +9,7 @@ export const POST_INSTALL_UNIVERSAL_IDENTIFIER = 'd5115d5e-0707-4636-bcc6-a225f5
 export const OBJECT = {
   reservation: 'f162236b-678c-47ea-898c-db6300b77388',
   staffShift: '889bc8ea-fcc8-4238-b886-b8b9fc5045ef',
+  lead: '15e44ef7-9a8c-4e9f-ac34-79ea12d0c2ac',
   supportRequest: '986b62c2-dcd8-40c6-a0e6-d73743ff0a5d',
   changeRequest: '35772115-2973-4eae-8bbc-7e4cecae6b4f',
   venueMonth: 'ba37fba6-65ff-467e-b9c4-97b298010f54',
@@ -16,6 +17,21 @@ export const OBJECT = {
 } as const;
 
 export const FIELD = {
+  lead: {
+    leadStage: '18c229fe-0364-49f7-970c-aca2509f1618',
+    placeCategory: 'cc85f9fd-555f-4307-aa6f-9481b50e9c8a',
+    address: '482c1bb8-dd7e-4fd6-a012-6da281617578',
+    phones: '982f7783-b34d-4c3c-b5b6-3171490d06bf',
+    website: '598d43bc-5dca-4c2b-82ee-33f34e3f4e4d',
+    cuisine: 'ce89eb78-55e6-43b0-bc19-8adbbe17685b',
+    openingHours: '4e2b66f4-f61a-468c-8203-7cac5507f18c',
+    isPartner: 'bb589e7b-2f3a-4e38-b8f9-b6f4421f36a4',
+    latitude: '1a1c1529-e0ae-4305-a4e3-269244f2f570',
+    longitude: 'bc71d378-c30a-4176-b965-2f3a60346f8f',
+    sources: '6d62ea55-0bdb-41a3-8c00-265ce8944662',
+    seatikoPlaceId: '28b3f621-cc0e-486c-a874-964875393553',
+    restaurant: '7f70fca9-28c2-4e1e-96ac-68bc553c511c',
+  },
   supportRequest: {
     topic: 'c4f863d8-9c02-4d8d-9e9c-105b7affa372',
     supportStatus: 'b5dadb3c-23b4-44a2-916e-ef4d1c42fbc0',
@@ -107,6 +123,7 @@ export const FIELD = {
     changeRequests: '8b2e7acc-e62b-4423-a4c2-481c5714972d',
     pendingChangeRequests: '2abac164-9366-4907-94d1-ba855af30676',
     supportRequests: '0b5c2fef-1f37-4d69-b501-f171d71b4d83',
+    leads: '0d6a27ac-fc94-4c1b-b80e-2398c414e83e',
   },
   person: {
     seatikoUserId: 'b9306597-3d8c-4d34-9d0b-2becabd1a8e7',
@@ -173,6 +190,23 @@ export const FIELD = {
 } as const;
 
 export const OPTION = {
+  leadStage: {
+    NEW: 'aad2a5e4-c149-48ee-aff4-fd352461ce54',
+    CONTACTED: '6cbe66e5-cb25-470e-a446-4cc1cdd819b9',
+    DEMO: '675bc3e3-8054-4b0c-aaa0-1c49627c21d7',
+    SIGNED: '78d7bc26-5ec4-4202-8d37-86575c4dd84e',
+    LOST: 'ddcaa514-d3ff-4d51-8284-bac736c6c5b3',
+  },
+  placeCategory: {
+    restaurant: '13ed3a54-c3f7-46a9-bebf-c0e12b8f0aca',
+    cafe: 'c86e288a-1ba6-49f9-95b3-d7389022f76b',
+    bar: '32e4e814-79f7-426d-bb7e-1598fea6e0f3',
+    pub: '492dd5df-03ae-4f34-814f-e298f611171c',
+    coffee_shop: '1bc2ad25-a77e-4b6e-ad36-ce7a72ff2059',
+    fast_food: 'ad8dcbaf-3029-40c8-86e4-1522b5c66ace',
+    bakery: '7c814917-a808-42c5-9bd5-e4874f426f7b',
+    ice_cream: '35e064fe-42c4-42d4-973e-394236fe55b6',
+  },
   supportTopic: {
     BOOKING: '8e2b3963-3b56-4f68-9df0-adcd346faf4c',
     COMPLAINT: '88a719b9-9a0b-4d63-a5a2-765142618ac2',
@@ -227,6 +261,7 @@ export const OPTION = {
 } as const;
 
 export const VIEW = {
+  salesFunnel: '42765305-1d6a-4391-bfcc-96f62e50d3c2',
   supportQueue: 'b98390fc-f696-4988-8053-3c4fe7737a34',
   moderationQueue: 'ff5c06b4-ee33-4d11-a065-312efed8758f',
   onboardingKanban: 'e8a5ffe2-98db-41e0-8e3e-4c9e737344d4',
@@ -246,6 +281,7 @@ export const DASHBOARD = {
     bookingsByMonth: '85f08b3b-e040-4ea9-87e2-6cf2a44d5dbd',
     guests30d: 'e7ba79b5-ab0d-4689-8472-8733536b94f0',
     revenue30d: 'c2ead17e-5076-4178-84ee-37ddffbc5ee5',
+    leadsByStage: '17e079ac-9380-4087-87eb-566ecce3edac',
     applicationsByCity: '4d89f949-23ae-4ad8-9546-85ab9d2cc1bb',
   },
 } as const;
@@ -259,6 +295,7 @@ export const NAVIGATION = {
   supportRequests: '110b4dcc-3710-43a4-8456-ab0e2baa30e5',
   changeRequests: '48c6f74a-554c-416d-ba4a-53f802071315',
   venueMonths: '1147d631-73c8-419f-8635-6b93eb4dd20b',
+  leads: '1f0a3bc5-494e-4ab1-ad51-366eea0459ac',
 } as const;
 
 export const ROLE = {

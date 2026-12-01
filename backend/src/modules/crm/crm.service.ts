@@ -457,9 +457,9 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
           payload: {
             name: localizedValue(p.name) || p.id,
             seatikoPlaceId: p.id,
-            placeCategory: p.category,
+            placeCategory: p.category.toUpperCase(),
             cuisine: p.cuisine.join(', '),
-            address: localizedValue(p.address),
+            placeAddress: localizedValue(p.address),
             phones: phoneValue(p.phone),
             website: p.website,
             openingHours: p.openingHours,

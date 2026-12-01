@@ -99,7 +99,7 @@ export const SYNCED_FIELDS: Record<string, Record<string, string>> = {
     placeCategory: 'SELECT',
     leadStage: 'SELECT',
     cuisine: 'TEXT',
-    address: 'TEXT',
+    placeAddress: 'TEXT',
     phones: 'PHONES',
     website: 'TEXT',
     openingHours: 'TEXT',
