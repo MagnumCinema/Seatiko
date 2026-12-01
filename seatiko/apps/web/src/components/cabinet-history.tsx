@@ -468,13 +468,13 @@ export function CabinetHistoryPanel({
         if (entry.source === "profile") {
           // Profile values read like the profile form: languages, the venue format, the city, the point.
           const field = normalizeField(change.field);
-          if (!field) return { label: change.field, before: String(change.before ?? ""), after: String(change.after ?? ""), opaque: false };
-          return {
+          if (field) return {
             label: fieldLabel(field),
             before: formatValue({ field, value: change.before }).value,
             after: formatValue({ field, value: change.after }).value,
             opaque: false,
           };
+          // Not a profile field (the owner of a hand-over): read like a venue change below.
         }
         const opaque = OPAQUE_FIELDS.has(change.field);
         const created = (change.before === null || change.before === undefined) && !isRuleField(change.field);

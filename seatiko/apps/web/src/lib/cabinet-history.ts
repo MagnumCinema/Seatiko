@@ -57,6 +57,10 @@ export const KNOWN_ACTIONS = [
   "SHIFT_REASSIGNED",
   "SHIFT_RESPONDED",
   "RULES_UPDATED",
+  "OWNERSHIP_TRANSFER_OFFERED",
+  "OWNERSHIP_TRANSFER_CANCELLED",
+  "OWNERSHIP_TRANSFER_DECLINED",
+  "OWNERSHIP_TRANSFERRED",
 ] as const;
 export type KnownAction = (typeof KNOWN_ACTIONS)[number];
 
@@ -139,6 +143,11 @@ const ACTION_META: Record<KnownAction, ActionMeta> = {
   SHIFT_REASSIGNED: m("team", "info", "shifts"),
   SHIFT_RESPONDED: m("team", "info", "shifts"),
   RULES_UPDATED: m("rules", "info", "rules"),
+  // Handing the venue over (BACKEND_TASKS №21): its block sits in the profile tab.
+  OWNERSHIP_TRANSFER_OFFERED: m("team", "info", "profile"),
+  OWNERSHIP_TRANSFER_CANCELLED: m("team", "muted", "profile"),
+  OWNERSHIP_TRANSFER_DECLINED: m("team", "warn", "profile"),
+  OWNERSHIP_TRANSFERRED: m("team", "ok", "profile"),
 };
 
 const OTHER_META: ActionMeta = { category: "other", tone: "muted", target: null };
@@ -449,7 +458,7 @@ export function formatChangeValue(field: string, value: unknown, copy: ChangeVal
   if (value === null || value === undefined || value === "") return RULE_FIELDS.has(field) ? copy.byDefault : copy.empty;
   if (typeof value === "boolean") return value ? copy.yes : copy.no;
   if (field === "status") return copy.statuses[String(value)] ?? String(value);
-  if (field === "role") {
+  if (field === "role" || field === "previous_owner_role") {
     const key = String(value);
     return copy.roles[key] ?? (key.startsWith("custom-") ? copy.customRole : key);
   }
