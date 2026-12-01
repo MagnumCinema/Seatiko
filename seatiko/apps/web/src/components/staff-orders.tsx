@@ -56,7 +56,8 @@ export function StaffOrdersTab({
   now: number;
   onAdvance: (order: Order, status: Status) => Promise<void>;
   onCancel: (order: Order) => Promise<void>;
-  onAgeCheck: (order: Order, approved: boolean) => Promise<void>;
+  /** Absent when the person's role may not check IDs (guests.verify_18): a colleague who may does it. */
+  onAgeCheck?: (order: Order, approved: boolean) => Promise<void>;
 }) {
   const o = copy.orders;
   const [filter, setFilter] = useState<OrderFilter>("active");
@@ -142,25 +143,27 @@ export function StaffOrdersTab({
         {ageBlock && (
           <div className="sf-age" role="note">
             <strong>{o.ageTitle}</strong>
-            <p>{o.ageBody}</p>
-            <div className="sf-age-actions">
-              <button
-                type="button"
-                className="btn btn--primary btn--sm"
-                disabled={busy !== null}
-                onClick={() => void run(order.id, () => onAgeCheck(order, true))}
-              >
-                {o.ageApprove}
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm"
-                disabled={busy !== null}
-                onClick={() => setConfirm({ order, kind: "refuse" })}
-              >
-                {o.ageRefuse}
-              </button>
-            </div>
+            <p>{onAgeCheck ? o.ageBody : o.ageNoRight}</p>
+            {onAgeCheck && (
+              <div className="sf-age-actions">
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  disabled={busy !== null}
+                  onClick={() => void run(order.id, () => onAgeCheck(order, true))}
+                >
+                  {o.ageApprove}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  disabled={busy !== null}
+                  onClick={() => setConfirm({ order, kind: "refuse" })}
+                >
+                  {o.ageRefuse}
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -286,7 +289,7 @@ export function StaffOrdersTab({
           if (!confirm) return;
           const { order, kind } = confirm;
           void run(order.id, async () => {
-            if (kind === "refuse") await onAgeCheck(order, false);
+            if (kind === "refuse") await onAgeCheck?.(order, false);
             else await onCancel(order);
             setConfirm(null);
           });

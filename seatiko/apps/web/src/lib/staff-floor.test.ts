@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Order, Reservation, Table, WaiterCall, WaitlistEntry, WorkShift } from "@/lib/api";
 import {
+  allowedTabs,
+  canDo,
   bookingsOfDay,
   callBoard,
   floorCount,
@@ -333,5 +335,23 @@ describe("myShift / shiftVenueIds", () => {
     expect(isStaffTab("orders")).toBe(true);
     expect(isStaffTab("overview")).toBe(false);
     expect(isStaffTab(null)).toBe(false);
+  });
+});
+
+describe("rights (№20)", () => {
+  it("opens every tab to owners and admins", () => {
+    expect(allowedTabs("all")).toEqual(["calls", "orders", "waitlist", "bookings", "shifts"]);
+  });
+
+  it("opens only the tabs a role may use; own shifts always", () => {
+    expect(allowedTabs(new Set(["floor.orders", "venue.menu_stop"]))).toEqual(["orders", "shifts"]);
+    expect(allowedTabs(new Set(["floor.tables", "floor.waitlist", "venue.reservations"]))).toEqual(["waitlist", "bookings", "shifts"]);
+    expect(allowedTabs(new Set())).toEqual(["shifts"]);
+  });
+
+  it("checks any of the wanted rights", () => {
+    expect(canDo(new Set(["venue.reservations"]), "floor.tables", "venue.reservations")).toBe(true);
+    expect(canDo(new Set(["floor.orders"]), "guests.verify_18")).toBe(false);
+    expect(canDo(new Set())).toBe(true);
   });
 });

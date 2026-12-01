@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   fetchTables,
@@ -18,7 +18,7 @@ import {
   type WaitlistEntry,
 } from "@/lib/api";
 import { dayKey, formatClock, formatDateTime } from "@/lib/cabinet-bookings";
-import { newCallIds } from "@/lib/staff-floor";
+import { canDo, newCallIds, type VenueRights } from "@/lib/staff-floor";
 import type { getSiteCopy } from "@/lib/site-copy";
 
 export type StaffCopy = ReturnType<typeof getSiteCopy>["staff"];
@@ -41,7 +41,7 @@ export type StaffFloor = {
   queue: WaitlistEntry[];
   tables: Table[];
   bookings: Reservation[];
-  /** Booking id → guest name (owners only: the staff list has no names yet, backend task №53). */
+  /** Booking id → guest name (with venue.reservations only: the staff list has no names yet, backend task №53). */
   names: Map<string, string>;
   venue: Venue | null;
   /** The last refresh failed: data on screen is from `updatedAt`. */
@@ -59,13 +59,22 @@ const settle = <T,>(promise: Promise<T>): Promise<{ ok: true; value: T } | { ok:
     (error: unknown) => ({ ok: false as const, error }),
   );
 
-const denied = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 404);
+/** Not in the venue's team at all (403 forbidden or 404). A missing right is 403 permission_required: that part is just not shown. */
+const denied = (error: unknown) =>
+  error instanceof ApiError && (error.status === 404 || (error.status === 403 && error.code !== "permission_required"));
 
 /**
  * Live data of one venue for the staff panel: polled every 15 s while the page is visible and
- * at once on return to it. A failed refresh keeps the last data and marks it stale.
+ * at once on return to it. Only what the person's role may see is asked for (BACKEND_TASKS №20).
+ * A failed refresh keeps the last data and marks it stale.
  */
-export function useStaffFloor(venueId: string, withNames: boolean): StaffFloor {
+export function useStaffFloor(venueId: string, rights: VenueRights): StaffFloor {
+  // One key per set of rights, so a new Set with the same rights does not restart polling.
+  const rightsKey = rights === "all" ? "all" : [...rights].sort().join(" ");
+  const allowed: VenueRights = useMemo(
+    () => (rightsKey === "all" ? "all" : new Set(rightsKey.split(" ").filter(Boolean))),
+    [rightsKey],
+  );
   const [state, setState] = useState<FloorState>("loading");
   const [calls, setCalls] = useState<WaiterCall[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -88,31 +97,33 @@ export function useStaffFloor(venueId: string, withNames: boolean): StaffFloor {
     const request = ++requestRef.current;
     const withBookings = pollRef.current++ % BOOKINGS_EVERY === 0;
     setRefreshing(true);
+    const may = (...wanted: string[]) => canDo(allowed, ...wanted);
     const [callsRes, ordersRes, queueRes, tablesRes, bookingsRes, namesRes, venueRes] = await Promise.all([
-      settle(staffListWaiterCalls(venueId)),
-      settle(staffListOrders(venueId)),
-      settle(staffListWaitlist(venueId)),
+      may("floor.calls") ? settle(staffListWaiterCalls(venueId)) : null,
+      may("floor.orders") ? settle(staffListOrders(venueId)) : null,
+      may("floor.waitlist") ? settle(staffListWaitlist(venueId)) : null,
       settle(fetchTables(venueId)),
-      withBookings ? settle(staffListReservations(venueId)) : null,
-      withBookings && withNames ? settle(listRestaurantReservations()) : null,
+      withBookings && may("floor.tables", "venue.reservations") ? settle(staffListReservations(venueId)) : null,
+      withBookings && may("venue.reservations") ? settle(listRestaurantReservations()) : null,
       withBookings ? settle(fetchVenue(venueId)) : null,
     ]);
     if (request !== requestRef.current) return;
     setRefreshing(false);
 
     // The venue gate answers the same for every staff route: 403 (not in the team) or 404.
-    if (!callsRes.ok && denied(callsRes.error)) {
+    const staffRoutes = [callsRes, ordersRes, queueRes, bookingsRes];
+    if (staffRoutes.some((r) => r && !r.ok && denied(r.error))) {
       setState("forbidden");
       return;
     }
-    const core = [callsRes, ordersRes, queueRes, tablesRes];
+    const core = [callsRes, ordersRes, queueRes, tablesRes].filter((r) => r !== null);
     if (core.every((r) => !r.ok)) {
       setStale(true);
       setState((current) => (current === "ready" ? current : "failed"));
       return;
     }
 
-    if (callsRes.ok) {
+    if (callsRes?.ok) {
       const ids = newCallIds(callsRef.current, callsRes.value);
       callsRef.current = callsRes.value;
       setCalls(callsRes.value);
@@ -123,8 +134,8 @@ export function useStaffFloor(venueId: string, withNames: boolean): StaffFloor {
         }, FRESH_MS);
       }
     }
-    if (ordersRes.ok) setOrders(ordersRes.value);
-    if (queueRes.ok) setQueue(queueRes.value);
+    if (ordersRes?.ok) setOrders(ordersRes.value);
+    if (queueRes?.ok) setQueue(queueRes.value);
     if (tablesRes.ok) setTables(tablesRes.value);
     if (bookingsRes?.ok) setBookings(bookingsRes.value);
     if (namesRes?.ok) {
@@ -137,7 +148,7 @@ export function useStaffFloor(venueId: string, withNames: boolean): StaffFloor {
     updatedAtRef.current = at;
     setUpdatedAt(at);
     setState("ready");
-  }, [venueId, withNames]);
+  }, [venueId, allowed]);
 
   useEffect(() => {
     const first = window.setTimeout(() => void load(), 0);

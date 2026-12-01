@@ -346,3 +346,22 @@ export const STAFF_TABS = ["calls", "orders", "waitlist", "bookings", "shifts"] 
 export type StaffTab = (typeof STAFF_TABS)[number];
 export const isStaffTab = (value: string | null | undefined): value is StaffTab =>
   (STAFF_TABS as readonly string[]).includes(value ?? "");
+
+/** What a person may do at a venue (BACKEND_TASKS №20): owners and admins everything, staff their role's rights. */
+export type VenueRights = ReadonlySet<string> | "all";
+
+/** Rights a tab needs (any of them); the person's own shifts need none. */
+export const TAB_RIGHTS: Record<StaffTab, readonly string[]> = {
+  calls: ["floor.calls"],
+  orders: ["floor.orders"],
+  waitlist: ["floor.waitlist"],
+  bookings: ["floor.tables", "venue.reservations"],
+  shifts: [],
+};
+
+/** True when the rights include any of `wanted` (or nothing is wanted). */
+export const canDo = (rights: VenueRights, ...wanted: string[]): boolean =>
+  rights === "all" || wanted.length === 0 || wanted.some((right) => rights.has(right));
+
+/** Tabs the person may open at the venue, in panel order. */
+export const allowedTabs = (rights: VenueRights): StaffTab[] => STAFF_TABS.filter((tab) => canDo(rights, ...TAB_RIGHTS[tab]));

@@ -21,10 +21,10 @@ import { StaffWaitlistTab, type NewWalkIn } from "@/components/staff-waitlist";
 import {
   ApiError,
   fetchMe,
+  fetchMyVenues,
   fetchVenue,
   fetchVenues,
   getToken,
-  listMyApplications,
   listMyStaffShifts,
   pickLocale,
   redirectPathForRole,
@@ -44,9 +44,11 @@ import {
 import { dayKey, formatClock, intlLocale, venueRules, VENUE_TIME_ZONE } from "@/lib/cabinet-bookings";
 import { formatDate } from "@/components/shift-ui";
 import {
+  allowedTabs,
   bookingsOfDay,
   bookingTables,
   callBoard,
+  canDo,
   isStaffTab,
   myShift,
   openOrderCount,
@@ -54,11 +56,10 @@ import {
   orderTables,
   queueBoard,
   sessionTables,
-  shiftVenueIds,
   staffBookings,
-  STAFF_TABS,
   tableNumbers,
   type StaffTab,
+  type VenueRights,
 } from "@/lib/staff-floor";
 import { getSiteCopy } from "@/lib/site-copy";
 import { addDays, shiftSpan, todayInZone } from "@/lib/shift-schedule";
@@ -66,9 +67,17 @@ import { shiftRoleLabel } from "@/lib/venue-roles";
 import "./staff.css";
 
 type PanelRole = "staff" | "restaurant" | "admin";
-type StaffVenue = { id: string; name: LocalizedString | string };
+type StaffVenue = {
+  id: string;
+  name: LocalizedString | string;
+  /** What the person may do here: everything for owners and admins, their role's rights for staff. */
+  rights: VenueRights;
+  /** Staff only: the venue role they hold. */
+  staffRole?: { key: string; name: string };
+};
 
 const PANEL_ROLES: PanelRole[] = ["staff", "restaurant", "admin"];
+const NO_RIGHTS: VenueRights = new Set<string>();
 const VENUE_KEY = "fa_staff_venue";
 const NOTICE_MS = 4_000;
 
@@ -89,25 +98,33 @@ function storeVenue(id: string) {
 }
 
 /**
- * Venues the person can open the panel for. The API has no such list yet (backend task №36):
- * an owner's published venues, an admin's city, and for everyone the venues of their own shifts
- * and the one asked for in `?venue=`. A venue they cannot work answers 403 and says so.
+ * Venues the person can open the panel for (GET /me/venues, BACKEND_TASKS №36): published venues
+ * they own or work at, with their rights there (№20). Admins also get the city's venues and the one
+ * asked for in `?venue=`.
  */
-async function resolveVenues(role: PanelRole, shifts: WorkShift[], requested: string): Promise<StaffVenue[]> {
+async function resolveVenues(requested: string): Promise<StaffVenue[]> {
   const out: StaffVenue[] = [];
   const add = (venue: StaffVenue) => {
     if (venue.id && !out.some((v) => v.id === venue.id)) out.push(venue);
   };
-  if (role === "restaurant") {
-    const apps = await listMyApplications().catch(() => []);
-    for (const app of apps) if (app.venue_id) add({ id: app.venue_id, name: app.name });
-  } else if (role === "admin") {
-    const all = await fetchVenues().catch(() => []);
-    for (const venue of all) add({ id: venue.id, name: venue.name });
+  const mine = await fetchMyVenues();
+  for (const venue of mine.venues) {
+    if (!venue.published) continue;
+    add({
+      id: venue.venue_id,
+      name: venue.name,
+      rights: venue.role === "owner" ? "all" : new Set(venue.permissions),
+      ...(venue.staff_role ? { staffRole: { key: venue.staff_role.key, name: venue.staff_role.name } } : {}),
+    });
   }
-  const extra = [...shiftVenueIds(shifts, Date.now()), requested].filter((id) => id && !out.some((v) => v.id === id));
-  const found = await Promise.all(extra.map((id) => fetchVenue(id).catch(() => null)));
-  for (const venue of found) if (venue) add({ id: venue.id, name: venue.name });
+  if (mine.admin) {
+    const all = await fetchVenues().catch(() => []);
+    for (const venue of all) add({ id: venue.id, name: venue.name, rights: "all" });
+    if (requested && !out.some((v) => v.id === requested)) {
+      const venue = await fetchVenue(requested).catch(() => null);
+      if (venue) add({ id: venue.id, name: venue.name, rights: "all" });
+    }
+  }
   return out;
 }
 
@@ -211,8 +228,7 @@ export default function StaffPage() {
       const params = new URLSearchParams(window.location.search);
       const requested = params.get("venue") ?? "";
       const requestedTab = params.get("tab");
-      const shiftList = await listMyStaffShifts().catch(() => null);
-      const list = await resolveVenues(role, shiftList ?? [], requested);
+      const [shiftList, list] = await Promise.all([listMyStaffShifts().catch(() => null), resolveVenues(requested)]);
       const stored = readStoredVenue();
       const pick = [requested, stored].find((id) => id && list.some((v) => v.id === id)) ?? list[0]?.id ?? "";
       setUser(me);
@@ -322,7 +338,9 @@ function StaffDashboard({
   const bcopy = site.cabinet.bookings;
   const presetNames = site.cabinet.roles.presets as Record<string, string>;
   const role = String(user.role) as PanelRole;
-  const floor = useStaffFloor(venueId, role === "restaurant");
+  const venue = venues.find((v) => v.id === venueId);
+  const rights: VenueRights = venue?.rights ?? NO_RIGHTS;
+  const floor = useStaffFloor(venueId, rights);
   const now = useNow();
   const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
 
@@ -391,16 +409,21 @@ function StaffDashboard({
   };
 
   const hasVenue = Boolean(venueId);
-  const tabs = hasVenue ? STAFF_TABS : (["shifts"] as const);
-  const activeTab: StaffTab = hasVenue ? tab : "shifts";
+  // Only the tabs the person's role allows at this venue (BACKEND_TASKS №20); their own shifts always.
+  const tabs: StaffTab[] = hasVenue ? allowedTabs(rights) : ["shifts"];
+  const activeTab: StaffTab = tabs.includes(tab) ? tab : tabs[0];
+  useEffect(() => {
+    if (activeTab !== tab) onTab(activeTab);
+  }, [activeTab, tab, onTab]);
 
   // The person's shift: running now, else the next one.
   const mine = myShift(shifts, now);
   const roleShift = myShift(shifts, now, venueId);
-  const roleLabel =
-    role === "admin"
+  const roleLabel = venue?.staffRole
+    ? venue.staffRole.name || presetNames[venue.staffRole.key] || copy.roleStaff
+    : role === "admin"
       ? copy.roleAdmin
-      : role === "restaurant"
+      : venue?.rights === "all"
         ? copy.roleOwner
         : roleShift.current || roleShift.next
           ? shiftRoleLabel((roleShift.current ?? roleShift.next)!, presetNames)
@@ -491,9 +514,13 @@ function StaffDashboard({
         onCancel={async (order) => {
           await act(() => staffUpdateOrder(order.id, venueId, "CANCELLED"));
         }}
-        onAgeCheck={async (order, approved) => {
-          await act(() => staffAgeCheckOrder(order.id, approved));
-        }}
+        onAgeCheck={
+          canDo(rights, "guests.verify_18")
+            ? async (order, approved) => {
+                await act(() => staffAgeCheckOrder(order.id, approved));
+              }
+            : undefined
+        }
       />
     );
   } else if (activeTab === "waitlist") {
