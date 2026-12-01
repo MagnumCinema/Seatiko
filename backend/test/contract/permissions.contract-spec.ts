@@ -6,11 +6,21 @@ let venue: Awaited<ReturnType<typeof publishedVenue>>;
 let other: Awaited<ReturnType<typeof publishedVenue>>;
 const t = (s: string) => ({ ru: s, en: s, ro: s });
 const vpath = (p = '') => `/api/v1/restaurant/venues/${venue.venueId}${p}`;
+/** Role keys by name: the test venue has no type, so only waiter and cook are preset. */
+const roleKey: Record<string, string> = { cook: 'cook', waiter: 'waiter' };
+const HOST = ['floor.tables', 'floor.waitlist', 'venue.reservations'];
+const MANAGER = ['floor.orders', 'floor.calls', 'floor.tables', 'floor.waitlist', 'guests.verify_18', 'venue.menu_stop', 'venue.menu_edit', 'venue.floor_edit', 'venue.rules_edit', 'venue.reservations', 'venue.shifts_manage', 'venue.staff_manage', 'venue.roles_manage', 'venue.profile_edit', 'venue.analytics', 'venue.audit'];
+
+async function addRole(name: string, permissions: string[]): Promise<string> {
+  const res = await api('POST', vpath('/roles'), { token: venue.ownerToken, body: { name, permissions } });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body.role.key;
+}
 
 /** A fresh account joined to the venue with a role; returns its token. */
 async function member(role: string): Promise<string> {
   const guest = await newGuest(`perm-${role}`);
-  const res = await api('POST', vpath('/staff/invite'), { token: venue.ownerToken, body: { email: guest.email, role } });
+  const res = await api('POST', vpath('/staff/invite'), { token: venue.ownerToken, body: { email: guest.email, role: roleKey[role] ?? role } });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   return guest.token;
 }
@@ -23,6 +33,8 @@ const denied = (res: { status: number; body: any }) => {
 beforeAll(async () => {
   venue = await publishedVenue();
   other = await publishedVenue();
+  roleKey.host = await addRole('Хостес', HOST);
+  roleKey.manager = await addRole('Менеджер', MANAGER);
 });
 
 describe('venue role permissions (№20)', () => {
@@ -66,8 +78,7 @@ describe('venue role permissions (№20)', () => {
   });
 
   it('a member hands out only what they may do themselves', async () => {
-    const role = (await api('POST', vpath('/roles'), { token: venue.ownerToken, body: { name: 'Старший смены', permissions: ['floor.orders', 'venue.menu_stop', 'venue.staff_manage'] } })).body.role;
-    const lead = await member(role.key);
+    const lead = await member(await addRole('Старший смены', ['floor.orders', 'venue.menu_stop', 'venue.staff_manage']));
 
     const cook = await newGuest('perm-hired');
     const hired = await api('POST', vpath('/staff/invite'), { token: lead, body: { email: cook.email, role: 'cook' } });
@@ -76,8 +87,8 @@ describe('venue role permissions (№20)', () => {
     expect(team.body.staff.map((m: any) => m.id)).toContain(hired.body.staff.id);
 
     const boss = await newGuest('perm-boss');
-    expect(denied(await api('POST', vpath('/staff/invite'), { token: lead, body: { email: boss.email, role: 'manager' } }))).toBe('permission_required');
-    expect(denied(await api('PATCH', vpath(`/staff/${hired.body.staff.id}`), { token: lead, body: { role: 'host' } }))).toBe('permission_required');
+    expect(denied(await api('POST', vpath('/staff/invite'), { token: lead, body: { email: boss.email, role: roleKey.manager } }))).toBe('permission_required');
+    expect(denied(await api('PATCH', vpath(`/staff/${hired.body.staff.id}`), { token: lead, body: { role: roleKey.host } }))).toBe('permission_required');
     expect(denied(await api('POST', vpath('/roles'), { token: lead, body: { name: 'Аналитик' } }))).toBe('permission_required');
   });
 
@@ -108,7 +119,7 @@ describe('GET /me/venues (№36)', () => {
     const host = await member('host');
     const staffed = (await api('GET', '/api/v1/me/venues', { token: host })).body;
     expect(staffed.venues).toHaveLength(1);
-    expect(staffed.venues[0]).toMatchObject({ venue_id: venue.venueId, role: 'staff', published: true, staff_role: { key: 'host' } });
+    expect(staffed.venues[0]).toMatchObject({ venue_id: venue.venueId, role: 'staff', published: true, staff_role: { key: roleKey.host, name: 'Хостес' } });
     expect(staffed.venues[0].permissions).toEqual(expect.arrayContaining(['floor.tables', 'venue.reservations']));
     expect(staffed.venues[0].permissions).not.toContain('venue.menu_edit');
 

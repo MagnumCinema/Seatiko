@@ -39,7 +39,7 @@ const MANAGER = [...LEAD, 'venue.menu_edit', 'venue.floor_edit', 'venue.rules_ed
 
 /** Every preset role: badge colour, whether it appears in the shift planner, default capabilities. */
 export const PRESET_ROLES: Record<string, Omit<RoleSeed, 'key'>> = {
-  waiter: { color: '#3b82f6', inSchedule: true, permissions: [...FLOOR, 'floor.waitlist'] },
+  waiter: { color: '#3b82f6', inSchedule: true, permissions: [...FLOOR, 'floor.waitlist', 'guests.verify_18'] },
   cook: { color: '#f59e0b', inSchedule: true, permissions: ['floor.orders', 'venue.menu_stop'] },
   chef: { color: '#ea580c', inSchedule: true, permissions: ['floor.orders', 'venue.menu_stop', 'venue.menu_edit'] },
   host: { color: '#ec4899', inSchedule: true, permissions: ['floor.tables', 'floor.waitlist', 'venue.reservations'] },

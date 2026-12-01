@@ -1158,6 +1158,34 @@ paths:
                 type: string
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/me/venues:
+    get:
+      operationId: MyVenues
+      summary: My Venues
+      tags:
+        - Accounts
+      description: >-
+        Venues the signed-in user owns or works at (BACKEND_TASKS №36), with what they may do there (№20) — for the
+        site header, the cabinet tabs and the staff panel. `admin` is true for platform admins, who may act at every venue.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [admin, venues]
+                properties:
+                  admin:
+                    type: boolean
+                  venues:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MyVenue'
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/me/venues/{id}/preorder-menu:
     get:
       operationId: MyPreorderMenu
@@ -2478,13 +2506,14 @@ paths:
         The venue journal (BACKEND_TASKS №33), newest first: bookings (created, changed, cancelled, confirmed,
         declined, seated, no-show — by the guest, the venue or the system), floor and table states, menu and stop
         list, team, roles, shifts, booking rules and QR reissues, merged with the application journal (profile,
-        photos, moderation, change requests; source profile). Owners see their venues, admins all.
+        photos, moderation, change requests; source profile). Owners and members whose role has venue.audit see their
+        venues, admins all.
       tags:
         - Restaurant owner
       security:
         - BearerAuth: []
       parameters:
-        - { name: venue_id, in: query, schema: { type: string }, description: A venue or its application id (403 when not the owner's). }
+        - { name: venue_id, in: query, schema: { type: string }, description: "A venue or its application id (403 forbidden when not theirs, permission_required without venue.audit)." }
         - { name: from, in: query, schema: { type: string, format: date }, description: First venue day. }
         - { name: to, in: query, schema: { type: string, format: date }, description: Last venue day. }
         - { name: actor, in: query, schema: { type: string }, description: User id of the author. }
@@ -4710,8 +4739,45 @@ components:
       properties:
         error:
           type: string
+          description: >-
+            Machine-readable code. On venue routes 403 `forbidden` means the user has no standing at the venue,
+            403 `permission_required` that they are a team member whose role does not allow the action (BACKEND_TASKS №20).
         message:
           type: string
+    VenuePermission:
+      type: string
+      description: >-
+        A capability of a venue role (BACKEND_TASKS №20). floor.* and guests.verify_18 open parts of the staff panel,
+        venue.* parts of the owner's cabinet. Owners and admins have all of them.
+      enum: [floor.orders, floor.calls, floor.tables, floor.waitlist, guests.verify_18, venue.menu_stop, venue.menu_edit, venue.floor_edit, venue.rules_edit, venue.reservations, venue.shifts_manage, venue.staff_manage, venue.roles_manage, venue.profile_edit, venue.analytics, venue.audit]
+    MyVenue:
+      type: object
+      required: [venue_id, name, published, role, permissions]
+      properties:
+        venue_id:
+          type: string
+          description: The published venue id, or the application id before publication.
+        application_id:
+          type: string
+          description: Owned venues only.
+        name:
+          $ref: '#/components/schemas/LocalizedString'
+        published:
+          type: boolean
+        role:
+          type: string
+          enum: [owner, staff]
+        staff_role:
+          type: object
+          description: Staff only. The venue role the member holds.
+          properties:
+            key: { type: string }
+            name: { type: string, description: Custom name; empty for an unrenamed preset role (translate by key). }
+            color: { type: string }
+        permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/VenuePermission'
     EventInquiry:
       type: object
       properties:
@@ -5182,9 +5248,11 @@ components:
           type: boolean
         permissions:
           type: array
-          description: Stored for venue-scoped access (phase 2), not enforced yet.
+          description: >-
+            What members with this role may do at the venue (BACKEND_TASKS №20); see VenuePermission. A member may
+            create, change, assign or remove only roles whose permissions they have themselves.
           items:
-            type: string
+            $ref: '#/components/schemas/VenuePermission'
         created_at:
           type: string
           format: date-time
