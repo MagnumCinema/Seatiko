@@ -6,11 +6,14 @@ import { VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import type { ActivityChange } from '../../database/schema/index.js';
 import { type RoleLabel, VenueRolesService } from '../venue-roles/venue-roles.service.js';
-import { addDays, dayDiff, SHIFT_RESPONSES, shiftMinutes, shiftsOverlap, validDate } from './domain/shift-rules.js';
-import { type MemberRow, type ShiftRow, StaffTeamRepository } from './staff-team.repository.js';
+import { addDays, dayDiff, SHIFT_RESPONSES, type ShiftProblem, shiftProblems, validDate } from './domain/shift-rules.js';
+import { type MemberRow, type ShiftRow, StaffTeamRepository, type Tx } from './staff-team.repository.js';
 
-export type ShiftInput = { staff_id?: string; date?: string; start_time?: string; end_time?: string; note?: string };
-export type BatchInput = { staff_ids?: string[]; dates?: string[]; start_time?: string; end_time?: string; note?: string };
+export type ShiftInput = { staff_id?: string; date?: string; start_time?: string; end_time?: string; note?: string; allow_short_rest?: boolean };
+export type ShiftPatch = { date?: string; start_time?: string; end_time?: string; note?: string; allow_short_rest?: boolean };
+/** A shift a batch or copy did not create, and why. */
+export type SkippedShift = { staff_id: string; date: string; reason: ShiftProblem | 'inactive' | 'unknown_staff' };
+export type BatchInput = { staff_ids?: string[]; dates?: string[]; start_time?: string; end_time?: string; note?: string; allow_short_rest?: boolean };
 
 const presentMember = (m: MemberRow, displayName?: string | null) => {
   const name = m.name || (m.userId && displayName) || '';
@@ -195,7 +198,7 @@ export class StaffTeamService {
     await this.roles.checkGrant(standing, m.role);
     await this.roles.checkGrant(standing, key);
     const updated = await this.repo.updateMember(staffId, { role: key });
-    await this.repo.setUpcomingShiftsRole(staffId, key, this.clock.now().toISOString().slice(0, 10));
+    await this.repo.setUpcomingShiftsRole(staffId, key, this.venueToday());
     if (m.role !== key) await this.log(venueId, ownerId, 'STAFF_ROLE_CHANGED', { type: 'staff', id: staffId, label: m.name || m.email }, { changes: [{ field: 'role', before: m.role, after: key }] });
     return presentMember(updated);
   }
@@ -220,8 +223,30 @@ export class StaffTeamService {
     return presentMember(updated);
   }
 
-  private async overlaps(venueId: string, staffId: string, date: string, start: string, end: string, exceptId = '') {
-    return (await this.repo.activeShiftsOn(venueId, staffId, date, exceptId)).some((s) => shiftsOverlap(start, end, s.startTime, s.endTime));
+  /**
+   * Checks a shift of `m` against everything that person holds (all their venues, the day before and
+   * after) and writes it in the same transaction, under a lock on the person (BACKEND_TASKS №30).
+   * Short rest blocks unless allowed; then it comes back as a warning.
+   */
+  private async place(m: MemberRow, c: { date: string; start: string; end: string }, opts: { exceptId?: string; allowShortRest?: boolean }, write: (tx: Tx) => Promise<ShiftRow>) {
+    const p = venueLocalParts(this.clock.now());
+    const nowDay = this.venueToday();
+    return this.repo.personLocked(m.userId || m.email.toLowerCase(), async (tx) => {
+      const ids = await this.repo.personMemberIds(m, tx);
+      const others = validDate(c.date) ? await this.repo.shiftsAround(ids, addDays(c.date, -1), addDays(c.date, 1), opts.exceptId, undefined, tx) : [];
+      const problems = shiftProblems({ date: c.date, startTime: c.start, endTime: c.end }, others, nowDay, p.hour * 60 + p.minute);
+      const blocking = problems.filter((x) => x !== 'short_rest' || !opts.allowShortRest);
+      if (blocking.length) return { problem: blocking[0], warnings: [] as ShiftProblem[] };
+      return { shift: await write(tx), warnings: problems };
+    });
+  }
+
+  /** The single-shift error for a problem. */
+  private refuse(problem: ShiftProblem): never {
+    if (problem === 'invalid_time' || problem === 'zero_length') throw badRequest(problem);
+    if (problem === 'ended') throw conflict('shift_ended');
+    if (problem === 'short_rest') throw conflict('short_rest');
+    throw conflict('conflict', { reason: 'overlap' });
   }
 
   private shiftRow(venueId: string, m: MemberRow, date: string, start: string, end: string, note: string) {
@@ -250,11 +275,35 @@ export class StaffTeamService {
     const date = (input.date ?? '').trim();
     const start = (input.start_time ?? '').trim();
     const end = (input.end_time ?? '').trim();
-    if (!validDate(date) || shiftMinutes(start) === undefined || shiftMinutes(end) === undefined) throw badRequest('bad_request');
-    if (await this.overlaps(venueId, m.id, date, start, end)) throw conflict('conflict');
-    const shift = await this.repo.insertShift(this.shiftRow(venueId, m, date, start, end, input.note ?? ''));
-    await this.log(venueId, ownerId, 'SHIFT_CREATED', { type: 'shift', id: shift.id, label: shiftLabel(shift) });
-    return this.presentOne(shift);
+    const placed = await this.place(m, { date, start, end }, { allowShortRest: input.allow_short_rest }, (tx) => this.repo.insertShift(this.shiftRow(venueId, m, date, start, end, input.note ?? ''), tx));
+    if (!placed.shift) this.refuse(placed.problem);
+    await this.log(venueId, ownerId, 'SHIFT_CREATED', { type: 'shift', id: placed.shift.id, label: shiftLabel(placed.shift) });
+    return { shift: await this.presentOne(placed.shift), warnings: placed.warnings };
+  }
+
+  /** New date, times or note of a shift, checked without itself; it waits for confirmation again (№30). */
+  async updateShift(ownerId: string, id: string, shiftId: string, patch: ShiftPatch) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
+    const s = await this.repo.shift(shiftId);
+    if (!s || s.venueId !== venueId) throw notFound('not_found');
+    const m = await this.repo.member(s.staffId);
+    if (!m) throw conflict('staff_inactive');
+    const next = { date: patch.date?.trim() ?? s.date, start: patch.start_time?.trim() ?? s.startTime, end: patch.end_time?.trim() ?? s.endTime, note: patch.note?.trim() ?? s.note };
+    const timeChanged = next.date !== s.date || next.start !== s.startTime || next.end !== s.endTime;
+    const placed = await this.place(m, next, { exceptId: s.id, allowShortRest: patch.allow_short_rest }, (tx) =>
+      this.repo.updateShift(shiftId, { date: next.date, startTime: next.start, endTime: next.end, note: next.note, ...(timeChanged ? { status: 'PENDING', reason: '' } : {}), updatedAt: this.now() }, tx),
+    );
+    if (!placed.shift) this.refuse(placed.problem);
+    const changes = [
+      ['date', s.date, next.date],
+      ['start_time', s.startTime, next.start],
+      ['end_time', s.endTime, next.end],
+      ['note', s.note, next.note],
+    ]
+      .filter(([, a, b]) => a !== b)
+      .map(([field, before, after]) => ({ field, before, after }));
+    if (changes.length) await this.log(venueId, ownerId, 'SHIFT_UPDATED', { type: 'shift', id: shiftId, label: shiftLabel(placed.shift) }, { changes });
+    return { shift: await this.presentOne(placed.shift), warnings: placed.warnings };
   }
 
   /** Same hours for several people and days; overlapping ones are skipped (409 when all are). */
@@ -262,25 +311,31 @@ export class StaffTeamService {
     const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     const start = (input.start_time ?? '').trim();
     const end = (input.end_time ?? '').trim();
-    if (shiftMinutes(start) === undefined || shiftMinutes(end) === undefined || !input.staff_ids?.length || !input.dates?.length) throw badRequest('bad_request');
+    if (!input.staff_ids?.length || !input.dates?.length) throw badRequest('bad_request');
     const created: ShiftRow[] = [];
-    let skipped = 0;
+    const skipped: SkippedShift[] = [];
     for (const staffId of input.staff_ids) {
       const m = await this.repo.member(staffId.trim());
-      if (!m || m.venueId !== venueId || m.status === 'REVOKED') continue;
+      if (!m || m.venueId !== venueId) {
+        for (const date of input.dates) skipped.push({ staff_id: staffId, date: date.trim(), reason: 'unknown_staff' });
+        continue;
+      }
       for (const raw of input.dates) {
         const date = raw.trim();
-        if (!validDate(date)) continue;
-        if (await this.overlaps(venueId, m.id, date, start, end)) {
-          skipped++;
+        if (m.status === 'REVOKED') {
+          skipped.push({ staff_id: m.id, date, reason: 'inactive' });
           continue;
         }
-        created.push(await this.repo.insertShift(this.shiftRow(venueId, m, date, start, end, input.note ?? '')));
+        const placed = await this.place(m, { date, start, end }, { allowShortRest: input.allow_short_rest }, (tx) => this.repo.insertShift(this.shiftRow(venueId, m, date, start, end, input.note ?? ''), tx));
+        if (placed.shift) created.push(placed.shift);
+        else skipped.push({ staff_id: m.id, date, reason: placed.problem });
       }
     }
-    if (!created.length && skipped) throw conflict('conflict');
-    if (created.length) await this.log(venueId, ownerId, 'SHIFTS_CREATED', { type: 'shift', id: '', label: `${created.length} · ${start}–${end}` }, { note: skipped ? `skipped ${skipped}` : '' });
-    return this.presentShifts(created);
+    // Bad times are the request's fault, not a skip.
+    if (!created.length && skipped.some((x) => x.reason === 'invalid_time' || x.reason === 'zero_length')) throw badRequest(skipped[0].reason);
+    if (!created.length && skipped.length) throw conflict('conflict', { skipped });
+    if (created.length) await this.log(venueId, ownerId, 'SHIFTS_CREATED', { type: 'shift', id: '', label: `${created.length} · ${start}–${end}` }, { note: skipped.length ? `skipped ${skipped.length}` : '' });
+    return { shifts: await this.presentShifts(created), skipped };
   }
 
   /** Copies the 7 days from the source date to the week from the target date (declined shifts left out). */
@@ -288,22 +343,27 @@ export class StaffTeamService {
     const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     if (!validDate(source) || !validDate(target)) throw badRequest('bad_request');
     const created: ShiftRow[] = [];
-    let skipped = 0;
+    const skipped: SkippedShift[] = [];
     for (const s of await this.repo.shiftsOf(venueId)) {
       const diff = dayDiff(source, s.date);
       if (s.status === 'DECLINED' || !validDate(s.date) || diff < 0 || diff > 6) continue;
-      const m = await this.repo.member(s.staffId);
-      if (!m || m.venueId !== venueId || m.status === 'REVOKED') continue;
       const date = addDays(target, diff);
-      if (await this.overlaps(venueId, m.id, date, s.startTime, s.endTime)) {
-        skipped++;
+      const m = await this.repo.member(s.staffId);
+      // Removed people are not copied; deactivated ones and days already over are reported.
+      if (!m || m.venueId !== venueId) continue;
+      if (m.status === 'REVOKED') {
+        skipped.push({ staff_id: m.id, date, reason: 'inactive' });
         continue;
       }
-      created.push(await this.repo.insertShift({ ...this.shiftRow(venueId, m, date, s.startTime, s.endTime, s.note), role: m.role || s.role }));
+      const placed = await this.place(m, { date, start: s.startTime, end: s.endTime }, { allowShortRest: true }, (tx) =>
+        this.repo.insertShift({ ...this.shiftRow(venueId, m, date, s.startTime, s.endTime, s.note), role: m.role || s.role }, tx),
+      );
+      if (placed.shift) created.push(placed.shift);
+      else skipped.push({ staff_id: m.id, date, reason: placed.problem });
     }
-    if (!created.length && skipped) throw conflict('conflict');
-    if (created.length) await this.log(venueId, ownerId, 'SHIFTS_COPIED', { type: 'shift', id: '', label: `${source} → ${target} · ${created.length}` }, { note: skipped ? `skipped ${skipped}` : '' });
-    return { shifts: await this.presentShifts(created), created_count: created.length, skipped_count: skipped };
+    if (!created.length && skipped.length) throw conflict('conflict', { skipped });
+    if (created.length) await this.log(venueId, ownerId, 'SHIFTS_COPIED', { type: 'shift', id: '', label: `${source} → ${target} · ${created.length}` }, { note: skipped.length ? `skipped ${skipped.length}` : '' });
+    return { shifts: await this.presentShifts(created), created_count: created.length, skipped_count: skipped.length, skipped };
   }
 
   /** The owner, admins and the venue's own team see its schedule; ?role=<role key> filters. */
@@ -332,8 +392,11 @@ export class StaffTeamService {
     const m = await this.repo.member(newStaffId);
     if (!m || m.venueId !== venueId || m.id === s.staffId) throw badRequest('bad_request');
     if (m.status === 'REVOKED') throw conflict('staff_inactive');
-    if (await this.overlaps(venueId, m.id, s.date, s.startTime, s.endTime, s.id)) throw conflict('conflict');
-    const updated = await this.repo.updateShift(shiftId, { staffId: m.id, staffName: m.name || m.email, role: m.role || s.role, status: 'PENDING', reason: '', updatedAt: this.now() });
+    const placed = await this.place(m, { date: s.date, start: s.startTime, end: s.endTime }, { exceptId: s.id, allowShortRest: true }, (tx) =>
+      this.repo.updateShift(shiftId, { staffId: m.id, staffName: m.name || m.email, role: m.role || s.role, status: 'PENDING', reason: '', updatedAt: this.now() }, tx),
+    );
+    if (!placed.shift) this.refuse(placed.problem);
+    const updated = placed.shift;
     await this.log(venueId, ownerId, 'SHIFT_REASSIGNED', { type: 'shift', id: shiftId, label: shiftLabel(s) }, { changes: [{ field: 'staff', before: s.staffName, after: updated.staffName }] });
     return this.presentOne(updated);
   }
@@ -357,6 +420,13 @@ export class StaffTeamService {
     const m = await this.repo.member(s.staffId);
     const assigned = Boolean(m && (m.userId === userId || m.email.toLowerCase() === user.email.toLowerCase()));
     if (!assigned) await this.access.requireCapability(userId, s.venueId, 'venue.shifts_manage');
+    // Confirming must not double-book the person with a shift they already confirmed (№30).
+    if (status === 'CONFIRMED' && m) {
+      const ids = await this.repo.personMemberIds(m);
+      const confirmed = await this.repo.shiftsAround(ids, addDays(s.date, -1), addDays(s.date, 1), s.id, ['CONFIRMED']);
+      const clash = shiftProblems({ date: s.date, startTime: s.startTime, endTime: s.endTime }, confirmed, '1970-01-01', 0).includes('overlap');
+      if (clash) throw conflict('conflict', { reason: 'overlap' });
+    }
     const updated = await this.repo.updateShift(shiftId, { status, ...(reason.trim() ? { reason: reason.trim() } : {}), updatedAt: this.now() });
     if (s.status !== status) await this.log(s.venueId, userId, 'SHIFT_RESPONDED', { type: 'shift', id: shiftId, label: shiftLabel(s) }, { changes: [{ field: 'status', before: s.status, after: status }], note: reason.trim() });
     return this.presentOne(updated);

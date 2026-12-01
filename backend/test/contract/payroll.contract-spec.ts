@@ -38,7 +38,7 @@ describe('payroll (№74)', () => {
   });
 
   it('pays worked hours, bonuses and the employer CAS, closes the period and exports it', async () => {
-    const shift = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/shifts`, { token: venue.ownerToken, body: { staff_id: member.id, date: today, start_time: '00:30', end_time: '04:30' } })).body.shift;
+    const shift = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/shifts`, { token: venue.ownerToken, body: { staff_id: member.id, date: today, start_time: '00:30', end_time: '00:00' } })).body.shift;
     expect(shift?.id).toBeTruthy();
     const planned = await api('POST', pay('/shifts/worked-as-planned'), { token: venue.ownerToken, query: { from: today, to: today } });
     expect(planned.body).toEqual({ marked: 0 }); // only days before today are marked as planned

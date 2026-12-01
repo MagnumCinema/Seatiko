@@ -5,13 +5,23 @@ import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorato
 import { StaffTeamService } from './staff-team.service.js';
 
 const inviteBody = z.object({ email: z.string().min(1), name: z.string().optional(), role: z.string().optional() });
-const shiftBody = z.object({ staff_id: z.string().optional(), date: z.string().optional(), start_time: z.string().optional(), end_time: z.string().optional(), note: z.string().optional() });
+const shiftBody = z.object({
+  staff_id: z.string().optional(),
+  date: z.string().optional(),
+  start_time: z.string().optional(),
+  end_time: z.string().optional(),
+  note: z.string().optional(),
+  /** Create even with under 11 h of rest between working days; the answer carries the warning. */
+  allow_short_rest: z.boolean().optional(),
+});
+const shiftPatchBody = shiftBody.omit({ staff_id: true });
 const batchBody = z.object({
   staff_ids: z.array(z.string()).optional(),
   dates: z.array(z.string()).optional(),
   start_time: z.string().optional(),
   end_time: z.string().optional(),
   note: z.string().optional(),
+  allow_short_rest: z.boolean().optional(),
 });
 const copyBody = z.object({ source_start_date: z.string().default(''), target_start_date: z.string().default('') });
 const swapBody = z.object({ new_staff_id: z.string().min(1) });
@@ -82,13 +92,19 @@ export class StaffTeamController {
   }
 
   @Post('shifts')
-  async create(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Body({ schema: shiftBody }) body: z.infer<typeof shiftBody>) {
-    return { shift: await this.team.createShift(user.id, id, body) };
+  create(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Body({ schema: shiftBody }) body: z.infer<typeof shiftBody>) {
+    return this.team.createShift(user.id, id, body);
+  }
+
+  /** Date, times or note in one step (checked without the shift itself); a time change asks for confirmation again. */
+  @Patch('shifts/:shiftId')
+  updateShift(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('shiftId') shiftId: string, @Body({ schema: shiftPatchBody }) body: z.infer<typeof shiftPatchBody>) {
+    return this.team.updateShift(user.id, id, shiftId, body);
   }
 
   @Post('shifts/batch')
-  async batch(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Body({ schema: batchBody }) body: z.infer<typeof batchBody>) {
-    return { shifts: await this.team.batch(user.id, id, body) };
+  batch(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Body({ schema: batchBody }) body: z.infer<typeof batchBody>) {
+    return this.team.batch(user.id, id, body);
   }
 
   @Post('shifts/copy-week')

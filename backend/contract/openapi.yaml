@@ -4996,6 +4996,7 @@ paths:
           $ref: '#/components/responses/APIError'
     post:
       operationId: CreateVenueWorkShift
+      description: "Checked on the server (BACKEND_TASKS №30): strict HH:MM, no zero length (400 zero_length), not already over (409 shift_ended), no overlap with the person's shifts in any venue incl. across midnight (409 conflict, reason overlap), under 11 h of rest between working days needs allow_short_rest (409 short_rest; with it, warnings [short_rest]). A deactivated member: 409 staff_inactive."
       summary: Create Venue Work Shift
       tags:
         - Restaurant owner
@@ -5029,6 +5030,8 @@ paths:
                   type: string
                 note:
                   type: string
+                allow_short_rest:
+                  type: boolean
       responses:
         '201':
           description: Created
@@ -5039,6 +5042,10 @@ paths:
                 properties:
                   shift:
                     type: object
+                  warnings:
+                    type: array
+                    items:
+                      type: string
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/shifts/{shiftId}:
@@ -5070,6 +5077,62 @@ paths:
                 properties:
                   ok:
                     type: boolean
+        default:
+          $ref: '#/components/responses/APIError'
+    patch:
+      operationId: UpdateVenueWorkShift
+      summary: Change a shift's date, times or note
+      description: "One step, checked like a new shift without the shift itself (BACKEND_TASKS №30): strict HH:MM, no zero length (400), not already over (409 shift_ended), no overlap with any shift of the same person in any venue incl. across midnight (409 conflict, reason overlap), under 11 h of rest between working days needs allow_short_rest (409 short_rest). A time change sets the status back to PENDING."
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: shiftId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date:
+                  type: string
+                  format: date
+                start_time:
+                  type: string
+                  example: '10:00'
+                end_time:
+                  type: string
+                  example: '18:00'
+                note:
+                  type: string
+                allow_short_rest:
+                  type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  shift:
+                    type: object
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+                      enum: [short_rest]
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/shifts/batch:
@@ -5124,6 +5187,18 @@ paths:
                     type: array
                     items:
                       type: object
+                  skipped:
+                    type: array
+                    description: What was not created and why (overlap, ended, short_rest, inactive, unknown_staff, invalid_time, zero_length).
+                    items:
+                      type: object
+                      properties:
+                        staff_id:
+                          type: string
+                        date:
+                          type: string
+                        reason:
+                          type: string
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/shifts/copy-week:
