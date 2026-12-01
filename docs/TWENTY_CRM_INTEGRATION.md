@@ -138,3 +138,19 @@ Compose задаёт внутренний адрес CRM `http://twenty-server:3
 6. Перезапустить API и проверить повторный вход и сохранность заявок.
 
 Подробная инструкция и скриншоты: [`../seatiko/README.md`](../seatiko/README.md).
+
+## Что ещё в приложении (TWENTY_PLAN T2–T6)
+
+| В CRM | Откуда | Кто меняет |
+|---|---|---|
+| Показатели ресторана за 30 дней, брони на сегодня и завтра | отчёт кабинета (№45), раз в 10 минут | только Seatiko |
+| «Месяц ресторана» — 12 месяцев на ресторан | тот же отчёт по месяцам | только Seatiko |
+| «Запросы на изменение» и счётчик ждущих на ресторане | `profile_change_requests`, «было → стало» | решение — кнопками |
+| Кнопки на заявке, запросе и брони | функция `seatiko-action` приложения → `POST /api/v1/integrations/twenty/actions` | команда |
+| «Обращения» | форма `/support` на сайте (`support_requests`) | статус — команда, возвращается вебхуком `supportRequest.updated` |
+| «Лиды» | открытые места (`open_places`) | этап — команда; «Подписали» ставит Seatiko, когда место стало партнёром |
+| Заметка «Сводка Seatiko» каждое утро | функция `daily-summary` приложения, 07:00 UTC | — |
+
+**Кнопки** подписывают вызов секретом `TWENTY_ACTIONS_SECRET` (в `.env` Seatiko и в настройках приложения «Seatiko» в Twenty — одно значение). Seatiko выполняет действие от имени админа с email участника CRM; другой email задаётся в `TWENTY_ACTOR_EMAILS` (`crm@email=seatiko@email`, локально `admin@seatiko.localhost=admin@seatiko.local`). Ошибки показываются участнику по-русски.
+
+**Вебхук** Twenty подписан на `person`, `company`, `reservation`, `eventRequest`, `staffShift`, `supportRequest` `.updated`. Правка статуса брони в CRM возвращается к значению Seatiko — бронь меняется только кнопками.
