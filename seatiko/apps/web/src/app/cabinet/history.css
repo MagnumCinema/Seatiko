@@ -234,6 +234,18 @@ html[data-theme="light"] .ch-intro > span { color: #246046; background: color-mi
 /* "Was → became" of a venue change: the old value is quieter. */
 .ch-changes .ch-was { color: var(--site-muted); font-weight: 500; }
 
+/* The added or removed photo. */
+.ch-photo {
+  display: block;
+  width: 96px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid var(--site-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--site-fg) 6%, transparent);
+}
+.ch-photo.is-removed { opacity: .55; filter: grayscale(1); }
+
 /* Changed fields as chips. */
 .ch-fields {
   min-width: 0;

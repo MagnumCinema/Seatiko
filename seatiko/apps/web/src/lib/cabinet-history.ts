@@ -226,8 +226,16 @@ export type HistoryEntry = {
   targetLabel: string;
   /** Profile entries: normalized field keys (see normalizeFields). Photo actions carry none: the title says it. */
   fields: string[];
-  /** Venue entries: what changed, "was → became". */
+  /**
+   * What changed, "was → became": venue entries always, profile entries since BACKEND_TASKS №34
+   * (older ones carry field names only, see `fields`).
+   */
   changes: VenueActivityChange[];
+  /** The added or removed photo (PHOTO_ADDED / PHOTO_REMOVED since №34), "" when unknown. */
+  photoUrl: string;
+  /** The change request a PROFILE_CHANGE_* entry belongs to ("" for older entries: see linkChangeRequests). */
+  changeRequestId: string;
+  source: "venue" | "profile";
   note: string;
 };
 
@@ -246,7 +254,12 @@ export function toHistoryEntry(raw: VenueActivity, ownerId: string, appId: strin
   if (!Number.isFinite(at)) return null;
   const meta = actionMeta(raw.action);
   const profile = raw.source === "profile";
+  const photo = meta.category === "photos";
   const changes = raw.changes ?? [];
+  // Profile entries before №34 list field names with empty values.
+  const valued = changes.some((c) => (c.before ?? null) !== null || (c.after ?? null) !== null);
+  const photoChange = photo ? changes.find((c) => c.field === "photos") : undefined;
+  const photoValue = raw.action === "PHOTO_REMOVED" ? photoChange?.before : photoChange?.after;
   return {
     id: raw.id,
     appId,
@@ -260,8 +273,11 @@ export function toHistoryEntry(raw: VenueActivity, ownerId: string, appId: strin
     actorName: (raw.actor?.name ?? "").trim(),
     // The profile journal names the venue as its target; the feed already shows the venue.
     targetLabel: profile ? "" : (raw.target_label ?? "").trim(),
-    fields: profile && meta.category !== "photos" ? normalizeFields(changes.map((c) => c.field)) : [],
-    changes: profile ? [] : changes,
+    fields: profile && !photo ? normalizeFields(changes.map((c) => c.field)) : [],
+    changes: photo || (profile && !valued) ? [] : changes,
+    photoUrl: typeof photoValue === "string" ? photoValue : "",
+    changeRequestId: raw.change_request_id ?? "",
+    source: profile ? "profile" : "venue",
     note: (raw.note ?? "").trim(),
   };
 }
@@ -277,7 +293,8 @@ export function sortEntries<T extends { at: number; id: string }>(list: T[]): T[
 const REQUEST_MATCH_MS = 5_000;
 
 /**
- * Pairs journal entries with the owner's change requests:
+ * Pairs journal entries with the owner's change requests. Entries since BACKEND_TASKS №34 name their
+ * request (`changeRequestId`); older ones are matched:
  * - PROFILE_CHANGE_REQUESTED ↔ the request of the same venue created within a few seconds;
  * - PROFILE_CHANGE_APPROVED / _REJECTED ↔ the only request of that venue with that outcome
  *   (and, for a rejection, the same note) created before it and not paired yet.
@@ -289,13 +306,21 @@ export function linkChangeRequests(
 ): Map<string, ProfileChangeRequest> {
   const links = new Map<string, ProfileChangeRequest>();
   const used = new Set<string>();
+  const reviewed = new Set<string>();
+  const byId = new Map(requests.map((request) => [request.id, request]));
+  for (const entry of entries) {
+    const request = entry.changeRequestId ? byId.get(entry.changeRequestId) : undefined;
+    if (!request) continue;
+    links.set(entry.id, request);
+    (entry.action === "PROFILE_CHANGE_REQUESTED" ? used : reviewed).add(request.id);
+  }
   const parsed = requests
     .map((request) => ({ request, at: Date.parse(request.created_at) }))
     .filter((row) => Number.isFinite(row.at));
   const chronological = [...entries].sort((a, b) => a.at - b.at);
 
   for (const entry of chronological) {
-    if (entry.action !== "PROFILE_CHANGE_REQUESTED") continue;
+    if (entry.action !== "PROFILE_CHANGE_REQUESTED" || entry.changeRequestId) continue;
     let best: { request: ProfileChangeRequest; gap: number } | null = null;
     for (const row of parsed) {
       if (row.request.application_id !== entry.appId || used.has(row.request.id)) continue;
@@ -308,8 +333,8 @@ export function linkChangeRequests(
     }
   }
 
-  const reviewed = new Set<string>();
   for (const entry of chronological) {
+    if (entry.changeRequestId) continue;
     const status =
       entry.action === "PROFILE_CHANGE_APPROVED" ? "APPROVED" : entry.action === "PROFILE_CHANGE_REJECTED" ? "REJECTED" : null;
     if (!status) continue;

@@ -22,6 +22,7 @@ import {
   formatChangeValue,
   groupEntriesByDay,
   isRuleField,
+  normalizeField,
   OPAQUE_FIELDS,
   linkChangeRequests,
   patchRows,
@@ -447,8 +448,9 @@ export function CabinetHistoryPanel({
     return entries.map((entry) => {
       const title = entry.known ? (copy.actions as Record<string, string>)[entry.action] : copy.otherAction;
       const request = links.get(entry.id);
+      // Entries since №34 carry "was → asked" themselves; older ones show the request's values.
       const requestRows =
-        request && entry.action === "PROFILE_CHANGE_REQUESTED"
+        request && entry.action === "PROFILE_CHANGE_REQUESTED" && !entry.changes.length
           ? patchRows(request.patch).map((row) => ({ label: fieldLabel(row.field), ...formatValue(row) }))
           : [];
       // A review lists which fields its request touched; the values sit on the request itself.
@@ -463,6 +465,17 @@ export function CabinetHistoryPanel({
             : copy.note;
       const venueName = venueTitle(appById.get(entry.appId));
       const changeRows: ChangeRow[] = entry.changes.map((change) => {
+        if (entry.source === "profile") {
+          // Profile values read like the profile form: languages, the venue format, the city, the point.
+          const field = normalizeField(change.field);
+          if (!field) return { label: change.field, before: String(change.before ?? ""), after: String(change.after ?? ""), opaque: false };
+          return {
+            label: fieldLabel(field),
+            before: formatValue({ field, value: change.before }).value,
+            after: formatValue({ field, value: change.after }).value,
+            opaque: false,
+          };
+        }
         const opaque = OPAQUE_FIELDS.has(change.field);
         const created = (change.before === null || change.before === undefined) && !isRuleField(change.field);
         return {
@@ -897,6 +910,20 @@ export function CabinetHistoryPanel({
                           </div>
                         ) : entry.changeRows.length > 0 ? (
                           <div className="ch-request ch-changes">
+                            {entry.request && (
+                              <div className="ch-request-head">
+                                <span>
+                                  {entry.action === "PROFILE_CHANGE_REQUESTED"
+                                    ? copy.requestedLabel
+                                    : fill(copy.requestFrom, { date: formatDay(dayKey(Date.parse(entry.request.created_at)), locale, { weekday: false }) })}
+                                </span>
+                                {entry.action === "PROFILE_CHANGE_REQUESTED" && (copy.requestStatus as Record<string, string>)[entry.request.status] && (
+                                  <span className={`ch-pill status-${entry.request.status.toLowerCase()}`}>
+                                    {(copy.requestStatus as Record<string, string>)[entry.request.status]}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             <dl>
                               {entry.changeRows.map((row) => (
                                 <div key={row.label}>
@@ -935,6 +962,20 @@ export function CabinetHistoryPanel({
                               </ul>
                             </div>
                           )
+                        )}
+
+                        {entry.photoUrl && (
+                          // eslint-disable-next-line @next/next/no-img-element -- venue photos from storage, as in the profile tab
+                          <img
+                            className={`ch-photo${entry.action === "PHOTO_REMOVED" ? " is-removed" : ""}`}
+                            src={entry.photoUrl}
+                            alt=""
+                            loading="lazy"
+                            // A removed photo is gone from storage: hide the broken image.
+                            onError={(event) => {
+                              event.currentTarget.hidden = true;
+                            }}
+                          />
                         )}
 
                         {entry.note && (

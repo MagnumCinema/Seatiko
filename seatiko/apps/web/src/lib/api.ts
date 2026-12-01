@@ -276,6 +276,8 @@ export type VenueActivity = {
   note?: string;
   /** `profile`: the application journal (profile, photos, moderation, change requests). */
   source: "venue" | "profile";
+  /** PROFILE_CHANGE_* entries since BACKEND_TASKS №34: the change request they belong to. */
+  change_request_id?: string;
   created_at: string;
 };
 

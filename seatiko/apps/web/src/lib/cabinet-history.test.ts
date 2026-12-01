@@ -132,6 +132,19 @@ describe("toHistoryEntry", () => {
     expect(entry({ id: "a", action: "PHOTO_ADDED", created_at: "2026-11-26T10:00:00Z", changed_fields: ["photos"] }).fields).toEqual([]);
   });
 
+  it("keeps profile values and the photo since №34", () => {
+    const updated = toHistoryEntry(
+      raw({ id: "p", action: "PROFILE_UPDATED", created_at: "2026-11-26T10:00:00Z", changes: [{ field: "phone", before: "+373 1", after: "+373 2" }] }),
+      OWNER,
+      "app-1",
+    );
+    expect(updated).toMatchObject({ fields: ["phone"], changes: [{ field: "phone", before: "+373 1", after: "+373 2" }], source: "profile" });
+    const added = entry({ id: "ph", action: "PHOTO_ADDED", created_at: "2026-11-26T10:00:00Z", changes: [{ field: "photos", before: null, after: "https://cdn/x.jpg" }] });
+    expect(added).toMatchObject({ photoUrl: "https://cdn/x.jpg", changes: [], fields: [] });
+    const removed = entry({ id: "pr", action: "PHOTO_REMOVED", created_at: "2026-11-26T10:00:00Z", changes: [{ field: "photos", before: "https://cdn/y.jpg", after: null }] });
+    expect(removed.photoUrl).toBe("https://cdn/y.jpg");
+  });
+
   it("skips rows with a broken date", () => {
     expect(toHistoryEntry(raw({ id: "a", action: "PHOTO_ADDED", created_at: "nope" }), OWNER, "app-1")).toBeNull();
   });
@@ -213,6 +226,17 @@ describe("linkChangeRequests", () => {
     const approved = entry({ id: "e2", action: "PROFILE_CHANGE_APPROVED", created_at: "2026-11-25T10:00:00Z", actor_role: "admin" });
     const later = request({ id: "r1", status: "APPROVED", created_at: "2026-11-26T10:00:00Z" });
     expect(linkChangeRequests([approved], [later]).size).toBe(0);
+  });
+
+  it("uses the request id an entry names, whatever the timing (№34)", () => {
+    const asked = entry({ id: "e1", action: "PROFILE_CHANGE_REQUESTED", created_at: "2026-11-24T10:00:00Z", change_request_id: "r2" });
+    const approved = entry({ id: "e2", action: "PROFILE_CHANGE_APPROVED", created_at: "2026-11-25T10:00:00Z", actor_role: "admin", change_request_id: "r2" });
+    // Two approved requests would leave an older entry unpaired; the id settles it.
+    const r1 = request({ id: "r1", status: "APPROVED", created_at: "2026-11-24T10:00:00Z" });
+    const r2 = request({ id: "r2", status: "APPROVED", created_at: "2026-11-24T10:00:30Z" });
+    const links = linkChangeRequests([asked, approved], [r1, r2]);
+    expect(links.get("e1")?.id).toBe("r2");
+    expect(links.get("e2")?.id).toBe("r2");
   });
 
   it("checks the rejection note", () => {
