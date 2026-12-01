@@ -33,6 +33,13 @@ export type Capability = (typeof ROLE_PERMISSIONS)[number];
 
 export type RoleSeed = { key: string; color: string; inSchedule: boolean; permissions: string[] };
 
+/**
+ * «Совладелец / Партнёр» (BACKEND_TASKS №21): a system role every venue has without a row of its own —
+ * every permission, but only the owner (and admins) may hand the venue over.
+ */
+export const CO_OWNER_ROLE = 'co_owner';
+export const CO_OWNER_COLOR = '#b45309';
+
 const FLOOR = ['floor.orders', 'floor.calls', 'floor.tables'];
 const LEAD = [...FLOOR, 'floor.waitlist', 'guests.verify_18', 'venue.menu_stop', 'venue.reservations', 'venue.shifts_manage'];
 const MANAGER = [...LEAD, 'venue.menu_edit', 'venue.floor_edit', 'venue.rules_edit', 'venue.staff_manage', 'venue.roles_manage', 'venue.profile_edit', 'venue.analytics', 'venue.audit'];

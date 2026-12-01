@@ -5,7 +5,7 @@ import { type AuthUser, CurrentUser } from '../../core/auth/auth.decorators.js';
 import { badRequest, forbidden } from '../../core/errors/domain-error.js';
 import type { Database } from '../../database/database.module.js';
 import { applications, staffMembers, users, venueRoles, venues } from '../../database/schema/index.js';
-import { type Capability, PRESET_ROLES, ROLE_PERMISSIONS } from '../venue-roles/domain/role-presets.js';
+import { type Capability, CO_OWNER_ROLE, PRESET_ROLES, ROLE_PERMISSIONS } from '../venue-roles/domain/role-presets.js';
 
 export type { Capability } from '../venue-roles/domain/role-presets.js';
 
@@ -62,6 +62,7 @@ export class VenueAccessService {
 
   /** What a member's role allows at the venue; a role the venue no longer has falls back to a waiter's. */
   private async rolePermissions(venueId: string, roleKey: string): Promise<string[]> {
+    if (roleKey === CO_OWNER_ROLE) return [...ROLE_PERMISSIONS];
     const [role] = await this.db
       .select({ permissions: venueRoles.permissions })
       .from(venueRoles)

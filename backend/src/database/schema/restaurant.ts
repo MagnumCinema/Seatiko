@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { boolean, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
 import { localized, textList, ts, type LocalizedString } from './columns.js';
 import { users } from './users.js';
@@ -91,6 +92,35 @@ export type ApplicationPatch = Partial<{
   /** Change requests only: published photos to take down on approval. */
   remove_photos: string[];
 }>;
+
+/**
+ * Handing a venue over to another account (BACKEND_TASKS №21): offered by the owner (or an admin),
+ * accepted or declined by the recipient. One pending offer per application.
+ */
+export const ownershipTransfers = pgTable(
+  'ownership_transfers',
+  {
+    id: text().primaryKey(),
+    applicationId: text().notNull().references(() => applications.id, { onDelete: 'cascade' }),
+    /** The owner at the time of the offer. */
+    fromUserId: text().notNull(),
+    /** The recipient's account, chosen by email when offering. */
+    toUserId: text().notNull(),
+    toEmail: text().notNull(),
+    /** '' — the previous owner leaves the venue; else the venue role they keep (co_owner, manager…). */
+    keepRole: text().notNull().default(''),
+    /** PENDING | ACCEPTED | DECLINED | CANCELLED */
+    status: text().notNull(),
+    /** The owner or the admin who made the offer. */
+    createdBy: text().notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    decidedAt: ts('decided_at'),
+  },
+  (t) => [
+    index().on(t.toUserId, t.status),
+    uniqueIndex('ownership_transfers_one_pending').on(t.applicationId).where(sql`${t.status} = 'PENDING'`),
+  ],
+);
 
 /** Changes to a published venue profile, applied after admin approval. */
 export const profileChangeRequests = pgTable(

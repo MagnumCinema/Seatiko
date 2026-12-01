@@ -5,6 +5,8 @@ import { Clock, formatDbTime } from '../../core/time/time.js';
 import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import { assertGrantable, permissionsOrFallback, VenueAccessService, type VenueStanding } from '../venue-access/venue-access.service.js';
 import {
+  CO_OWNER_COLOR,
+  CO_OWNER_ROLE,
   cleanPermissions,
   cleanRoleName,
   customRoleKey,
@@ -15,6 +17,7 @@ import {
   missingPresetRoles,
   presetSeed,
   ROLE_COLORS,
+  ROLE_PERMISSIONS,
   type RoleSeed,
   validColor,
 } from './domain/role-presets.js';
@@ -137,6 +140,7 @@ export class VenueRolesService {
   /** 403 permission_required when a member would hand out (or take away) a role that may do more than they may. */
   async checkGrant(standing: VenueStanding, key: string): Promise<void> {
     if (standing.role !== 'staff') return;
+    if (key === CO_OWNER_ROLE) return assertGrantable(standing, ROLE_PERMISSIONS);
     const role = (await this.ensure(standing.venueId)).find((r) => r.key === key);
     assertGrantable(standing, permissionsOrFallback(role?.permissions));
   }
@@ -206,6 +210,7 @@ export class VenueRolesService {
     const roles = await this.ensure(venueId);
     const k = key.trim();
     if (!k) return (roles.find((r) => r.inSchedule) ?? roles[0])?.key ?? 'waiter';
+    if (k.toLowerCase() === CO_OWNER_ROLE) return CO_OWNER_ROLE;
     const role = roles.find((r) => r.key === k) ?? roles.find((r) => r.key.toLowerCase() === k.toLowerCase());
     if (!role) throw badRequest('unknown_role');
     return role.key;
@@ -220,6 +225,7 @@ export class VenueRolesService {
 
   /** Colour of a key without a venue row (preset default or neutral). */
   static fallbackColor(key: string): string {
+    if (key === CO_OWNER_ROLE) return CO_OWNER_COLOR;
     return presetSeed(key)?.color ?? '#64748b';
   }
 }
