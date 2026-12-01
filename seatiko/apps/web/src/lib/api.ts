@@ -1033,6 +1033,55 @@ export async function uploadApplicationPhoto(
   return getApplication(id);
 }
 
+/* —— Ownership (BACKEND_TASKS №21) —— */
+
+export type TransferPerson = { id: string; name: string; email: string };
+
+/** An offer to hand a venue over to another account. */
+export type OwnershipTransfer = {
+  id: string;
+  application_id: string;
+  application_name: LocalizedString;
+  venue_id?: string;
+  /** The owner at the time of the offer. */
+  from: TransferPerson;
+  to: TransferPerson;
+  /** The role the previous owner keeps in the team (co_owner…); "" — they leave. */
+  keep_role: string;
+  status: "PENDING" | "ACCEPTED" | "DECLINED" | "CANCELLED" | string;
+  created_at: string;
+  decided_at?: string;
+};
+
+export async function offerOwnershipTransfer(applicationId: string, email: string, keepRole: string): Promise<OwnershipTransfer> {
+  const data = await apiFetch<{ transfer: OwnershipTransfer }>(`/api/v1/restaurant/applications/${applicationId}/ownership-transfers`, {
+    method: "POST",
+    body: { email, ...(keepRole ? { keep_role: keepRole } : {}) },
+  });
+  return data.transfer;
+}
+
+export async function listOwnershipTransfers(applicationId: string): Promise<OwnershipTransfer[]> {
+  const data = await apiFetch<{ transfers: OwnershipTransfer[] }>(`/api/v1/restaurant/applications/${applicationId}/ownership-transfers`);
+  return data.transfers ?? [];
+}
+
+export async function cancelOwnershipTransfer(applicationId: string, transferId: string): Promise<OwnershipTransfer> {
+  const data = await apiFetch<{ transfer: OwnershipTransfer }>(`/api/v1/restaurant/applications/${applicationId}/ownership-transfers/${transferId}`, { method: "DELETE" });
+  return data.transfer;
+}
+
+/** Offers of venues waiting for the signed-in account. */
+export async function listMyOwnershipTransfers(): Promise<OwnershipTransfer[]> {
+  const data = await apiFetch<{ transfers: OwnershipTransfer[] }>("/api/v1/me/ownership-transfers");
+  return data.transfers ?? [];
+}
+
+export async function answerOwnershipTransfer(transferId: string, answer: "accept" | "decline"): Promise<OwnershipTransfer> {
+  const data = await apiFetch<{ transfer: OwnershipTransfer }>(`/api/v1/me/ownership-transfers/${transferId}/${answer}`, { method: "POST" });
+  return data.transfer;
+}
+
 /** Takes a submitted application back to draft while no moderator has started (BACKEND_TASKS №50). */
 export async function withdrawApplication(id: string): Promise<VenueApplication> {
   const data = await apiFetch<{ application: VenueApplication }>(`/api/v1/restaurant/applications/${id}/withdraw`, { method: "POST" });
@@ -2088,7 +2137,11 @@ export type NotificationKind =
   | "WAITLIST_READY"
   | "WAITLIST_EXPIRED"
   | "TABLE_RELEASE_DUE"
-  | "TABLE_RELEASE_EXTENDED";
+  | "TABLE_RELEASE_EXTENDED"
+  | "OWNERSHIP_TRANSFER_OFFERED"
+  | "OWNERSHIP_TRANSFER_CANCELLED"
+  | "OWNERSHIP_TRANSFER_ACCEPTED"
+  | "OWNERSHIP_TRANSFER_DECLINED";
 
 /** In-app notification (GET /me/notifications, live via /me/notifications/stream). */
 export type AppNotification = {

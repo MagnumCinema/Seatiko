@@ -20,7 +20,14 @@ export const NOTIFICATION_TEXT: Record<string, MessageKey> = {
   WAITLIST_EXPIRED: "notify.waitlist_expired",
   TABLE_RELEASE_DUE: "notify.table_release_due",
   TABLE_RELEASE_EXTENDED: "notify.table_release_extended",
+  OWNERSHIP_TRANSFER_OFFERED: "notify.ownership_offered",
+  OWNERSHIP_TRANSFER_CANCELLED: "notify.ownership_cancelled",
+  OWNERSHIP_TRANSFER_ACCEPTED: "notify.ownership_accepted",
+  OWNERSHIP_TRANSFER_DECLINED: "notify.ownership_declined",
 };
+
+/** To the previous owner: what became of their offer (their cabinet, or the staff panel as a co-owner). */
+const OWNER_ANSWERS = new Set(["OWNERSHIP_TRANSFER_ACCEPTED", "OWNERSHIP_TRANSFER_DECLINED"]);
 
 const STAFF_KINDS = new Set(["PREORDER_CREATED", "PREORDER_UPDATED", "PREORDER_CANCELLED", "RESERVATION_PENDING", "TABLE_RELEASE_DUE"]);
 
@@ -30,6 +37,9 @@ export function notificationTextKey(n: Pick<AppNotification, "kind">): MessageKe
 
 /** Where a click on the notification leads: staff panel / owner cabinet for venue events, else the guest account. */
 export function notificationHref(n: Pick<AppNotification, "kind">, role?: string | null): string {
+  // Offers of a venue are answered in the account, whatever the role (BACKEND_TASKS №21).
+  if (n.kind === "OWNERSHIP_TRANSFER_OFFERED" || n.kind === "OWNERSHIP_TRANSFER_CANCELLED") return "/account#ownership";
+  if (role === "restaurant" && OWNER_ANSWERS.has(n.kind)) return "/cabinet";
   if (role === "staff") return "/staff";
   if (role === "restaurant" && (STAFF_KINDS.has(n.kind) || n.kind === "PREORDER_PREPARING")) return "/cabinet";
   if (role === "admin") return "/admin";

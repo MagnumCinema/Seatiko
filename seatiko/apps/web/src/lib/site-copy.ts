@@ -1313,6 +1313,7 @@ const copy = {
       },
       roles: {
         presets: {
+          co_owner: "Совладелец",
           waiter: "Официант",
           cook: "Повар",
           chef: "Шеф-повар",
@@ -3783,6 +3784,7 @@ const copy = {
       },
       roles: {
         presets: {
+          co_owner: "Co-owner",
           waiter: "Waiter",
           cook: "Cook",
           chef: "Head chef",
@@ -6248,6 +6250,7 @@ const copy = {
       },
       roles: {
         presets: {
+          co_owner: "Coproprietar",
           waiter: "Ospătar",
           cook: "Bucătar",
           chef: "Bucătar-șef",
