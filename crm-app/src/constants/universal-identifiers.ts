@@ -9,11 +9,23 @@ export const POST_INSTALL_UNIVERSAL_IDENTIFIER = 'd5115d5e-0707-4636-bcc6-a225f5
 export const OBJECT = {
   reservation: 'f162236b-678c-47ea-898c-db6300b77388',
   staffShift: '889bc8ea-fcc8-4238-b886-b8b9fc5045ef',
+  changeRequest: '35772115-2973-4eae-8bbc-7e4cecae6b4f',
   venueMonth: 'ba37fba6-65ff-467e-b9c4-97b298010f54',
   eventRequest: 'ff7cb41e-8ad5-48b4-9e6c-6654c43bfd9a',
 } as const;
 
 export const FIELD = {
+  changeRequest: {
+    requestStatus: 'a8dc5660-7a86-4d98-bd7d-46e6ab424d0b',
+    changesText: '71b4ed1f-7fe5-4ecd-b2dc-9bfd9a7a8f76',
+    photosAdded: 'e63f1e3a-5f0c-4ac4-9a39-02d44c8a9010',
+    photosRemoved: '8d3b2d31-1177-45d6-af6e-e64f9f261599',
+    submittedAt: '5210c363-3871-4a7a-8348-21cae0451e32',
+    reviewedAt: 'c84ac8e7-b76c-4ac6-bbe6-b2cfba6c62c8',
+    reviewNote: '4ca7d3e6-f746-408b-a050-402d7a4687f8',
+    seatikoChangeRequestId: 'b41c56aa-987d-43db-9a79-697244a7ee6d',
+    restaurant: 'd6a46146-2002-4b5e-b05e-92df04e650e8',
+  },
   venueMonth: {
     month: 'e528867e-348a-4985-923e-86a2b3fa58ca',
     bookings: 'cf908311-9e36-4fc5-8591-cc8f50ab6ff5',
@@ -77,6 +89,8 @@ export const FIELD = {
     bookingsTomorrow: 'a3f9c4dd-e1ef-4640-a2fc-ccf6bd59313f',
     guestsTomorrow: 'c63bd861-0a5b-48a7-9b3e-e8e6a068c963',
     months: 'e2b8ddcc-cf48-4e04-bd77-6e80353b2d47',
+    changeRequests: '8b2e7acc-e62b-4423-a4c2-481c5714972d',
+    pendingChangeRequests: '2abac164-9366-4907-94d1-ba855af30676',
   },
   person: {
     seatikoUserId: 'b9306597-3d8c-4d34-9d0b-2becabd1a8e7',
@@ -141,6 +155,12 @@ export const FIELD = {
 } as const;
 
 export const OPTION = {
+  changeRequestStatus: {
+    PENDING: '8df2c27a-9f85-4d9a-bfe3-208cdb3af380',
+    APPROVED: '95685ec5-eac3-4db4-b545-4bb0f336d836',
+    REJECTED: '4ad14bfe-7f3b-4b7f-ac7b-d1ac1eddb727',
+    WITHDRAWN: '7373125a-299f-4b17-a749-1ea6783d98f1',
+  },
   restaurantStatus: {
     DRAFT: '0e6ae34d-c9c5-4516-8002-7f932183a965',
     SUBMITTED: '98f6443d-f1ea-4a55-b700-5da3129c09ce',
@@ -177,6 +197,7 @@ export const OPTION = {
 } as const;
 
 export const VIEW = {
+  moderationQueue: 'ff5c06b4-ee33-4d11-a065-312efed8758f',
   onboardingKanban: 'e8a5ffe2-98db-41e0-8e3e-4c9e737344d4',
 } as const;
 
@@ -204,6 +225,7 @@ export const NAVIGATION = {
   reservations: 'c498eb6a-b4ac-4812-bc9d-aa360703ead3',
   staffShifts: '83abde6f-c36b-4415-bf33-ecbf88e9e54c',
   eventRequests: 'fab9350b-b50f-46e3-95dd-7c7192471b3a',
+  changeRequests: '48c6f74a-554c-416d-ba4a-53f802071315',
   venueMonths: '1147d631-73c8-419f-8635-6b93eb4dd20b',
 } as const;
 
@@ -212,4 +234,26 @@ export const ROLE = {
   moderation: '40c7e775-141b-4831-9ecf-546d180d8f3f',
   support: '70f28389-7a9c-4df2-b49d-81a6d4663d4f',
   readOnly: '648471cb-cb90-4670-bd4f-df699ca830ad',
+} as const;
+
+export const VARIABLE = {
+  apiUrl: '325c58b5-ecd5-40d4-8a3c-d9e14c8a0a79',
+  actionsSecret: '40a69806-6137-4749-8098-31920167bd53',
+} as const;
+
+export const ACTION_FUNCTION_UNIVERSAL_IDENTIFIER = '1bfdbc2a-c52d-4f39-af53-2185ecfdac95';
+
+/** Front component and command menu item of each team action (TWENTY_PLAN T3). */
+export const ACTION_UI = {
+  takeApplication: { front: 'cd2242b8-ed59-43ac-9250-d78a6c7941c6', command: '17b566f8-53b0-4d5e-b4ee-639cc1304c69' },
+  approveApplication: { front: '2b4233a5-2876-464d-bd2d-c95d9c23316c', command: '40fecab7-56cc-46ec-9b79-3d22c8545be9' },
+  rejectApplication: { front: '7f18eba0-8aff-4a72-b3e2-dfa74dc4349f', command: '78fcbcff-1221-486c-8718-d2c9533ba287' },
+  publishApplication: { front: '87cace9c-9630-4790-af7c-02db0ab09c44', command: '314e20db-b57c-4352-8c48-e559aa4baef6' },
+  approveChange: { front: '52d53061-2bdb-4b03-b1ad-21a45618b192', command: '3b3b3d67-217f-40de-9132-839b9dc22d8b' },
+  rejectChange: { front: '722d9bd7-e84a-4c11-b9c3-f473a8e4e983', command: '21157a07-e94a-4684-9a40-ee4fe4888244' },
+  confirmBooking: { front: 'cf7e4cf3-c7ea-42ae-87f2-4ea8d7e23f91', command: '892844e7-f73c-4ef1-9717-db2518c32112' },
+  declineBooking: { front: '9370d172-d372-4a03-a03d-0dd4ec74e52b', command: '0f7170b1-5f3f-43d9-ac4c-6dee16eef888' },
+  cancelBooking: { front: '067d9559-ab87-47c8-a373-e44bf3150fce', command: '1c9ae2ce-2247-4a83-91af-1ba0642e5c30' },
+  seatBooking: { front: '059e1a96-ce87-4fe8-9616-157e3bbfb836', command: 'f98e0a09-195a-42b3-981b-1535db0bd062' },
+  noShowBooking: { front: '133a68bb-1c58-462f-8a0d-ef5fc63625b9', command: 'f4a62998-2784-4e4e-91ba-e384b5e90d7d' },
 } as const;

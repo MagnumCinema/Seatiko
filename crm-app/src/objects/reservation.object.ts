@@ -49,6 +49,8 @@ export default defineObject({
         { id: OPTION.bookingStatus.CANCELLED, value: 'CANCELLED', label: 'Отменена', position: 3, color: 'gray' },
         { id: OPTION.bookingStatus.NO_SHOW, value: 'NO_SHOW', label: 'Не пришли', position: 4, color: 'red' },
       ],
+      // Changed with the booking buttons (the booking service), not by editing.
+      isUIEditable: false,
     },
     {
       universalIdentifier: FIELD.reservation.source,
