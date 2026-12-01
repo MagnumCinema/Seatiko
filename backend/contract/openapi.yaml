@@ -3017,10 +3017,90 @@ paths:
                     $ref: '#/components/schemas/VenueApplication'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/applications/{id}/withdraw:
+    post:
+      operationId: WithdrawApplication
+      summary: Withdraw Application
+      description: SUBMITTED → DRAFT while no moderator has started (BACKEND_TASKS №50); journaled as APPLICATION_WITHDRAWN. 409 not_withdrawable otherwise.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  application:
+                    $ref: '#/components/schemas/VenueApplication'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/applications/{id}/change-photos:
+    post:
+      operationId: UploadChangeRequestPhoto
+      summary: Upload Change Request Photo
+      description: >-
+        A photo for a change request of an approved or published venue (BACKEND_TASKS №49): JPEG, PNG or WebP up to
+        5 MB, re-encoded. Nothing is live until a change request with the URL in `add_photos` is approved.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                photo: { type: string, format: binary }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string }
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/applications/{id}/change-requests/{requestId}:
+    delete:
+      operationId: WithdrawProfileChangeRequest
+      summary: Withdraw Profile Change Request
+      description: The owner withdraws a PENDING request (BACKEND_TASKS №19) → WITHDRAWN; its uploaded photos are deleted. 409 not_pending otherwise.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: requestId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  change_request:
+                    $ref: '#/components/schemas/ProfileChangeRequest'
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/restaurant/applications/{id}/change-requests:
     post:
       operationId: SubmitProfileChangeRequest
       summary: Submit Profile Change Request
+      description: For APPROVED (before publication, BACKEND_TASKS №50) and PUBLISHED venues; the same field checks as PATCH, photos as in ApplicationPatch.
       tags:
         - Restaurant owner
       security:
@@ -4629,6 +4709,16 @@ components:
           type: integer
         hours_text:
           type: string
+        add_photos:
+          type: array
+          maxItems: 8
+          description: Change requests only (BACKEND_TASKS №49) — URLs from POST …/change-photos, added on approval.
+          items: { type: string }
+        remove_photos:
+          type: array
+          maxItems: 8
+          description: Change requests only — published photos to take down on approval. The venue keeps 1–8 photos.
+          items: { type: string }
     BookingRulesInput:
       type: object
       properties:
@@ -5114,17 +5204,37 @@ components:
           type: string
         application_id:
           type: string
+        application_name:
+          $ref: '#/components/schemas/LocalizedString'
         owner_user_id:
           type: string
         status:
           type: string
+          enum: [PENDING, APPROVED, REJECTED, WITHDRAWN]
         patch:
           $ref: '#/components/schemas/ApplicationPatch'
+        changes:
+          type: array
+          description: PENDING only — what the request would change now, "current → asked" (photos one per item).
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              before: {}
+              after: {}
         created_at:
           type: string
           format: date-time
+        reviewed_at:
+          type: string
+          format: date-time
+          description: When it was approved, rejected or withdrawn.
+        reviewed_by:
+          type: string
+          description: User id of the moderator (or the owner, for a withdrawal).
         note:
           type: string
+          description: The moderator's comment (approval or rejection).
     Reservation:
       type: object
       properties:
@@ -5603,6 +5713,13 @@ components:
           type: string
           format: date-time
         submitted_at:
+          type: string
+          format: date-time
+        reviewed_at:
+          type: string
+          format: date-time
+          description: The last moderation decision (APPROVED or REJECTED).
+        published_at:
           type: string
           format: date-time
     VenueReview:
