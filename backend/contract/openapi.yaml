@@ -2637,10 +2637,22 @@ paths:
     get:
       operationId: ListRestaurantReservations
       summary: List Restaurant Reservations
+      description: >-
+        Bookings of the venues where the user may handle bookings (owners, members with venue.reservations; all for
+        admins), newest booking time first, with everything the cabinet shows (BACKEND_TASKS №29) and the guest's phone
+        (№23: hidden for deleted accounts and 30 days after the visit). Without `limit` every matching booking comes at once.
       tags:
         - Restaurant owner
       security:
         - BearerAuth: []
+      parameters:
+        - { name: venue_id, in: query, schema: { type: string }, description: "One venue (or its application id); 403 when the user may not handle its bookings." }
+        - { name: from, in: query, schema: { type: string, format: date }, description: First venue day of the booking time. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last venue day (inclusive). }
+        - { name: status, in: query, schema: { type: string }, description: "Comma list: PENDING, CONFIRMED, CHECKED_IN, CANCELLED, NO_SHOW." }
+        - { name: updated_since, in: query, schema: { type: string, format: date-time }, description: Only bookings changed after this instant. }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 } }
+        - { name: cursor, in: query, schema: { type: string }, description: next_cursor of the previous page. }
       responses:
         '200':
           description: OK
@@ -2653,6 +2665,8 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/RestaurantReservation'
+                  next_cursor: { type: string }
+                  timezone: { type: string, description: "The venues' time zone (Europe/Chisinau)." }
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/reservations/{id}/confirm:
@@ -5470,6 +5484,30 @@ components:
     RestaurantReservation:
       type: object
       properties:
+        table_ids:
+          type: array
+          items: { type: string }
+          description: Every table of the booking, the main one first.
+        table_numbers:
+          type: array
+          items: { type: integer }
+        guest_phone:
+          type: string
+          description: The guest's phone (BACKEND_TASKS №23); absent for deleted accounts and 30 days after the visit.
+        duration_min:
+          type: integer
+          description: The booking's length, or the venue's visit length.
+        source:
+          type: string
+        notes:
+          type: string
+        seated_at:
+          type: string
+          format: date-time
+          description: When the guest sat down (QR or seated by staff) — unlike arrival_confirmed_at ("I'm coming").
+        updated_at:
+          type: string
+          format: date-time
         id:
           type: string
         venue_id:
