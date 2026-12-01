@@ -319,6 +319,7 @@ export const ACTION_FUNCTION_UNIVERSAL_IDENTIFIER = '1bfdbc2a-c52d-4f39-af53-218
 
 /** Front component and command menu item of each team action (TWENTY_PLAN T3). */
 export const ACTION_UI = {
+  replySupport: { front: '8a8f24c3-bb79-455f-beda-7c304bbd2b72', command: '19666890-ba55-4832-8e52-f4cdfd90befc' },
   takeApplication: { front: 'cd2242b8-ed59-43ac-9250-d78a6c7941c6', command: '17b566f8-53b0-4d5e-b4ee-639cc1304c69' },
   approveApplication: { front: '2b4233a5-2876-464d-bd2d-c95d9c23316c', command: '40fecab7-56cc-46ec-9b79-3d22c8545be9' },
   rejectApplication: { front: '7f18eba0-8aff-4a72-b3e2-dfa74dc4349f', command: '78fcbcff-1221-486c-8718-d2c9533ba287' },
@@ -333,3 +334,11 @@ export const ACTION_UI = {
 } as const;
 
 export const DAILY_SUMMARY_UNIVERSAL_IDENTIFIER = '4484e6b8-f436-44f9-96be-abce366cf7fc';
+
+/** The team's AI helper and its skills (TWENTY_PLAN T6). */
+export const AI = {
+  agent: 'd0b58a8c-785d-462a-b04c-a39f23b1bba6',
+  restaurantSummary: '20a8c382-0fb1-4841-aa42-c99d65200971',
+  ownerLetter: '71808da1-3d98-4ebf-a080-d4bb851b4f68',
+  supportTriage: 'b798797f-1517-4c17-9e40-4a1c530f0922',
+} as const;

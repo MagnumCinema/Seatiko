@@ -10,11 +10,19 @@ import { useTheme } from 'twenty-ui/theme';
 
 import { type ActionKey, type ActionResponse, errorText, TEAM_ACTIONS } from 'src/actions/team-actions';
 
+const LETTER_NOTE: Record<string, string> = {
+  sent: 'Письмо владельцу отправлено. ',
+  no_mailbox: 'Письмо владельцу не отправлено: подключите Gmail. ',
+  no_address: 'У ресторана нет email — письмо не отправлено. ',
+  failed: 'Письмо владельцу не ушло. ',
+};
+
 /** Sends the action through the app's seatiko-action function; throws the reason in Russian. */
 async function runAction(key: ActionKey, recordId: string, reason = '') {
   const answer = await new RestApiClient().post<ActionResponse>('/s/seatiko/action', { action: TEAM_ACTIONS[key].action, recordId, reason });
   if (!answer.ok) throw new Error(errorText(answer.error));
-  await enqueueSnackbar({ message: `${TEAM_ACTIONS[key].done}. Карточка обновится за несколько секунд.`, variant: 'success' });
+  const letter = answer.email && key !== 'replySupport' ? LETTER_NOTE[answer.email] : '';
+  await enqueueSnackbar({ message: `${TEAM_ACTIONS[key].done}. ${letter}Карточка обновится за несколько секунд.`, variant: answer.email === 'failed' ? 'warning' : 'success' });
 }
 
 /** A button that asks for confirmation, then acts on the selected record. */

@@ -3,6 +3,8 @@ import { defineLogicFunction } from 'twenty-sdk/define';
 import type { LogicFunctionExecutionContext, RoutePayload } from 'twenty-sdk/logic-function';
 
 import type { ActionResponse } from 'src/actions/team-actions';
+import { sendTeamEmail } from 'src/email/send-team-email';
+import { ownerLetter, type OwnerLetter, supportReply } from 'src/email/templates';
 import { ACTION_FUNCTION_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
 
 // Where each kind of action finds the Seatiko id on the CRM record.
@@ -13,6 +15,8 @@ const SOURCE: Record<string, { plural: string; singular: string; key: string }> 
 };
 
 type Body = { action?: string; recordId?: string; reason?: string };
+type Company = { name?: string; restaurantEmails?: { primaryEmail?: string } };
+const LETTERS: ReadonlySet<string> = new Set<OwnerLetter>(['application.approve', 'application.reject', 'application.publish', 'change.approve', 'change.reject']);
 type Envelope = { data?: Record<string, Record<string, unknown> | undefined> };
 
 const hex = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -23,8 +27,33 @@ async function sign(secret: string, timestamp: string, body: string): Promise<st
   return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${timestamp}:${body}`)));
 }
 
+/** The team's answer to a support request, from their Gmail (T4); the request moves to "В работе". */
+async function replyToSupport(recordId: string, answer: string): Promise<ActionResponse> {
+  if (answer.trim().length < 2) return { ok: false, error: 'reason_required' };
+  const rest = new RestApiClient();
+  const { data } = await rest.get<Envelope>(`/rest/supportRequests/${recordId}`);
+  const request = data?.supportRequest as { contactEmail?: { primaryEmail?: string }; message?: string; submittedAt?: string; personId?: string | null; supportStatus?: string } | undefined;
+  if (!request) return { ok: false, error: 'not_found' };
+  const letter = supportReply(answer, { message: request.message ?? '', submittedAt: request.submittedAt });
+  const email = await sendTeamEmail({ to: request.contactEmail?.primaryEmail ?? '', ...letter, ...(request.personId ? { target: { objectNameSingular: 'person', recordId: request.personId } } : {}) });
+  if (email !== 'sent') return { ok: false, error: `email_${email}` };
+  if (request.supportStatus === 'NEW') await rest.patch(`/rest/supportRequests/${recordId}`, { supportStatus: 'IN_PROGRESS' });
+  return { ok: true, email };
+}
+
+/** After a decision the owner gets a letter from the team's Gmail (T6); a missing mailbox is not an error. */
+async function letterToOwner(action: OwnerLetter, source: string, record: Record<string, unknown> | undefined, reason: string) {
+  const rest = new RestApiClient();
+  const companyId = source === 'application' ? String(record?.id ?? '') : String(record?.restaurantId ?? '');
+  if (!companyId) return 'no_address' as const;
+  const company = (await rest.get<Envelope>(`/rest/companies/${companyId}`)).data?.company as Company | undefined;
+  const { subject, text } = ownerLetter(action, company?.name ?? 'заведение', reason);
+  return sendTeamEmail({ to: company?.restaurantEmails?.primaryEmail ?? '', subject, text, target: { objectNameSingular: 'company', recordId: companyId } });
+}
+
 const handler = async (event: RoutePayload, context: LogicFunctionExecutionContext): Promise<ActionResponse> => {
   const { action = '', recordId = '', reason = '' } = (event.body ?? {}) as Body;
+  if (action === 'support.reply') return context.workspaceMemberId ? replyToSupport(recordId, reason) : { ok: false, error: 'member_required' };
   const source = SOURCE[action.split('.')[0]];
   if (!source || !recordId) return { ok: false, error: 'invalid_action' };
   if (!context.workspaceMemberId) return { ok: false, error: 'member_required' };
@@ -53,7 +82,7 @@ const handler = async (event: RoutePayload, context: LogicFunctionExecutionConte
   } catch {
     return { ok: false, error: 'unreachable' };
   }
-  if (res.ok) return { ok: true };
+  if (res.ok) return { ok: true, ...(LETTERS.has(action) ? { email: await letterToOwner(action as OwnerLetter, action.split('.')[0], record.data?.[source.singular], reason) } : {}) };
   const answer = (await res.json().catch(() => ({}))) as { error?: string };
   return { ok: false, error: answer.error ?? `http_${res.status}` };
 };

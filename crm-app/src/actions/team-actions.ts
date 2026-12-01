@@ -12,7 +12,8 @@ export type ActionKey =
   | 'declineBooking'
   | 'cancelBooking'
   | 'seatBooking'
-  | 'noShowBooking';
+  | 'noShowBooking'
+  | 'replySupport';
 
 export type TeamAction = {
   /** The action name Seatiko knows (POST /api/v1/integrations/twenty/actions). */
@@ -37,6 +38,7 @@ export const TEAM_ACTIONS: Record<ActionKey, TeamAction> = {
   cancelBooking: { action: 'reservation.cancel', label: 'Отменить бронь', reason: 'required', question: 'Стол освободится, причину гость прочитает в уведомлении.', done: 'Бронь отменена', danger: true },
   seatBooking: { action: 'reservation.seat', label: 'Гость пришёл', reason: 'none', question: 'Бронь отметится как пришедшая, стол станет занятым.', done: 'Гость отмечен' },
   noShowBooking: { action: 'reservation.no_show', label: 'Гость не пришёл', reason: 'none', question: 'Бронь отметится неявкой, стол освободится.', done: 'Неявка отмечена', danger: true },
+  replySupport: { action: 'support.reply', label: 'Ответить письмом', reason: 'required', question: 'Письмо уйдёт из подключённого Gmail команды на email из обращения, с цитатой обращения. Обращение перейдёт в «В работе».', done: 'Ответ отправлен' },
 };
 
 /** Seatiko's error codes in words the team can act on. */
@@ -54,8 +56,11 @@ const ERRORS: Record<string, string> = {
   member_required: 'Действие должен выполнить участник CRM',
   unreachable: 'Seatiko не отвечает — попробуйте позже',
   too_early: 'Рано: отметить можно ближе к времени брони',
+  email_no_mailbox: 'Подключите Gmail: Settings → Apps preferences → Gmail and Calendar',
+  email_no_address: 'В обращении нет email для ответа',
+  email_failed: 'Gmail не отправил письмо — попробуйте ещё раз',
 };
 
 export const errorText = (code: string) => ERRORS[code] ?? `Seatiko не выполнил действие (${code})`;
 
-export type ActionResponse = { ok: true } | { ok: false; error: string };
+export type ActionResponse = { ok: true; email?: 'sent' | 'no_mailbox' | 'no_address' | 'failed' } | { ok: false; error: string };

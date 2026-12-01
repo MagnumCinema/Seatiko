@@ -1,4 +1,4 @@
-import { defineApplicationRole } from 'twenty-sdk/define';
+import { defineApplicationRole, SystemPermissionFlag } from 'twenty-sdk/define';
 
 import {
   APP_DISPLAY_NAME,
@@ -17,4 +17,6 @@ export default defineApplicationRole({
   },
   canBeAssignedToUsers: false,
   canBeAssignedToApiKeys: false,
+  // Letters to owners and answers to support requests go out through the team's Gmail (T4, T6).
+  permissionFlagUniversalIdentifiers: [SystemPermissionFlag.SEND_EMAIL_TOOL],
 });
