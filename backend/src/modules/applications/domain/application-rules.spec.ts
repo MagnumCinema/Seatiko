@@ -14,6 +14,18 @@ describe('application rules', () => {
     expect(applyPatch(next, { name: t('Oliva') }).changed).toEqual([]);
   });
 
+  it('keeps "was → became" for the journal, with the map point as one change (№34)', () => {
+    const cur = { ...empty, phone: '+373 1', lat: 47.7, lng: 27.9, hoursText: '10–22' };
+    const { changes } = applyPatch(cur, { phone: '+373 2', lat: 47.76, hours_text: '10–23', name: t('Oliva') });
+    expect(changes).toEqual([
+      { field: 'name', before: t(''), after: t('Oliva') },
+      { field: 'phone', before: '+373 1', after: '+373 2' },
+      { field: 'location', before: { lat: 47.7, lng: 27.9 }, after: { lat: 47.76, lng: 27.9 } },
+      { field: 'hours', before: '10–22', after: '10–23' },
+    ]);
+    expect(applyPatch(cur, { phone: '+373 1' }).changes).toEqual([]);
+  });
+
   it('rejects bad email, website, city, coordinates and price', () => {
     const known = (id: string) => id === 'city-chisinau';
     expect(validPatch({ email: 'nope' }, empty, known)).toBe(false);

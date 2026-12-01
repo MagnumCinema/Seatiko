@@ -156,7 +156,7 @@ export async function importGoState(db: Db, state: GoState, opts: ImportOptions 
     })));
     await ins('application_activities', schema.applicationActivities, Object.values(state.activities ?? {}).flat().map((e: any) => ({
       id: e.id, applicationId: e.application_id, actorUserId: e.actor_user_id ?? '', actorRole: e.actor_role || 'system', action: e.action,
-      changedFields: e.changed_fields ?? [], note: e.note ?? '', createdAt: tReq(e.created_at),
+      changedFields: e.changed_fields ?? [], changes: e.changes ?? [], changeRequestId: e.change_request_id ?? '', note: e.note ?? '', createdAt: tReq(e.created_at),
     })));
     await ins('profile_change_requests', schema.profileChangeRequests, values(state.profile_changes).map((p: any) => ({
       id: p.id, applicationId: p.application_id, ownerUserId: p.owner_user_id, status: p.status, patch: p.patch ?? {}, note: p.note ?? '', createdAt: tReq(p.created_at),

@@ -42,6 +42,13 @@ describe('restaurant onboarding → admin publish → cabinet', () => {
     const activity = await api('GET', `/api/v1/restaurant/applications/${appId}/activity`, { token: owner.token });
     expect(activity.status).toBe(200);
     expect(activity.body.activity.length).toBeGreaterThan(0);
+    // №34: "was → became", photo URLs, the author's name, and an empty list is a list.
+    const entry = (action: string) => activity.body.activity.find((e: any) => e.action === action);
+    expect(entry('PROFILE_UPDATED').changes).toEqual(expect.arrayContaining([{ field: 'phone', before: '', after: profile.phone }, { field: 'hours', before: '', after: profile.hours_text }]));
+    expect(entry('PROFILE_UPDATED').actor_name).toEqual(expect.any(String));
+    expect(entry('PHOTO_ADDED').changes).toEqual([{ field: 'photos', before: null, after: expect.any(String) }]);
+    expect(entry('PHOTO_REMOVED').changes).toEqual([{ field: 'photos', before: photo2.body.url, after: null }]);
+    expect(entry('APPLICATION_SUBMITTED').changed_fields).toEqual([]);
 
     const queue = await api('GET', '/api/v1/admin/applications', { token: admin, query: { status: 'SUBMITTED' } });
     expect(queue.body.applications.map((a: any) => a.id)).toContain(appId);
@@ -136,6 +143,12 @@ describe('restaurant onboarding → admin publish → cabinet', () => {
     expect(approved.status).toBe(200);
     expect(approved.body.change_request.status).toBe('APPROVED');
     expect((await api('GET', `/api/v1/venues/${venueId}`)).body.venue.hours_text).toBe('Пн–Вс 11:00–23:00');
+
+    // The journal ties the request and its review to the request itself, with "was → became" (№34).
+    const journal = (await api('GET', '/api/v1/restaurant/activity', { token: owner.token, query: { venue_id: appId, type: 'PROFILE_CHANGE' } })).body.activity;
+    const hours = { field: 'hours', before: profile.hours_text, after: 'Пн–Вс 11:00–23:00' };
+    expect(journal.find((e: any) => e.action === 'PROFILE_CHANGE_REQUESTED')).toMatchObject({ source: 'profile', change_request_id: change.body.change_request.id, changes: [hours] });
+    expect(journal.find((e: any) => e.action === 'PROFILE_CHANGE_APPROVED')).toMatchObject({ change_request_id: change.body.change_request.id, changes: [hours], actor: { role: 'admin' } });
   });
 });
 
