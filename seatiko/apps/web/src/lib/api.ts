@@ -2324,3 +2324,132 @@ export async function listMySupportRequests(): Promise<SupportRequest[]> {
   const data = await apiFetch<{ support_requests: SupportRequest[] }>("/api/v1/me/support");
   return data.support_requests ?? [];
 }
+
+/** Pay and venue finance (BACKEND_TASKS №74): amounts in MDL. A management calculation, not a payslip. */
+export type PayType = "HOURLY" | "PER_SHIFT" | "MONTHLY" | "NONE";
+export type CommissionBasis = "NONE" | "PERSONAL_SALES" | "SHIFT_SALES" | "VENUE_SALES";
+export type PayAdjustmentKind = "BONUS" | "BONUS_REDUCTION" | "ADVANCE" | "DEDUCTION_LEGAL" | "OTHER";
+export type PayRule = {
+  id: string;
+  role?: string;
+  staff_id?: string;
+  pay_type: PayType;
+  rate_mdl: number;
+  commission_basis: CommissionBasis;
+  commission_pct: number;
+  overtime_rate: number;
+  night_bonus: number;
+  holiday_rate: number;
+  valid_from: string;
+};
+export type PayAdjustment = { id: string; staff_id: string; day: string; kind: PayAdjustmentKind; amount_mdl: number; reason: string };
+export type PayWarning = "NO_RULE" | "UNMARKED_SHIFTS" | "BELOW_MIN_WAGE";
+export type PayLine = {
+  staff_id: string;
+  name: string;
+  role: string;
+  pay_type: PayType | null;
+  shifts: number;
+  unmarked_shifts: number;
+  hours: number;
+  base: number;
+  sales_base: number;
+  commission: number;
+  bonus: number;
+  bonus_reduction: number;
+  other: number;
+  gross: number;
+  advance: number;
+  legal_deductions: number;
+  due_before_tax: number;
+  cas_employer?: number;
+  employer_cost?: number;
+  warnings: PayWarning[];
+};
+export type PayrollReport = {
+  period: { from: string; to: string; days: number };
+  lines: PayLine[];
+  summary: { people: number; hours: number; gross: number; cas_employer: number; employer_cost: number; advance: number; due_before_tax: number; unmarked_shifts: number };
+  finance: {
+    revenue: number;
+    revenue_orders: number;
+    revenue_manual: number;
+    orders: number;
+    labor_cost: number;
+    labor_pct: number | null;
+    revenue_per_labor_hour: number | null;
+    avg_check_per_order: number | null;
+    avg_check_per_guest: number | null;
+  };
+  rates: { cas: number; minWageHour: number; minWageMonth: number };
+};
+export type PayPeriod = { id: string; from: string; to: string; status: "DRAFT" | "LOCKED" | "EXPORTED"; locked_at?: string; exported_at?: string; export_count: number };
+export type PayRuleInput = Omit<PayRule, "id" | "overtime_rate" | "night_bonus" | "holiday_rate"> & Partial<Pick<PayRule, "overtime_rate" | "night_bonus" | "holiday_rate">>;
+
+const payPath = (venueId: string, path: string) => `/api/v1/restaurant/venues/${venueId}/payroll${path}`;
+type PayRange = { from: string; to: string };
+
+export async function fetchPayrollReport(venueId: string, range: PayRange): Promise<PayrollReport> {
+  return apiFetch<PayrollReport>(payPath(venueId, "/report"), { query: range });
+}
+export async function listPayRules(venueId: string): Promise<PayRule[]> {
+  return (await apiFetch<{ rules: PayRule[] }>(payPath(venueId, "/rules"))).rules ?? [];
+}
+export async function createPayRule(venueId: string, input: PayRuleInput): Promise<PayRule> {
+  return (await apiFetch<{ rule: PayRule }>(payPath(venueId, "/rules"), { method: "POST", body: input })).rule;
+}
+export async function deletePayRule(venueId: string, ruleId: string): Promise<void> {
+  await apiFetch(payPath(venueId, `/rules/${ruleId}`), { method: "DELETE" });
+}
+export async function listPayAdjustments(venueId: string, range: PayRange): Promise<PayAdjustment[]> {
+  return (await apiFetch<{ adjustments: PayAdjustment[] }>(payPath(venueId, "/adjustments"), { query: range })).adjustments ?? [];
+}
+export async function createPayAdjustment(venueId: string, input: Omit<PayAdjustment, "id">): Promise<PayAdjustment> {
+  return (await apiFetch<{ adjustment: PayAdjustment }>(payPath(venueId, "/adjustments"), { method: "POST", body: input })).adjustment;
+}
+export async function deletePayAdjustment(venueId: string, adjustmentId: string): Promise<void> {
+  await apiFetch(payPath(venueId, `/adjustments/${adjustmentId}`), { method: "DELETE" });
+}
+export async function markShiftsWorkedAsPlanned(venueId: string, range: PayRange): Promise<number> {
+  return (await apiFetch<{ marked: number }>(payPath(venueId, "/shifts/worked-as-planned"), { method: "POST", query: range })).marked;
+}
+export async function listRevenueDays(venueId: string, range: PayRange): Promise<Array<{ day: string; amount_mdl: number; note: string }>> {
+  return (await apiFetch<{ days: Array<{ day: string; amount_mdl: number; note: string }> }>(payPath(venueId, "/revenue"), { query: range })).days ?? [];
+}
+export async function setRevenueDay(venueId: string, day: string, amount: number | null, note = ""): Promise<void> {
+  await apiFetch(payPath(venueId, `/revenue/${day}`), { method: "PUT", body: { amount_mdl: amount, note } });
+}
+export async function listPayPeriods(venueId: string): Promise<PayPeriod[]> {
+  return (await apiFetch<{ periods: PayPeriod[] }>(payPath(venueId, "/periods"))).periods ?? [];
+}
+export async function createPayPeriod(venueId: string, range: PayRange): Promise<PayPeriod> {
+  return (await apiFetch<{ period: PayPeriod }>(payPath(venueId, "/periods"), { method: "POST", query: range })).period;
+}
+export async function lockPayPeriod(venueId: string, periodId: string, action: "lock" | "unlock"): Promise<PayPeriod> {
+  return (await apiFetch<{ period: PayPeriod }>(payPath(venueId, `/periods/${periodId}/${action}`), { method: "POST" })).period;
+}
+/** Downloads the accountant's CSV (accruals or timesheet) of a locked period. */
+export async function downloadPayExport(venueId: string, periodId: string, kind: "accruals" | "timesheet"): Promise<void> {
+  const url = new URL(`${API_URL}${payPath(venueId, `/periods/${periodId}/export`)}`, window.location.origin);
+  url.searchParams.set("kind", kind);
+  const res = await fetch(url.toString(), { headers: { Authorization: `Bearer ${getToken() ?? ""}` }, cache: "no-store" });
+  if (!res.ok) {
+    let code = `http_${res.status}`;
+    try {
+      code = ((await res.json()) as { error?: string }).error ?? code;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, code);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? `seatiko-${kind}.csv`;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+/** A staff member's own lines in closed periods. */
+export async function fetchMyPayslips(venueId: string): Promise<Array<{ period: PayPeriod; line: PayLine }>> {
+  return (await apiFetch<{ payslips: Array<{ period: PayPeriod; line: PayLine }> }>("/api/v1/staff/payroll", { query: { venue_id: venueId } })).payslips ?? [];
+}
