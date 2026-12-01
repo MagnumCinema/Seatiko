@@ -63,6 +63,12 @@ export const SYNCED_FIELDS: Record<string, Record<string, string>> = {
     bookingsTomorrow: 'NUMBER',
     guestsTomorrow: 'NUMBER',
     pendingChangeRequests: 'NUMBER',
+    // Pay module aggregates (BACKEND_TASKS №78), never per person.
+    payrollEnabled: 'BOOLEAN',
+    staffWithPay: 'NUMBER',
+    laborPct30d: 'NUMBER',
+    lastClosedPayPeriod: 'DATE',
+    payrollExports: 'NUMBER',
   },
   task: { seatikoTaskKey: 'TEXT', seatikoApplicationId: 'TEXT', seatikoAutoResolved: 'BOOLEAN' },
   reservation: {

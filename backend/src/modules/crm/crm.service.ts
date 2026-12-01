@@ -16,6 +16,7 @@ import { verifyWebhook } from './domain/webhook-signature.js';
 import { changeText } from './domain/change-text.js';
 import { type CompanyFigures, companyFigures, EMPTY_FIGURES, monthPayload, monthPeriods } from './domain/report-figures.js';
 import { VenueReportsService } from '../venue-overview/venue-overview.js';
+import { PayrollService } from '../payroll/payroll.service.js';
 import { addDays } from '../staff-team/domain/shift-rules.js';
 
 /** Emitted by services after a change the CRM should see; the sync runs shortly after. */
@@ -23,6 +24,7 @@ export const SEATIKO_CHANGED = 'seatiko.changed';
 const MAX_BACKOFF_MS = 5 * 60_000;
 /** Restaurant reports (30 days, 12 months) are recomputed at most this often; syncs in between reuse them. */
 const FIGURES_EVERY_MS = 10 * 60_000;
+type PayFigures = { payrollEnabled: boolean; staffWithPay: number; laborPct30d: number | null; lastClosedPayPeriod: string | null; payrollExports: number };
 
 export type CrmStatus = {
   enabled: boolean;
@@ -81,7 +83,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   private debounce?: NodeJS.Timeout;
   private failures = 0;
   private tasksAt = 0;
-  private figures?: { at: number; byApp: Map<string, CompanyFigures>; months: Array<{ appId: string; key: string; payload: TwentyRecord }> };
+  private figures?: { at: number; byApp: Map<string, CompanyFigures & PayFigures>; months: Array<{ appId: string; key: string; payload: TwentyRecord }> };
   private readonly bootstrapped = new Set<CrmKind>();
   private runFailures: CrmFailure[] = [];
   private readonly state: CrmStatus;
@@ -91,6 +93,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly repo: CrmRepository,
     private readonly clock: Clock,
     private readonly reports: VenueReportsService,
+    private readonly payroll: PayrollService,
     config: ConfigService<Env, true>,
   ) {
     const key = config.get('TWENTY_API_KEY', { infer: true }) ?? '';
@@ -574,7 +577,8 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   private async reportFigures(apps: ApplicationRow[], today: string) {
     const now = this.clock.now().getTime();
     if (this.figures && now - this.figures.at < FIGURES_EVERY_MS) return { ...this.figures, complete: true };
-    const byApp = new Map<string, CompanyFigures>();
+    const byApp = new Map<string, CompanyFigures & PayFigures>();
+    const pay = await this.repo.payrollStats(apps.flatMap((a) => (a.venueId ? [a.venueId] : [])));
     const months: Array<{ appId: string; key: string; payload: TwentyRecord }> = [];
     const periods = monthPeriods(today);
     let complete = true;
@@ -584,7 +588,17 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
         const [last30, near] = await Promise.all([this.reports.build(a.venueId, {}), this.reports.build(a.venueId, { from: today, to: addDays(today, 1) })]);
         const rows = [];
         for (const m of periods) rows.push({ appId: a.id, key: `${a.venueId}:${m.key}`, payload: monthPayload(await this.reports.build(a.venueId, m), m, localizedValue(a.name)) });
-        byApp.set(a.id, companyFigures(last30, near));
+        // Pay aggregates only (BACKEND_TASKS №78): no names or amounts per person leave Seatiko.
+        const stats = pay.get(a.venueId) ?? { rules: 0, lastClosed: null, exports: 0 };
+        const labor = stats.rules ? await this.payroll.computeFor(a.venueId, addDays(today, -29), today) : undefined;
+        byApp.set(a.id, {
+          ...companyFigures(last30, near),
+          payrollEnabled: stats.rules > 0,
+          staffWithPay: labor ? labor.lines.filter((l) => l.pay_type).length : 0,
+          laborPct30d: labor?.finance.labor_pct === null || labor === undefined ? null : Math.round(labor.finance.labor_pct * 1000) / 10,
+          lastClosedPayPeriod: stats.lastClosed,
+          payrollExports: stats.exports,
+        });
         months.push(...rows);
       } catch (error) {
         complete = false;

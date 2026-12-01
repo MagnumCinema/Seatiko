@@ -12,6 +12,8 @@ import {
   eventInquiries,
   menuItems,
   openPlaces,
+  payPeriods,
+  payRules,
   profileChangeRequests,
   supportRequests,
   reservations,
@@ -125,6 +127,24 @@ export class CrmRepository {
       .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, eq(users.role, 'admin'), isNull(users.deletedAt)))
       .limit(1);
     return row?.id;
+  }
+
+  /** Whether venues use pay (BACKEND_TASKS №78): rules, the last closed period and exports — no amounts or names. */
+  async payrollStats(venueIds: string[]): Promise<Map<string, { rules: number; lastClosed: string | null; exports: number }>> {
+    const out = new Map<string, { rules: number; lastClosed: string | null; exports: number }>();
+    if (!venueIds.length) return out;
+    const [rules, periods] = await Promise.all([
+      this.db.select({ venueId: payRules.venueId, n: sql<number>`count(*)::int` }).from(payRules).where(inArray(payRules.venueId, venueIds)).groupBy(payRules.venueId),
+      this.db
+        .select({ venueId: payPeriods.venueId, last: sql<string | null>`max(${payPeriods.toDay}) filter (where ${payPeriods.status} <> 'DRAFT')`, exports: sql<number>`coalesce(sum(${payPeriods.exportCount}), 0)::int` })
+        .from(payPeriods)
+        .where(inArray(payPeriods.venueId, venueIds))
+        .groupBy(payPeriods.venueId),
+    ]);
+    for (const id of venueIds) out.set(id, { rules: 0, lastClosed: null, exports: 0 });
+    for (const r of rules) out.get(r.venueId)!.rules = r.n;
+    for (const p of periods) Object.assign(out.get(p.venueId)!, { lastClosed: p.last, exports: p.exports });
+    return out;
   }
 
   /** Open places (OSM / Overture): the sales team's leads (TWENTY_PLAN T5). */

@@ -1,0 +1,15 @@
+import { defineField, FieldType, STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS } from 'twenty-sdk/define';
+
+import { FIELD } from 'src/constants/universal-identifiers';
+
+// Pay module aggregate (BACKEND_TASKS №78): no names or amounts per person reach the CRM.
+export default defineField({
+  objectUniversalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.company.universalIdentifier,
+  universalIdentifier: FIELD.company.payrollExports,
+  type: FieldType.NUMBER,
+  name: 'payrollExports',
+  label: 'Выгрузок бухгалтеру',
+  icon: 'IconFileExport',
+  isUIEditable: false,
+  isAuditLogged: false,
+});

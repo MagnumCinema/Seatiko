@@ -208,9 +208,12 @@ export const staffMembers = pgTable(
     /** INVITED | ACTIVE | REVOKED */
     status: text().notNull(),
     onShift: boolean().notNull().default(false),
+    /** The person's work phone for the team list (BACKEND_TASKS №44). */
+    phone: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
-  (t) => [index().on(t.venueId), index().on(t.userId)],
+  // One membership per e-mail in a venue (BACKEND_TASKS №44).
+  (t) => [index().on(t.venueId), index().on(t.userId), uniqueIndex('staff_members_venue_email_idx').on(t.venueId, sql`lower(${t.email})`)],
 );
 
 /** Scheduled work shifts: venue-local date (YYYY-MM-DD) and HH:MM times. */

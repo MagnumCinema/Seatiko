@@ -124,6 +124,11 @@ export const FIELD = {
     pendingChangeRequests: '2abac164-9366-4907-94d1-ba855af30676',
     supportRequests: '0b5c2fef-1f37-4d69-b501-f171d71b4d83',
     leads: '0d6a27ac-fc94-4c1b-b80e-2398c414e83e',
+    payrollEnabled: '589f0f02-70e2-420b-b9c6-6f26405e653f',
+    staffWithPay: '2cc4fb94-cf05-4f51-8502-eaec5f62cf47',
+    laborPct30d: 'ef0d6af1-742d-4353-b944-896d5dd87bfa',
+    lastClosedPayPeriod: 'f86fb204-4755-4e6d-90ea-b10374b579ca',
+    payrollExports: 'fce6b39b-2fa2-40cd-a3df-58a1f5c5a0ea',
   },
   person: {
     seatikoUserId: 'b9306597-3d8c-4d34-9d0b-2becabd1a8e7',
