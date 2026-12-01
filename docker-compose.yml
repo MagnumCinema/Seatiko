@@ -173,12 +173,24 @@ services:
       - twenty-server-data:/app/packages/twenty-server/.local-storage
     expose:
       - "3000"
+    # Google accepts plain-http OAuth redirects only on "localhost": its answer (Gmail / Calendar
+    # connection) comes here; the CRM itself stays on crm.localhost.
+    ports:
+      - "127.0.0.1:3020:3000"
     environment:
       NODE_PORT: 3000
       PG_DATABASE_URL: postgres://${PG_DATABASE_USER:-postgres}:${PG_DATABASE_PASSWORD}@${PG_DATABASE_HOST:-twenty-db}:${PG_DATABASE_PORT:-5432}/${PG_DATABASE_NAME:-default}
       SERVER_URL: ${SERVER_URL:-http://crm.localhost}
       # Twenty app functions (crm-app/) call the API from inside the stack, where crm.localhost is not reachable.
       SERVER_INTERNAL_URL: ${TWENTY_SERVER_INTERNAL_URL:-http://twenty-server:3000}
+      # Gmail and Google Calendar in the CRM (TWENTY_PLAN T6): an OAuth client of the team's Google
+      # Cloud project; off until TWENTY_GOOGLE_CLIENT_ID / _SECRET are in .env and TWENTY_GMAIL_ENABLED=true.
+      AUTH_GOOGLE_CLIENT_ID: ${TWENTY_GOOGLE_CLIENT_ID:-}
+      AUTH_GOOGLE_CLIENT_SECRET: ${TWENTY_GOOGLE_CLIENT_SECRET:-}
+      AUTH_GOOGLE_CALLBACK_URL: ${TWENTY_GOOGLE_CALLBACK_BASE:-http://localhost:3020}/auth/google/redirect
+      AUTH_GOOGLE_APIS_CALLBACK_URL: ${TWENTY_GOOGLE_CALLBACK_BASE:-http://localhost:3020}/auth/google-apis/get-access-token
+      MESSAGING_PROVIDER_GMAIL_ENABLED: ${TWENTY_GMAIL_ENABLED:-false}
+      CALENDAR_PROVIDER_GOOGLE_ENABLED: ${TWENTY_GMAIL_ENABLED:-false}
       REDIS_URL: ${REDIS_URL:-redis://twenty-redis:6379}
       DISABLE_DB_MIGRATIONS: ${DISABLE_DB_MIGRATIONS:-}
       DISABLE_CRON_JOBS_REGISTRATION: ${DISABLE_CRON_JOBS_REGISTRATION:-}
@@ -242,6 +254,14 @@ services:
       SERVER_URL: ${SERVER_URL:-http://crm.localhost}
       # Twenty app functions (crm-app/) call the API from inside the stack, where crm.localhost is not reachable.
       SERVER_INTERNAL_URL: ${TWENTY_SERVER_INTERNAL_URL:-http://twenty-server:3000}
+      # Gmail and Google Calendar in the CRM (TWENTY_PLAN T6): an OAuth client of the team's Google
+      # Cloud project; off until TWENTY_GOOGLE_CLIENT_ID / _SECRET are in .env and TWENTY_GMAIL_ENABLED=true.
+      AUTH_GOOGLE_CLIENT_ID: ${TWENTY_GOOGLE_CLIENT_ID:-}
+      AUTH_GOOGLE_CLIENT_SECRET: ${TWENTY_GOOGLE_CLIENT_SECRET:-}
+      AUTH_GOOGLE_CALLBACK_URL: ${TWENTY_GOOGLE_CALLBACK_BASE:-http://localhost:3020}/auth/google/redirect
+      AUTH_GOOGLE_APIS_CALLBACK_URL: ${TWENTY_GOOGLE_CALLBACK_BASE:-http://localhost:3020}/auth/google-apis/get-access-token
+      MESSAGING_PROVIDER_GMAIL_ENABLED: ${TWENTY_GMAIL_ENABLED:-false}
+      CALENDAR_PROVIDER_GOOGLE_ENABLED: ${TWENTY_GMAIL_ENABLED:-false}
       REDIS_URL: ${REDIS_URL:-redis://twenty-redis:6379}
       DISABLE_DB_MIGRATIONS: "true"
       DISABLE_CRON_JOBS_REGISTRATION: "true"
