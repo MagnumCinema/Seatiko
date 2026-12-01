@@ -229,6 +229,11 @@ export const workShifts = pgTable(
     status: text().notNull(),
     note: text().notNull().default(''),
     reason: text().notNull().default(''),
+    /** Actual HH:MM the person worked, set by a manager (BACKEND_TASKS №74) until clock-in exists (№75). */
+    workedStart: text(),
+    workedEnd: text(),
+    workedAt: ts('worked_at'),
+    workedBy: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },

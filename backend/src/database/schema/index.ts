@@ -7,3 +7,4 @@ export * from './restaurant.js';
 export * from './open-places.js';
 export * from './crm.js';
 export * from './support.js';
+export * from './payroll.js';

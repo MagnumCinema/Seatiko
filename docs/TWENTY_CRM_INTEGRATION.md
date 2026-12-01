@@ -154,3 +154,11 @@ Compose задаёт внутренний адрес CRM `http://twenty-server:3
 **Кнопки** подписывают вызов секретом `TWENTY_ACTIONS_SECRET` (в `.env` Seatiko и в настройках приложения «Seatiko» в Twenty — одно значение). Seatiko выполняет действие от имени админа с email участника CRM; другой email задаётся в `TWENTY_ACTOR_EMAILS` (`crm@email=seatiko@email`, локально `admin@seatiko.localhost=admin@seatiko.local`). Ошибки показываются участнику по-русски.
 
 **Вебхук** Twenty подписан на `person`, `company`, `reservation`, `eventRequest`, `staffShift`, `supportRequest` `.updated`. Правка статуса брони в CRM возвращается к значению Seatiko — бронь меняется только кнопками.
+
+## Gmail и Google Calendar (T6)
+
+- OAuth-клиент «Twenty CRM (local)» в проекте Google Cloud `seatiko-crm` (аккаунт команды), включены Gmail API, Google Calendar API, People API; экран согласия External, режим Testing — подключаться могут только тестовые пользователи (сейчас vanpis256@gmail.com).
+- `.env`: `TWENTY_GOOGLE_CLIENT_ID`, `TWENTY_GOOGLE_CLIENT_SECRET`, `TWENTY_GMAIL_ENABLED=true`. Compose передаёт их серверу и воркеру Twenty.
+- Google принимает http-адрес возврата только на `localhost`, поэтому ответ Google приходит на `http://localhost:3020` (порт сервера Twenty, проброшен на 127.0.0.1), а сам CRM остаётся на `crm.localhost`. В проде — `TWENTY_GOOGLE_CALLBACK_BASE=https://crm.<домен>` и тот же адрес в redirect URIs клиента.
+- Подключение ящика: в CRM **Settings → Apps preferences → Gmail and Calendar → Connect with Google**. Видимость для команды — «только участники и время» (письма) и «только дата и участники» (встречи); меняется там же.
+- Для прода приложение Google нужно отправить на проверку (Verification Center), иначе подключаются только тестовые пользователи и токены живут 7 дней.

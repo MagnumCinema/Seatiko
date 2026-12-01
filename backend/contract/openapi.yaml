@@ -1217,6 +1217,554 @@ paths:
                 type: string
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/rules:
+    get:
+      operationId: PayrollRules
+      summary: Pay rules
+      tags: [Payroll]
+      description: "Pay rules of the venue (newest first) and the legal minimum multipliers. venue.finance."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+    post:
+      operationId: CreatePayRule
+      summary: Add a pay rule
+      tags: [Payroll]
+      description: "A rule for a role or one person (overrides the role) from a date. HOURLY | PER_SHIFT | MONTHLY | NONE, commission on PERSONAL_SALES | SHIFT_SALES | VENUE_SALES. Overtime ×1.5, night +0.5 and holiday ×2 may be raised, not lowered (400 below_legal_minimum)."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pay_type, rate_mdl]
+              properties:
+                role: {type: string}
+                staff_id: {type: string}
+                pay_type: {type: string, enum: [HOURLY, PER_SHIFT, MONTHLY, NONE]}
+                rate_mdl: {type: number}
+                commission_basis: {type: string, enum: [NONE, PERSONAL_SALES, SHIFT_SALES, VENUE_SALES]}
+                commission_pct: {type: number}
+                overtime_rate: {type: number, minimum: 1.5}
+                night_bonus: {type: number, minimum: 0.5}
+                holiday_rate: {type: number, minimum: 2}
+                valid_from: {type: string, format: date}
+      responses:
+        '201':
+          description: "Created."
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/rules/{ruleId}:
+    delete:
+      operationId: DeletePayRule
+      summary: Delete a pay rule
+      tags: [Payroll]
+      description: "venue.finance."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: "Done."
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/adjustments:
+    get:
+      operationId: PayAdjustments
+      summary: Pay adjustments
+      tags: [Payroll]
+      description: "Adjustments of the period (this month by default). venue.finance."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+    post:
+      operationId: CreatePayAdjustment
+      summary: Add a pay adjustment
+      tags: [Payroll]
+      description: "BONUS | BONUS_REDUCTION | ADVANCE | DEDUCTION_LEGAL | OTHER with a reason. There is no fine (Labour Code art. 206). 409 period_closed on a closed period."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [staff_id, day, kind, amount_mdl, reason]
+              properties:
+                staff_id: {type: string}
+                day: {type: string, format: date}
+                kind: {type: string, enum: [BONUS, BONUS_REDUCTION, ADVANCE, DEDUCTION_LEGAL, OTHER]}
+                amount_mdl: {type: number}
+                reason: {type: string, minLength: 3, maxLength: 300}
+      responses:
+        '201':
+          description: "Created."
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/adjustments/{adjustmentId}:
+    delete:
+      operationId: DeletePayAdjustment
+      summary: Delete a pay adjustment
+      tags: [Payroll]
+      description: "Not in a closed period."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: adjustmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: "Done."
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/shifts/{shiftId}/worked:
+    put:
+      operationId: MarkShiftWorked
+      summary: Mark a shift worked
+      tags: [Payroll]
+      description: "Actual HH:MM (the planned times by default); not in the future, not declined, not in a closed period. venue.finance or venue.shifts_manage."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: shiftId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                start: {type: string, example: '10:00'}
+                end: {type: string, example: '18:30'}
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+    delete:
+      operationId: ClearShiftWorked
+      summary: Clear a worked mark
+      tags: [Payroll]
+      description: "venue.finance or venue.shifts_manage."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: shiftId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: "Done."
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/shifts/worked-as-planned:
+    post:
+      operationId: MarkShiftsWorkedAsPlanned
+      summary: Mark past shifts worked as planned
+      tags: [Payroll]
+      description: "Past, not declined, unmarked shifts of the period. Returns how many were marked."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/revenue:
+    get:
+      operationId: VenueRevenueDays
+      summary: Sales entered by hand
+      tags: [Payroll]
+      description: "Days of the period with sales from another POS."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/revenue/{day}:
+    put:
+      operationId: SetVenueRevenueDay
+      summary: Enter a day of sales
+      tags: [Payroll]
+      description: "A day sold through another POS; amount_mdl null clears it."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: day
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_mdl]
+              properties:
+                amount_mdl: {type: number, nullable: true}
+                note: {type: string}
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/report:
+    get:
+      operationId: PayrollReport
+      summary: Accruals, timesheet and finance
+      tags: [Payroll]
+      description: "Live for venue days from–to (≤93, this month by default): per person shifts, hours, base, commission, adjustments, gross, CAS 24% and employer cost; warnings NO_RULE, UNMARKED_SHIFTS, BELOW_MIN_WAGE; venue revenue, labor cost and %, revenue per labor hour, average check. A management calculation, not a payslip."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/periods:
+    get:
+      operationId: PayPeriods
+      summary: Pay periods
+      tags: [Payroll]
+      description: "DRAFT | LOCKED | EXPORTED."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+    post:
+      operationId: CreatePayPeriod
+      summary: Open a pay period
+      tags: [Payroll]
+      description: "409 period_overlaps."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '201':
+          description: "Created."
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/periods/{periodId}:
+    get:
+      operationId: PayPeriod
+      summary: A pay period with its report
+      tags: [Payroll]
+      description: "Live while DRAFT; the locked report afterwards."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: periodId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/periods/{periodId}/lock:
+    post:
+      operationId: LockPayPeriod
+      summary: Lock a pay period
+      tags: [Payroll]
+      description: "Keeps the report as it is; the period’s days can no longer change."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: periodId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/periods/{periodId}/unlock:
+    post:
+      operationId: UnlockPayPeriod
+      summary: Reopen a pay period
+      tags: [Payroll]
+      description: "Only a LOCKED one not yet exported (409 period_exported)."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: periodId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/payroll/periods/{periodId}/export:
+    get:
+      operationId: ExportPayPeriod
+      summary: File for the accountant
+      tags: [Payroll]
+      description: "CSV for Excel (UTF-8 BOM, \";\", \",\" decimals): kind=accruals (per person) or timesheet (hours per day). Marks the period EXPORTED."
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: periodId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [accruals, timesheet]
+      responses:
+        '200':
+          description: "OK"
+          content:
+            text/csv:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/payroll:
+    get:
+      operationId: MyPayslips
+      summary: My pay sheet
+      tags: [Payroll]
+      description: "The signed-in staff member's lines in the venue's closed periods, without the employer's costs."
+      parameters:
+        - name: venue_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/payroll/tax-rates:
+    get:
+      operationId: PayrollTaxRates
+      summary: Tax rates and minimum wage
+      tags: [Payroll]
+      description: "CAS, CNAM, income tax, personal exemption and minimum wage with the date each applies from."
+      responses:
+        '200':
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/support:
     post:
       operationId: CreateSupportRequest

@@ -300,13 +300,15 @@ export class FloorService {
   }
 
   /** Kitchen / floor status change; 18+ preorder lines must be checked before serving or payment. */
-  async setOrderStatus(id: string, status: string) {
+  async setOrderStatus(id: string, status: string, actorId = '') {
     const o = await this.orderRecord(id);
     if (!ORDER_STATUSES.includes(status)) throw badRequest('bad_request');
     if ((status === 'SERVED' || status === 'PAID') && hasPendingAgeCheck(o)) throw conflict('age_check_pending');
     const now = this.clock.now();
     await this.repo.transaction(async (tx) => {
       const patch: Partial<typeof orders.$inferInsert> = { status, updatedAt: now.toISOString() };
+      // Who served or closed it, for pay on personal sales (BACKEND_TASKS №74); the first one keeps it.
+      if ((status === 'SERVED' || status === 'PAID') && actorId && !o.servedBy) patch.servedBy = actorId;
       if (status === 'PAID' && !o.paidAt) {
         patch.paidAt = now.toISOString();
         if (!o.paymentMethod) patch.paymentMethod = 'venue';

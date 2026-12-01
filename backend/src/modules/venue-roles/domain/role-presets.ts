@@ -26,6 +26,8 @@ export const ROLE_PERMISSIONS = [
   'venue.roles_manage',
   'venue.profile_edit',
   'venue.analytics',
+  // Pay rules, accruals and the accountant export (BACKEND_TASKS №74); owners only unless granted.
+  'venue.finance',
   /** Read the venue journal (BACKEND_TASKS №33). */
   'venue.audit',
 ] as const;

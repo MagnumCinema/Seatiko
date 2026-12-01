@@ -149,6 +149,8 @@ export const orders = pgTable(
     checkNumber: text().notNull().default(''),
     paymentMethod: text().notNull().default(''),
     paidAt: ts('paid_at'),
+    /** The staff account that served or closed it, for pay on personal sales (BACKEND_TASKS №74). */
+    servedBy: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },

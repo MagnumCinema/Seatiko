@@ -70,7 +70,7 @@ export class StaffFloorController {
     const venueId = body.venue_id || queryVenue || order.venueId;
     await this.access.requireStaff(user.id, venueId, 'floor.orders');
     if (order.venueId !== venueId) throw forbidden();
-    return { order: await this.floor.setOrderStatus(id, body.status) };
+    return { order: await this.floor.setOrderStatus(id, body.status, user.id) };
   }
 
   /** In-person ID check before serving the 18+ lines of a preorder. */
