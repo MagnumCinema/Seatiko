@@ -6,7 +6,7 @@ import { publicSupportBody, supportBody } from './domain/support-rules.js';
 import { SupportService } from './support.service.js';
 
 // A form, not a chat: a few requests per person is plenty and keeps spam out of the CRM.
-const SUPPORT_LIMIT = { default: { limit: 5, ttl: 15 * 60_000 } };
+const SUPPORT_LIMIT = { default: { limit: 10, ttl: 15 * 60_000 } };
 
 @Controller('api/v1')
 export class SupportController {
