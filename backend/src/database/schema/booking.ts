@@ -29,6 +29,8 @@ export const reservations = pgTable(
     notes: text().notNull().default(''),
     arrivalConfirmedAt: ts('arrival_confirmed_at'),
     expectedArrival: ts('expected_arrival'),
+    /** When the guest actually sat down (QR check-in or seated by staff), BACKEND_TASKS №29 — unlike "I'm coming". */
+    seatedAt: ts('seated_at'),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },

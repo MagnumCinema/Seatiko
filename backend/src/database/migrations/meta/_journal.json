@@ -127,6 +127,13 @@
       "when": 1796114975736,
       "tag": "0017_application_booking_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796115421177,
+      "tag": "0018_reservation_seated_at",
+      "breakpoints": true
     }
   ]
 }

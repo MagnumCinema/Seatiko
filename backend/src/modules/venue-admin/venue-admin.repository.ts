@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lt, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { type ApplicationBookingRules, applications, menuItems, orders, reservations, tables, users, venues, waiterCalls } from '../../database/schema/index.js';
 
@@ -10,6 +10,18 @@ export type MenuRow = typeof menuItems.$inferSelect;
 export type VenueRow = typeof venues.$inferSelect;
 
 /** What an owner changes at their venue: floor plan, menu, QR codes, booking rules. */
+/** Filters of the cabinet's booking list (BACKEND_TASKS №29). */
+export type OwnerReservationsQuery = {
+  venueIds?: string[];
+  from?: Date;
+  to?: Date;
+  statuses?: string[];
+  updatedSince?: Date;
+  cursor?: { at: string; id: string };
+  /** A page of this size (one more row is read to know there is a next page); all rows without it. */
+  limit?: number;
+};
+
 @Injectable()
 export class VenueAdminRepository {
   constructor(@InjectDrizzle() private readonly db: Database) {}
@@ -112,13 +124,20 @@ export class VenueAdminRepository {
 
   /** Bookings at the owner's published venues (all venues for an admin), newest first. */
   /** Bookings of these venues (undefined = every venue, for admins), newest first. */
-  ownerReservations(venueIds: string[] | undefined) {
-    return this.db
+  /**
+   * Bookings of the given venues (all for admins), newest first by booking time, with everything the
+   * cabinet shows in one row (BACKEND_TASKS №29): tables, the venue's visit length, the guest's contacts.
+   */
+  ownerReservations(venueIds: string[] | undefined, q: OwnerReservationsQuery = {}) {
+    const query = this.db
       .select({
         r: reservations,
         venueName: venues.name,
+        venueVisitMin: venues.visitDurationMin,
         tableNumber: tables.number,
-        guest: { displayName: users.displayName, firstName: users.firstName, lastName: users.lastName, email: users.email },
+        guest: { displayName: users.displayName, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone, deletedAt: users.deletedAt },
+        tableIds: sql<string[]>`(select coalesce(array_agg(rt.table_id order by rt.position), '{}') from reservation_tables rt where rt.reservation_id = ${reservations.id})`,
+        tableNumbers: sql<number[]>`(select coalesce(array_agg(t2.number order by rt.position), '{}') from reservation_tables rt join tables t2 on t2.id = rt.table_id where rt.reservation_id = ${reservations.id})`,
         noShows: sql<number>`(select count(*)::int from reservations g where g.user_id = ${reservations.userId} and g.status = 'NO_SHOW' and g.reserved_for > now() - interval '180 days')`,
         lateCancels: sql<number>`(select count(*)::int from reservations g where g.user_id = ${reservations.userId} and g.cancelled_late and g.reserved_for > now() - interval '180 days')`,
       })
@@ -126,7 +145,18 @@ export class VenueAdminRepository {
       .leftJoin(venues, eq(venues.id, reservations.venueId))
       .leftJoin(tables, eq(tables.id, reservations.tableId))
       .leftJoin(users, eq(users.id, reservations.userId))
-      .where(venueIds ? inArray(reservations.venueId, venueIds.length ? venueIds : ['']) : undefined)
-      .orderBy(desc(reservations.reservedFor));
+      .where(
+        and(
+          venueIds ? inArray(reservations.venueId, venueIds.length ? venueIds : ['']) : undefined,
+          q.venueIds ? inArray(reservations.venueId, q.venueIds.length ? q.venueIds : ['']) : undefined,
+          q.from ? gte(reservations.reservedFor, q.from.toISOString()) : undefined,
+          q.to ? lt(reservations.reservedFor, q.to.toISOString()) : undefined,
+          q.statuses?.length ? inArray(reservations.status, q.statuses) : undefined,
+          q.updatedSince ? gt(reservations.updatedAt, q.updatedSince.toISOString()) : undefined,
+          q.cursor ? sql`(${reservations.reservedFor}, ${reservations.id}) < (${q.cursor.at}::timestamptz, ${q.cursor.id})` : undefined,
+        ),
+      )
+      .orderBy(desc(reservations.reservedFor), desc(reservations.id));
+    return q.limit ? query.limit(q.limit + 1) : query;
   }
 }

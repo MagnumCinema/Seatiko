@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { badRequest, forbidden, notFound } from '../../core/errors/domain-error.js';
 import { randomQr } from '../../core/qr/qr-token.js';
-import { Clock, formatDbTime } from '../../core/time/time.js';
+import { Clock, formatDbTime, VENUE_TIME_ZONE } from '../../core/time/time.js';
 import type { LocalizedString } from '../../database/schema/columns.js';
 import { presentMenuItem, presentTable, presentVenue, sortMenu } from '../catalog/catalog.presenter.js';
 import { CatalogService } from '../catalog/catalog.service.js';
@@ -13,6 +13,7 @@ import { changesOf, VenueActivityService } from '../venue-activity/venue-activit
 import type { Capability } from '../venue-roles/domain/role-presets.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { ageRestricted, clampX, clampY, validBookingRules } from './domain/venue-rules.js';
+import { DEFAULT_VISIT_MIN, encodeReservationCursor, guestPhone, type ReservationListInput } from './domain/reservation-list.js';
 import { type TableRow, VenueAdminRepository } from './venue-admin.repository.js';
 
 export type TableInput = { number: number; seats: number; x: number; y: number; zone?: string };
@@ -266,36 +267,65 @@ export class VenueAdminService {
 
   /** Bookings at the owner's venues (every venue for an admin), with preorders. */
   /** Bookings of the venues the user may see bookings of (owned, or staffed with venue.reservations; all for admins). */
-  /** Bookings of every venue the user owns or may handle bookings at (all for admins). */
-  async reservations(userId: string) {
-    const venueIds = await this.access.venuesWith(userId, 'venue.reservations');
-    const rows = await this.repo.ownerReservations(venueIds);
-    const preorders = await this.orders.activePreorders(rows.map((x) => x.r.id));
-    const now = this.clock.now();
-    return rows.map(({ r, venueName, tableNumber, guest, noShows, lateCancels }) => {
-      const po = preorders.find((o) => o.reservationId === r.id);
-      return {
-        id: r.id,
-        venue_id: r.venueId,
-        venue_name: venueName ?? { ru: '', en: '', ro: '' },
-        table_id: r.tableId,
-        table_number: tableNumber ?? 0,
-        guest_name: guest?.displayName.trim() || `${guest?.firstName ?? ''} ${guest?.lastName ?? ''}`.trim(),
-        guest_email: guest?.email ?? '',
-        guests: r.guests,
-        reserved_for: formatDbTime(r.reservedFor),
-        status: r.status,
-        ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
-        ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
-        ...(r.cancelledLate ? { cancelled_late: true } : {}),
-        // How reliable the guest is (BACKEND_TASKS №41): no-shows and late cancellations over the last 180 days.
-        guest_no_shows: noShows,
-        guest_late_cancellations: lateCancels,
-        ...(r.arrivalConfirmedAt ? { arrival_confirmed_at: formatDbTime(r.arrivalConfirmedAt) } : {}),
-        ...(r.expectedArrival ? { expected_arrival: formatDbTime(r.expectedArrival) } : {}),
-        created_at: formatDbTime(r.createdAt),
-        ...(po ? { preorder: presentOrder(po, now) } : {}),
-      };
+  /**
+   * Bookings of every venue the user owns or may handle bookings at (all for admins), newest first —
+   * everything the cabinet shows in one response (BACKEND_TASKS №29), with the guest's phone (№23).
+   */
+  async reservations(userId: string, q: ReservationListInput = {}) {
+    const allowed = await this.access.venuesWith(userId, 'venue.reservations');
+    const venueIds = q.venueId ? [await this.access.requireCapability(userId, q.venueId, 'venue.reservations')] : undefined;
+    const rows = await this.repo.ownerReservations(allowed, {
+      venueIds,
+      from: q.from,
+      to: q.to,
+      statuses: q.statuses,
+      updatedSince: q.updatedSince,
+      cursor: q.cursor,
+      limit: q.limit,
     });
+    const page = q.limit ? rows.slice(0, q.limit) : rows;
+    const preorders = await this.orders.activePreorders(page.map((x) => x.r.id));
+    const now = this.clock.now();
+    const last = page.at(-1);
+    return {
+      reservations: page.map(({ r, venueName, venueVisitMin, tableNumber, tableIds, tableNumbers, guest, noShows, lateCancels }) => {
+        const po = preorders.find((o) => o.reservationId === r.id);
+        const durationMin = r.durationMin || venueVisitMin || DEFAULT_VISIT_MIN;
+        const phone = guestPhone(guest, new Date(formatDbTime(r.reservedFor)).getTime() + durationMin * 60_000, now.getTime());
+        return {
+          id: r.id,
+          venue_id: r.venueId,
+          venue_name: venueName ?? { ru: '', en: '', ro: '' },
+          table_id: r.tableId,
+          table_number: tableNumber ?? 0,
+          table_ids: tableIds.length ? tableIds : [r.tableId],
+          table_numbers: tableNumbers.length ? tableNumbers : tableNumber ? [tableNumber] : [],
+          guest_name: guest?.displayName.trim() || `${guest?.firstName ?? ''} ${guest?.lastName ?? ''}`.trim(),
+          guest_email: guest?.email ?? '',
+          ...(phone ? { guest_phone: phone } : {}),
+          guests: r.guests,
+          reserved_for: formatDbTime(r.reservedFor),
+          duration_min: durationMin,
+          status: r.status,
+          source: r.source,
+          ...(r.notes ? { notes: r.notes } : {}),
+          ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
+          ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
+          ...(r.cancelledLate ? { cancelled_late: true } : {}),
+          // How reliable the guest is (BACKEND_TASKS №41): no-shows and late cancellations over the last 180 days.
+          guest_no_shows: noShows,
+          guest_late_cancellations: lateCancels,
+          ...(r.arrivalConfirmedAt ? { arrival_confirmed_at: formatDbTime(r.arrivalConfirmedAt) } : {}),
+          ...(r.expectedArrival ? { expected_arrival: formatDbTime(r.expectedArrival) } : {}),
+          // Sat down for real (QR or staff), unlike "I'm coming" (arrival_confirmed_at).
+          ...(r.seatedAt ? { seated_at: formatDbTime(r.seatedAt) } : {}),
+          created_at: formatDbTime(r.createdAt),
+          updated_at: formatDbTime(r.updatedAt),
+          ...(po ? { preorder: presentOrder(po, now) } : {}),
+        };
+      }),
+      ...(q.limit && rows.length > q.limit && last ? { next_cursor: encodeReservationCursor(formatDbTime(last.r.reservedFor), last.r.id) } : {}),
+      timezone: VENUE_TIME_ZONE,
+    };
   }
 }

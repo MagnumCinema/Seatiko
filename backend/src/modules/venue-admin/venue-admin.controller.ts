@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorators.js';
+import { parseReservationQuery } from './domain/reservation-list.js';
 import { VenueAdminService } from './venue-admin.service.js';
 
 const text = z.object({ ru: z.string().default(''), en: z.string().default(''), ro: z.string().default('') });
@@ -58,9 +59,10 @@ const stopBody = z.object({ stopped: z.boolean().optional() });
 export class VenueAdminController {
   constructor(private readonly venues: VenueAdminService) {}
 
+  /** ?venue_id, from / to (venue days), status (comma list), updated_since, limit + cursor (BACKEND_TASKS №29). */
   @Get('reservations')
-  async reservations(@CurrentUser() user: AuthUser) {
-    return { reservations: await this.venues.reservations(user.id) };
+  reservations(@CurrentUser() user: AuthUser, @Query() q: Record<string, string | undefined>) {
+    return this.venues.reservations(user.id, parseReservationQuery(q));
   }
 
   @Put('venues/:venueId/tables')

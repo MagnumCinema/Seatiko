@@ -116,7 +116,7 @@ function GroupIcon({ id }: { id: GroupId }) {
 
 type Props = {
   venueId: string;
-  /** False for an application that is not published yet: the API cannot store its rules. */
+  /** False for an application that is not published yet: its rules wait in the application until publication (BACKEND_TASKS №37). */
   published?: boolean;
   /** The application's hours: what an unpublished draft will open with. */
   hoursText?: string;
@@ -142,7 +142,6 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
   const [notice, setNotice] = useState<Notice | null>(null);
   const [leaveResume, setLeaveResume] = useState<(() => void) | null>(null);
 
-  const readOnly = !published;
 
   /** Shows what the API has for the venue (after loading or saving) as the saved state. */
   const apply = useCallback((venue: Partial<Venue> | null) => {
@@ -167,7 +166,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
       })
       .catch(() => {
         if (cancelled) return;
-        // A draft shows the defaults read-only anyway; a live venue must not be edited from defaults.
+        // A draft without saved rules starts from the defaults; a live venue must not be edited from defaults.
         if (!published) {
           apply(null);
           setPhase("ready");
@@ -201,7 +200,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
 
   // Guests book by the published venue's hours; a pending profile change in the application
   // does not apply yet, so the application's hours are only used for an unpublished draft.
-  const hoursSource = venueHours.trim() || (readOnly ? hoursText.trim() : "");
+  const hoursSource = venueHours.trim() || (!published ? hoursText.trim() : "");
   const hours = venueOpeningHours({ id: venueId, hours_text: hoursSource });
   const dayLength = hours.closeMin - hours.openMin;
   const hoursKnown = Boolean(hoursSource) || Boolean(VENUE_HOURS[venueId]);
@@ -271,7 +270,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
   }
 
   async function save() {
-    if (readOnly || saving || !dirty) return;
+    if (saving || !dirty) return;
     setSubmitted(true);
     if (errors.length > 0) {
       const first = BOOKING_RULE_KEYS.find((key) => errors.some((e) => e.key === key));
@@ -293,7 +292,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
     }
   }
 
-  useLeaveGuard(phase === "ready" && dirty && !readOnly, rootRef, (resume) => setLeaveResume(() => resume));
+  useLeaveGuard(phase === "ready" && dirty, rootRef, (resume) => setLeaveResume(() => resume));
 
   function equivalent(key: BookingRuleKey): string | null {
     const value = parsed[key];
@@ -309,7 +308,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
     const warning = error ? null : warningText(key);
     const { min, max } = BOOKING_RULE_LIMITS[key];
     const value = parsed[key];
-    const disabled = readOnly || saving || (key === "preorder_lead_min" && !preorder);
+    const disabled = saving || (key === "preorder_lead_min" && !preorder);
     const changed = changedKeys.includes(key);
     const describedBy = [`${id}-hint`, error ? `${id}-error` : warning ? `${id}-warning` : ""].filter(Boolean).join(" ");
     const labelContent = (
@@ -367,7 +366,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
 
     const equiv = equivalent(key);
     return (
-      <div key={key} className={`rt-field${error ? " invalid" : ""}${disabled && !readOnly ? " muted" : ""}`}>
+      <div key={key} className={`rt-field${error ? " invalid" : ""}${disabled ? " muted" : ""}`}>
         <div className="rt-field-text">
           <label htmlFor={id} className="rt-label">
             {labelContent}
@@ -474,7 +473,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
   }
 
   return (
-    <div ref={rootRef} className={`rt${readOnly ? " rt-readonly" : ""}`}>
+    <div ref={rootRef} className="rt">
       <section className="owner-card rt-intro">
         <p className="rt-lead">{copy.lead}</p>
         <div className="rt-intro-row">
@@ -492,8 +491,8 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
             // Keeps the actions on the right while the hours are not known yet.
             <span />
           )}
-          {published ? (
-            <div className="rt-intro-actions">
+          <div className="rt-intro-actions">
+            {published && (
               <a className="btn btn--secondary btn--sm rt-action" href={`/venues/${encodeURIComponent(venueId)}`} target="_blank" rel="noreferrer">
                 <span>{copy.openPage}</span>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -502,24 +501,24 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
                   <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
                 </svg>
               </a>
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm rt-action"
-                disabled={phase !== "ready" || saving || atDefaults}
-                onClick={fillDefaults}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                  <path d="M3 3v5h5" />
-                </svg>
-                <span>{copy.resetDefaults}</span>
-              </button>
-            </div>
-          ) : null}
+            )}
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm rt-action"
+              disabled={phase !== "ready" || saving || atDefaults}
+              onClick={fillDefaults}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>{copy.resetDefaults}</span>
+            </button>
+          </div>
         </div>
       </section>
 
-      {readOnly ? (
+      {!published ? (
         <div className="rt-banner" role="note">
           <strong>{copy.draftTitle}</strong>
           <p>{copy.draftText}</p>
@@ -573,7 +572,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
                           id="rules-allow-preorder"
                           className="rt-switch"
                           aria-checked={preorder}
-                          disabled={readOnly || saving}
+                          disabled={saving}
                           onClick={() => {
                             setPreorder((on) => !on);
                             if (notice?.kind !== "defaults") setNotice(null);
@@ -670,7 +669,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
             </section>
           </div>
 
-          {readOnly || (!dirty && !saving && !barText) ? null : (
+          {!dirty && !saving && !barText ? null : (
             <div className={`rt-bar${dirty || saving ? " dirty" : ""}`}>
               <p className={`rt-bar-status ${barTone}`} role={barTone === "error" ? "alert" : undefined}>
                 {barText}

@@ -820,7 +820,7 @@ const copy = {
         loadFailedText: "Проверьте подключение и попробуйте ещё раз. Пока правила не загружены, менять их нельзя — чтобы случайно не сохранить стандартные значения вместо ваших.",
         retry: "Повторить",
         draftTitle: "Правила заработают после публикации",
-        draftText: "Пока заведение не опубликовано, для него действуют стандартные правила Seatiko. Изменить их можно будет здесь сразу после публикации.",
+        draftText: "Настройте их заранее: правила сохранятся в заявке и вступят в силу, когда заведение опубликуют.",
         groups: {
           time: ["Время и длительность", "Какое время гость может выбрать и на сколько"],
           late: ["Опоздания", "Сколько стол ждёт гостя после начала брони"],
@@ -3341,7 +3341,7 @@ const copy = {
         loadFailedText: "Check your connection and try again. The rules can't be edited until they load, so the defaults never overwrite your values by accident.",
         retry: "Retry",
         draftTitle: "Rules take effect after publication",
-        draftText: "Until the venue is published, Seatiko's default rules apply. You can change them here right after publication.",
+        draftText: "Set them up in advance: the rules are saved in the application and take effect once the venue is published.",
         groups: {
           time: ["Time and length", "Which times guests can pick and for how long"],
           late: ["Late arrivals", "How long the table waits after the booking starts"],
@@ -5857,7 +5857,7 @@ const copy = {
         loadFailedText: "Verificați conexiunea și încercați din nou. Până la încărcare regulile nu pot fi modificate, ca să nu salvați din greșeală valorile implicite în locul celor ale dvs.",
         retry: "Reîncearcă",
         draftTitle: "Regulile se aplică după publicare",
-        draftText: "Până la publicarea localului se aplică regulile implicite Seatiko. Le veți putea modifica aici imediat după publicare.",
+        draftText: "Configurați-le din timp: regulile se salvează în cerere și intră în vigoare după publicarea localului.",
         groups: {
           time: ["Ora și durata", "Ce ore poate alege oaspetele și pentru cât timp"],
           late: ["Întârzieri", "Cât așteaptă masa după începutul rezervării"],

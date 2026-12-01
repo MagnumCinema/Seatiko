@@ -211,7 +211,10 @@ export class TableStateRepository {
     const at = now.toISOString();
     await tx.insert(sessions).values({ id, userId: s.userId, venueId: s.venueId, tableId: s.tableId, reservationId: s.reservationId, status: 'ACTIVE', startedAt: at });
     if (s.reservationId) {
-      await tx.update(reservations).set({ status: 'CHECKED_IN', updatedAt: at }).where(eq(reservations.id, s.reservationId));
+      await tx
+        .update(reservations)
+        .set({ status: 'CHECKED_IN', seatedAt: sql`coalesce(${reservations.seatedAt}, ${at}::timestamptz)`, updatedAt: at })
+        .where(eq(reservations.id, s.reservationId));
       // The booking's preorder now belongs to the table session.
       await tx.update(orders).set({ sessionId: id }).where(and(eq(orders.preorder, true), eq(orders.reservationId, s.reservationId), eq(orders.sessionId, '')));
     }
