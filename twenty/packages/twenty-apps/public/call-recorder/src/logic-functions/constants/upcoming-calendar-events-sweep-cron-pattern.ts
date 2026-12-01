@@ -1,1 +1,0 @@
-export const UPCOMING_CALENDAR_EVENTS_SWEEP_CRON_PATTERN = '0 4,16 * * *';
