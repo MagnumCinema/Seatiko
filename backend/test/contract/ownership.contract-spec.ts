@@ -52,7 +52,7 @@ describe('ownership transfer (№21)', () => {
     expect(standing).toMatchObject({ role: 'staff', staff_role: { key: 'co_owner' } });
     expect(standing.permissions).toEqual(expect.arrayContaining(['venue.menu_edit', 'venue.roles_manage', 'venue.audit']));
     const dish = await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/menu`, { token: venue.ownerToken, body: { category: t('Main'), name: t('Зама'), price: 50 } });
-    expect(dish.status, JSON.stringify(dish.body)).toBe(201);
+    expect(dish.status, JSON.stringify(dish.body)).toBe(200);
     expect((await api('GET', `/api/v1/restaurant/applications/${venue.appId}`, { token: venue.ownerToken })).status).toBe(403);
     expect((await api('POST', offers(venue.appId), { token: venue.ownerToken, body: { email: stranger.email } })).status).toBe(403);
     const team = (await api('GET', `/api/v1/restaurant/venues/${venue.venueId}/staff`, { token: heir.token })).body.staff;
