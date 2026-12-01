@@ -27,6 +27,7 @@ import { FloorModule } from './modules/floor/floor.module.js';
 import { StaffTeamModule } from './modules/staff-team/staff-team.module.js';
 import { VenueRolesModule } from './modules/venue-roles/venue-roles.module.js';
 import { VenueAdminModule } from './modules/venue-admin/venue-admin.module.js';
+import { VenueOverviewModule } from './modules/venue-overview/venue-overview.js';
 import { WaitlistModule } from './modules/waitlist/waitlist.module.js';
 import { VenueAccessModule } from './modules/venue-access/venue-access.service.js';
 import { TableStateModule } from './modules/table-state/table-state.repository.js';
@@ -70,6 +71,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     FloorModule,
     ApplicationsModule,
     VenueAdminModule,
+    VenueOverviewModule,
     StaffTeamModule,
     VenueRolesModule,
     OwnershipModule,

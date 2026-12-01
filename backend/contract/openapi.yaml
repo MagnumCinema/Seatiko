@@ -3610,6 +3610,86 @@ paths:
                     $ref: '#/components/schemas/Venue'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/today:
+    get:
+      operationId: VenueToday
+      summary: Venue Today
+      description: >-
+        The venue's day for the cabinet overview in one call (BACKEND_TASKS №35), by the venue's day and time zone:
+        today's and tomorrow's bookings (bookings and covers without cancellations and no-shows, cancelled, no_show,
+        pending, preorders), who sits at the tables now (seated_at), late and not-marked guests, the next arrival,
+        tables by state, today's shifts and shift problems (swap requests, declines from today on), schedule roles
+        nobody covers today, menu and team counts, pending waiter calls, active orders and the last profile change
+        request when it is pending or rejected. venue.analytics or venue.reservations.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venueId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  venue_id: { type: string }
+                  day: { type: string, format: date }
+                  timezone: { type: string }
+                  generated_at: { type: string, format: date-time }
+                  today:
+                    type: object
+                    properties:
+                      bookings: { type: integer }
+                      covers: { type: integer }
+                      cancelled: { type: integer }
+                      no_show: { type: integer }
+                      pending: { type: integer }
+                      preorders: { type: integer }
+                      seated_now: { type: object, properties: { bookings: { type: integer }, guests: { type: integer } } }
+                      late: { type: array, items: { $ref: '#/components/schemas/DayBookingLine' } }
+                      not_marked: { type: array, items: { $ref: '#/components/schemas/DayBookingLine' } }
+                      next_arrival: { $ref: '#/components/schemas/DayBookingLine' }
+                  tomorrow:
+                    type: object
+                    properties:
+                      bookings: { type: integer }
+                      covers: { type: integer }
+                      cancelled: { type: integer }
+                      no_show: { type: integer }
+                      pending: { type: integer }
+                      preorders: { type: integer }
+                  tables:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      seats: { type: integer }
+                      free: { type: integer }
+                      occupied: { type: integer }
+                      reserved: { type: integer }
+                      cleaning: { type: integer }
+                  shifts:
+                    type: object
+                    properties:
+                      today: { type: array, items: { type: object } }
+                      problems: { type: array, items: { type: object } }
+                      problems_count: { type: integer }
+                      roles_without_shift: { type: array, items: { type: string } }
+                  menu: { type: object, properties: { dishes: { type: integer }, stopped: { type: integer } } }
+                  staff: { type: object, properties: { active: { type: integer }, invited: { type: integer } } }
+                  waiter_calls_pending: { type: integer }
+                  orders_active: { type: integer }
+                  change_request:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      status: { type: string }
+                      created_at: { type: string, format: date-time }
+                      note: { type: string }
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/analytics:
     get:
       operationId: GetVenueAnalytics
@@ -5044,6 +5124,15 @@ components:
         status: { type: string, enum: [PENDING, ACCEPTED, DECLINED, CANCELLED] }
         created_at: { type: string, format: date-time }
         decided_at: { type: string, format: date-time }
+    DayBookingLine:
+      type: object
+      properties:
+        id: { type: string }
+        guest_name: { type: string }
+        guests: { type: integer }
+        reserved_for: { type: string, format: date-time }
+        table_numbers: { type: array, items: { type: integer } }
+        expected_arrival: { type: string, format: date-time }
     MyVenue:
       type: object
       required: [venue_id, name, published, role, permissions]

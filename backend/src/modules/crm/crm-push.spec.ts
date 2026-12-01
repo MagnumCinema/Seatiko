@@ -1,6 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
 import type { Clock } from '../../core/time/time.js';
-import type { TwentyClient, TwentyRecord } from '../../integrations/twenty/twenty.client.js';
+import type { TwentyRecord } from '../../integrations/twenty/twenty.client.js';
 import type { CrmRepository } from './crm.repository.js';
 import { CrmService } from './crm.service.js';
 
@@ -29,7 +29,7 @@ function setup(existing: TwentyRecord[] = []) {
     batchUpsert: vi.fn(async (_plural: string, payloads: TwentyRecord[]) => {
       if (payloads.some((p) => p.seatikoShiftId === failOn)) throw new Error('Twenty POST returned 400: bad value');
       sent.push(payloads);
-      return payloads.map((p) => ({ id: (p.id as string) ?? `crm-${p.seatikoShiftId}`, seatikoShiftId: p.seatikoShiftId }));
+      return payloads.map((p) => ({ id: (p.id as string) ?? `crm-${String(p.seatikoShiftId)}`, seatikoShiftId: p.seatikoShiftId }));
     }),
     delete: vi.fn(async () => {}),
   };
