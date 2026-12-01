@@ -8,8 +8,7 @@ export default defineCommandMenuItem({
   isPinned: true,
   availabilityType: 'RECORD_SELECTION',
   availabilityObjectUniversalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.company.universalIdentifier,
-  conditionalAvailabilityExpression:
-    // The CLI turns this into a string with a regex: no nested parentheses.
-    numberOfSelectedRecords === 1 && everyEquals(selectedRecords, 'restaurantStatus', 'SUBMITTED') || numberOfSelectedRecords === 1 && everyEquals(selectedRecords, 'restaurantStatus', 'UNDER_REVIEW'),
+  // The CLI copies this expression as text (no comments inside, no nested parentheses).
+  conditionalAvailabilityExpression: numberOfSelectedRecords === 1 && everyEquals(selectedRecords, 'restaurantStatus', 'SUBMITTED') || numberOfSelectedRecords === 1 && everyEquals(selectedRecords, 'restaurantStatus', 'UNDER_REVIEW'),
   frontComponentUniversalIdentifier: ACTION_UI.approveApplication.front,
 });
