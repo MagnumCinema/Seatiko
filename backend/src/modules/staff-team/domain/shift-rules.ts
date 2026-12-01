@@ -41,3 +41,12 @@ export function addDays(date: string, days: number): string {
 export const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
 export const SHIFT_RESPONSES = ['CONFIRMED', 'DECLINED', 'SWAP_REQUESTED'];
+
+/** Hours of a shift (two decimals); an end at or before the start means it runs past midnight. */
+export function shiftHours(start: string, end: string): number {
+  const from = shiftMinutes(start);
+  let to = shiftMinutes(end);
+  if (from === undefined || to === undefined) return 0;
+  if (to <= from) to += 24 * 60;
+  return Math.round(((to - from) / 60) * 100) / 100;
+}

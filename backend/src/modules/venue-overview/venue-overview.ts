@@ -1,9 +1,10 @@
 // GET /restaurant/venues/:id/today — the venue's day for the cabinet overview in one call (BACKEND_TASKS №35),
 // instead of the ten requests the overview makes now.
-import { Controller, Get, Injectable, Module, Param } from '@nestjs/common';
+import { Controller, Get, Injectable, Module, Param, Query } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, count, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorators.js';
+import { badRequest } from '../../core/errors/domain-error.js';
 import { Clock, formatDbTime, VENUE_TIME_ZONE, venueLocalParts, venueLocalTime } from '../../core/time/time.js';
 import type { Database } from '../../database/database.module.js';
 import {
@@ -21,7 +22,9 @@ import {
   workShifts,
 } from '../../database/schema/index.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
+import { addDays, dayDiff, shiftHours } from '../staff-team/domain/shift-rules.js';
 import { type DayBooking, floorNow, totals } from './domain/day-summary.js';
+import { byDay, byHour, bySource, byWeekday, change, leadTime, type ReportBooking, returningGuests, summarize } from './domain/period-report.js';
 
 const DEFAULT_HOLD_MIN = 15;
 const DEFAULT_VISIT_MIN = 90;
@@ -97,6 +100,44 @@ export class VenueOverviewRepository {
       .from(orders)
       .where(and(eq(orders.venueId, venueId), eq(orders.preorder, false), inArray(orders.status, ACTIVE_ORDERS)));
     return { calls: calls?.n ?? 0, orders: active?.n ?? 0 };
+  }
+
+  /** Bookings of the venue that start in [from, to), as the reports read them. */
+  reportBookings(venueId: string, from: Date, to: Date) {
+    return this.db
+      .select({ userId: reservations.userId, reservedFor: reservations.reservedFor, status: reservations.status, guests: reservations.guests, source: reservations.source, createdAt: reservations.createdAt })
+      .from(reservations)
+      .where(and(eq(reservations.venueId, venueId), gte(reservations.reservedFor, from.toISOString()), lt(reservations.reservedFor, to.toISOString())));
+  }
+
+  /** Earlier bookings of these guests at the venue (for "returning guests"). */
+  history(venueId: string, userIds: string[], before: Date) {
+    if (!userIds.length) return Promise.resolve([]);
+    return this.db
+      .select({ userId: reservations.userId, reservedFor: reservations.reservedFor, status: reservations.status, guests: reservations.guests, source: reservations.source, createdAt: reservations.createdAt })
+      .from(reservations)
+      .where(and(eq(reservations.venueId, venueId), inArray(reservations.userId, userIds), lt(reservations.reservedFor, before.toISOString())));
+  }
+
+  /** Paid orders (table orders and preorders) paid in [from, to). */
+  async revenue(venueId: string, from: Date, to: Date) {
+    const paidAt = sql`coalesce(${orders.paidAt}, ${orders.updatedAt})`;
+    const [row] = await this.db
+      .select({
+        total: sql<number>`coalesce(sum(${orders.total}), 0)::int`,
+        orders: count(),
+        preorders: sql<number>`coalesce(sum(${orders.total}) filter (where ${orders.preorder}), 0)::int`,
+      })
+      .from(orders)
+      .where(and(eq(orders.venueId, venueId), eq(orders.status, 'PAID'), sql`${paidAt} >= ${from.toISOString()}`, sql`${paidAt} < ${to.toISOString()}`));
+    return row ?? { total: 0, orders: 0, preorders: 0 };
+  }
+
+  shiftsBetween(venueIds: string[], fromDay: string, toDay: string) {
+    return this.db
+      .select()
+      .from(workShifts)
+      .where(and(inArray(workShifts.venueId, venueIds), gte(workShifts.date, fromDay), sql`${workShifts.date} <= ${toDay}`));
   }
 
   async lastChangeRequest(applicationId: string) {
@@ -197,17 +238,141 @@ export class VenueOverviewService {
   }
 }
 
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const toBooking = (r: { userId: string; reservedFor: string; status: string; guests: number; source: string; createdAt: string }): ReportBooking => ({
+  userId: r.userId,
+  start: Date.parse(formatDbTime(r.reservedFor)),
+  status: r.status,
+  guests: r.guests,
+  source: r.source,
+  createdAt: Date.parse(formatDbTime(r.createdAt)),
+});
+const dayStart = (day: string) => {
+  const [y, m, d] = day.split('-').map(Number);
+  return venueLocalTime(y, m, d, 0);
+};
+
+@Injectable()
+export class VenueReportsService {
+  constructor(
+    private readonly repo: VenueOverviewRepository,
+    private readonly access: VenueAccessService,
+    private readonly clock: Clock,
+  ) {}
+
+  /**
+   * Bookings, guests, money and the team's scheduled hours over venue days `from`–`to` (inclusive),
+   * compared with as many days right before (BACKEND_TASKS №45). Default: the last 30 days.
+   */
+  async report(userId: string, id: string, q: { from?: string; to?: string }) {
+    const venueId = await this.access.requireCapability(userId, id, 'venue.analytics');
+    const now = this.clock.now();
+    const today = dayKey(now);
+    const to = q.to || today;
+    const from = q.from || addDays(to, -29);
+    if (!DAY_RE.test(from) || !DAY_RE.test(to) || to < from) throw badRequest('invalid_date');
+    const days = dayDiff(from, to) + 1;
+    if (days > 366) throw badRequest('period_too_long');
+    const prevTo = addDays(from, -1);
+    const prevFrom = addDays(prevTo, -(days - 1));
+    const [venue, app] = await Promise.all([this.repo.venue(venueId), this.repo.application(venueId)]);
+    const ids = [...new Set([venueId, app?.id, app?.venueId].filter((x): x is string => Boolean(x)))];
+    const holdMin = venue?.holdMinutes || DEFAULT_HOLD_MIN;
+    const start = dayStart(from);
+    const end = dayStart(addDays(to, 1));
+    const prevStart = dayStart(prevFrom);
+
+    const [rows, prevRows, money, prevMoney, shifts] = await Promise.all([
+      this.repo.reportBookings(venueId, start, end),
+      this.repo.reportBookings(venueId, prevStart, start),
+      this.repo.revenue(venueId, start, end),
+      this.repo.revenue(venueId, prevStart, start),
+      this.repo.shiftsBetween(ids, from, to),
+    ]);
+    const list = rows.map(toBooking);
+    const previous = prevRows.map(toBooking);
+    const history = (await this.repo.history(venueId, [...new Set(list.map((b) => b.userId))], end)).map(toBooking);
+    const nowMs = now.getTime();
+    const summary = summarize(list, nowMs, holdMin);
+    const previousSummary = summarize(previous, nowMs, holdMin);
+    const periodDays = Array.from({ length: days }, (_, i) => addDays(from, i));
+
+    // Scheduled hours: declined shifts are not worked (as in the cabinet's team report).
+    const worked = shifts.filter((s) => s.status !== 'DECLINED');
+    const hours = Math.round(worked.reduce((n, s) => n + shiftHours(s.startTime, s.endTime), 0) * 100) / 100;
+    const byRole = new Map<string, { role: string; hours: number; shifts: number; people: Set<string> }>();
+    const byPerson = new Map<string, { staff_id: string; name: string; role: string; hours: number; shifts: number; declined: number; swaps: number }>();
+    for (const s of shifts) {
+      const person = byPerson.get(s.staffId) ?? { staff_id: s.staffId, name: s.staffName, role: s.role, hours: 0, shifts: 0, declined: 0, swaps: 0 };
+      if (s.status === 'DECLINED') person.declined++;
+      else {
+        const h = shiftHours(s.startTime, s.endTime);
+        person.hours = Math.round((person.hours + h) * 100) / 100;
+        person.shifts++;
+        const role = byRole.get(s.role) ?? { role: s.role, hours: 0, shifts: 0, people: new Set<string>() };
+        role.hours = Math.round((role.hours + h) * 100) / 100;
+        role.shifts++;
+        role.people.add(s.staffId);
+        byRole.set(s.role, role);
+      }
+      if (s.status === 'SWAP_REQUESTED') person.swaps++;
+      byPerson.set(s.staffId, person);
+    }
+
+    return {
+      venue_id: venueId,
+      timezone: VENUE_TIME_ZONE,
+      period: { from, to, days },
+      previous_period: { from: prevFrom, to: prevTo },
+      summary,
+      previous_summary: previousSummary,
+      changes: { bookings: change(summary.bookings, previousSummary.bookings), covers: change(summary.covers, previousSummary.covers) },
+      by_day: byDay(list, periodDays, nowMs, holdMin),
+      by_hour: byHour(list, nowMs, holdMin),
+      by_weekday: byWeekday(list, periodDays, nowMs, holdMin),
+      by_source: bySource(list),
+      lead_time: leadTime(list),
+      returning_guests: returningGuests(list, history),
+      revenue: {
+        total: money.total,
+        orders: money.orders,
+        preorders_total: money.preorders,
+        // Per guest who came (arrived visits' covers); null without such guests.
+        avg_check_per_guest: summary.arrived ? Math.round(money.total / Math.max(1, list.filter((b) => b.status === 'CHECKED_IN' && b.start <= nowMs).reduce((n, b) => n + b.guests, 0))) : null,
+        revenue_per_labor_hour: hours ? Math.round(money.total / hours) : null,
+        previous_total: prevMoney.total,
+        change: change(money.total, prevMoney.total),
+      },
+      team: {
+        hours,
+        shifts: worked.length,
+        by_role: [...byRole.values()].map((r) => ({ role: r.role, hours: r.hours, shifts: r.shifts, people: r.people.size })).sort((a, b) => b.hours - a.hours),
+        by_person: [...byPerson.values()].sort((a, b) => b.hours - a.hours),
+      },
+    };
+  }
+}
+
 /** The owner's or a manager's start of the day (venue.analytics or venue.reservations). */
 @Roles('staff', 'restaurant', 'admin')
 @Controller('api/v1/restaurant/venues')
 export class VenueOverviewController {
-  constructor(private readonly overview: VenueOverviewService) {}
+  constructor(
+    private readonly overview: VenueOverviewService,
+    private readonly reports: VenueReportsService,
+  ) {}
 
   @Get(':venueId/today')
   today(@CurrentUser() user: AuthUser, @Param('venueId') id: string) {
     return this.overview.today(user.id, id);
   }
+
+  /** ?from=YYYY-MM-DD&to=YYYY-MM-DD (venue days, inclusive; the last 30 days by default). venue.analytics. */
+  @Get(':venueId/reports')
+  report(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.reports.report(user.id, id, { from, to });
+  }
 }
 
-@Module({ providers: [VenueOverviewRepository, VenueOverviewService], controllers: [VenueOverviewController] })
+@Module({ providers: [VenueOverviewRepository, VenueOverviewService, VenueReportsService], controllers: [VenueOverviewController] })
 export class VenueOverviewModule {}

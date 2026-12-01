@@ -44,3 +44,31 @@ describe('venue day summary (№35)', () => {
     expect((await today(other.ownerToken)).status).toBe(403);
   });
 });
+
+describe('venue period report (№45)', () => {
+  const reports = (query: Record<string, string> = {}, token = venue.ownerToken) => api('GET', `/api/v1/restaurant/venues/${venue.venueId}/reports`, { token, query });
+
+  it('reports bookings, guests, sources and the period before', async () => {
+    const res = await reports({ from: chisinauDate(0), to: chisinauDate(2) });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.period).toEqual({ from: chisinauDate(0), to: chisinauDate(2), days: 3 });
+    expect(res.body.previous_period).toEqual({ from: chisinauDate(-3), to: chisinauDate(-1) });
+    // The two bookings for tomorrow (first suite above): upcoming guests count as covers.
+    expect(res.body.summary).toMatchObject({ bookings: 2, covers: 5, upcoming: 2, cancelled: 0, no_show: 0 });
+    expect(res.body.by_day.map((d: any) => d.day)).toEqual([chisinauDate(0), chisinauDate(1), chisinauDate(2)]);
+    expect(res.body.by_day[1]).toMatchObject({ bookings: 2, covers: 5 });
+    expect(res.body.by_source).toEqual([{ source: 'WEB', count: 2, share: 1 }]);
+    expect(res.body.by_weekday).toHaveLength(7);
+    expect(res.body.returning_guests).toEqual({ guests: 2, returning: 0 });
+    expect(res.body.revenue).toMatchObject({ total: 0, orders: 0, previous_total: 0 });
+    expect(res.body.team).toMatchObject({ hours: 0, shifts: 0, by_role: [], by_person: [] });
+  });
+
+  it('defaults to the last 30 days and checks the period', async () => {
+    const res = await reports();
+    expect(res.body.period).toMatchObject({ to: chisinauDate(0), days: 30 });
+    expect((await reports({ from: chisinauDate(2), to: chisinauDate(0) })).body.error).toBe('invalid_date');
+    expect((await reports({ from: '2025-01-01', to: '2026-12-31' })).body.error).toBe('period_too_long');
+    expect((await reports({}, (await newGuest('reports-guest')).token)).status).toBe(403);
+  });
+});

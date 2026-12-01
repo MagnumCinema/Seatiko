@@ -3690,6 +3690,64 @@ paths:
                       note: { type: string }
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/reports:
+    get:
+      operationId: VenueReports
+      summary: Venue Reports
+      description: >-
+        Reports over venue days `from`–`to` (inclusive; the last 30 days by default, at most 366) compared with as many
+        days right before (BACKEND_TASKS №45). A booking belongs to the venue day of its visit; `bookings` counts every
+        booking (cancelled included); `covers` adds party sizes without cancellations and no-shows; the no-show rate is
+        over visits already due. Revenue — PAID orders and preorders by payment time; the team — scheduled hours
+        (declined shifts excluded). venue.analytics.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venueId, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  venue_id: { type: string }
+                  timezone: { type: string }
+                  period: { type: object, properties: { from: { type: string, format: date }, to: { type: string, format: date }, days: { type: integer } } }
+                  previous_period: { type: object, properties: { from: { type: string, format: date }, to: { type: string, format: date } } }
+                  summary: { $ref: '#/components/schemas/ReportSummary' }
+                  previous_summary: { $ref: '#/components/schemas/ReportSummary' }
+                  changes: { type: object, properties: { bookings: { type: number, nullable: true }, covers: { type: number, nullable: true } } }
+                  by_day: { type: array, items: { type: object } }
+                  by_hour: { type: array, items: { type: object, properties: { hour: { type: integer }, covers: { type: integer }, bookings: { type: integer } } } }
+                  by_weekday: { type: array, items: { type: object, properties: { weekday: { type: integer }, days: { type: integer }, covers: { type: integer }, average: { type: number } } } }
+                  by_source: { type: array, items: { type: object, properties: { source: { type: string }, count: { type: integer }, share: { type: number } } } }
+                  lead_time: { type: object, nullable: true, properties: { median_hours: { type: number }, same_day_share: { type: number } } }
+                  returning_guests: { type: object, properties: { guests: { type: integer }, returning: { type: integer } } }
+                  revenue:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      orders: { type: integer }
+                      preorders_total: { type: integer }
+                      avg_check_per_guest: { type: integer, nullable: true }
+                      revenue_per_labor_hour: { type: integer, nullable: true }
+                      previous_total: { type: integer }
+                      change: { type: number, nullable: true }
+                  team:
+                    type: object
+                    properties:
+                      hours: { type: number }
+                      shifts: { type: integer }
+                      by_role: { type: array, items: { type: object } }
+                      by_person: { type: array, items: { type: object } }
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/analytics:
     get:
       operationId: GetVenueAnalytics
@@ -5133,6 +5191,20 @@ components:
         reserved_for: { type: string, format: date-time }
         table_numbers: { type: array, items: { type: integer } }
         expected_arrival: { type: string, format: date-time }
+    ReportSummary:
+      type: object
+      properties:
+        bookings: { type: integer }
+        covers: { type: integer }
+        parties: { type: integer }
+        arrived: { type: integer }
+        not_marked: { type: integer }
+        upcoming: { type: integer }
+        no_show: { type: integer }
+        cancelled: { type: integer }
+        avg_party: { type: number, nullable: true }
+        cancel_rate: { type: number, nullable: true }
+        no_show_rate: { type: number, nullable: true }
     MyVenue:
       type: object
       required: [venue_id, name, published, role, permissions]
