@@ -245,6 +245,9 @@ export type VenueApplication = {
   created_at: string;
   updated_at: string;
   submitted_at?: string | null;
+  /** The last moderation decision (approved or rejected). */
+  reviewed_at?: string;
+  published_at?: string;
 };
 
 export type ApplicationActivity = {
@@ -312,6 +315,10 @@ export type ApplicationUpdate = {
   price_level?: number;
   average_check?: number;
   hours_text?: string;
+  /** Change requests only (BACKEND_TASKS №49): photos from uploadChangePhoto, added on approval. */
+  add_photos?: string[];
+  /** Change requests only: published photos to take down on approval. */
+  remove_photos?: string[];
 };
 
 export type Reservation = {
@@ -1024,6 +1031,46 @@ export async function uploadApplicationPhoto(
   };
   if (data.application) return data.application;
   return getApplication(id);
+}
+
+/** Takes a submitted application back to draft while no moderator has started (BACKEND_TASKS №50). */
+export async function withdrawApplication(id: string): Promise<VenueApplication> {
+  const data = await apiFetch<{ application: VenueApplication }>(`/api/v1/restaurant/applications/${id}/withdraw`, { method: "POST" });
+  return data.application;
+}
+
+/** A photo for a change request of an approved or published venue; returns its URL for `add_photos` (№49). */
+export async function uploadChangePhoto(id: string, file: File): Promise<string> {
+  const url = new URL(
+    `${API_URL}/api/v1/restaurant/applications/${id}/change-photos`,
+    typeof window !== "undefined" ? window.location.origin : "http://localhost",
+  );
+  const form = new FormData();
+  form.append("photo", file);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(url.toString(), { method: "POST", headers, body: form, cache: "no-store" });
+  if (!res.ok) {
+    let code = `http_${res.status}`;
+    try {
+      const err = (await res.json()) as { error?: string };
+      if (err.error) code = err.error;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(res.status, code);
+  }
+  return ((await res.json()) as { url: string }).url;
+}
+
+/** The owner withdraws a pending change request (BACKEND_TASKS №19). */
+export async function withdrawProfileChangeRequest(applicationId: string, requestId: string): Promise<ProfileChangeRequest> {
+  const data = await apiFetch<{ change_request: ProfileChangeRequest }>(
+    `/api/v1/restaurant/applications/${applicationId}/change-requests/${requestId}`,
+    { method: "DELETE" },
+  );
+  return data.change_request;
 }
 
 export async function removeApplicationPhoto(
@@ -1923,11 +1970,19 @@ export type AdminCRMStatus = {
 export type ProfileChangeRequest = {
   id: string;
   application_id: string;
+  /** The venue's name (moderation lists). */
+  application_name?: LocalizedString;
   owner_user_id: string;
-  status: "PENDING" | "APPROVED" | "REJECTED" | string;
+  /** WITHDRAWN: the owner took it back (BACKEND_TASKS №19). */
+  status: "PENDING" | "APPROVED" | "REJECTED" | "WITHDRAWN" | string;
   patch: ApplicationUpdate;
+  /** Pending only: what it would change now, "current → asked" (photos one per item). */
+  changes?: VenueActivityChange[];
   created_at: string;
-  /** Moderator's reason (set when rejected). */
+  /** When it was approved, rejected or withdrawn, and by whom (user id). */
+  reviewed_at?: string;
+  reviewed_by?: string;
+  /** The moderator's comment (approval or rejection). */
   note?: string;
 };
 
