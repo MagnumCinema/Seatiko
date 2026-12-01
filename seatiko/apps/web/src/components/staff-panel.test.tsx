@@ -156,6 +156,8 @@ describe("StaffOrdersTab", () => {
     onAdvance?: (order: Order, status: "PREPARING" | "READY" | "SERVED" | "PAID") => Promise<void>;
     onCancel?: (order: Order) => Promise<void>;
     onAgeCheck?: (order: Order, approved: boolean) => Promise<void>;
+    /** The role may not check IDs (guests.verify_18). */
+    noAgeRight?: boolean;
   };
 
   function mount(orders: Order[], handlers: Handlers = {}) {
@@ -168,7 +170,7 @@ describe("StaffOrdersTab", () => {
         now: NOW,
         onAdvance: handlers.onAdvance ?? vi.fn(async () => {}),
         onCancel: handlers.onCancel ?? vi.fn(async () => {}),
-        onAgeCheck: handlers.onAgeCheck ?? vi.fn(async () => {}),
+        onAgeCheck: handlers.noAgeRight ? undefined : (handlers.onAgeCheck ?? vi.fn(async () => {})),
       }),
     );
   }
@@ -201,6 +203,23 @@ describe("StaffOrdersTab", () => {
     expect(button(ru.orders.next.SERVED)?.disabled).toBe(true);
     await click(button(ru.orders.ageApprove));
     expect(onAgeCheck).toHaveBeenCalledWith(expect.objectContaining({ id: "r" }), true);
+  });
+
+  it("sends an 18+ check to a colleague when the role may not check IDs", () => {
+    mount(
+      [
+        order({
+          id: "r",
+          status: "READY",
+          preorder: true,
+          items: [{ menu_item_id: "w", name: { ru: "Вино", en: "Wine", ro: "Vin" }, qty: 1, price: 90, requires_age_18: true, age_check: "PENDING_AGE_CHECK" }],
+        }),
+      ],
+      { noAgeRight: true },
+    );
+    expect(text()).toContain(ru.orders.ageNoRight);
+    expect(button(ru.orders.ageApprove)).toBeFalsy();
+    expect(button(ru.orders.next.SERVED)?.disabled).toBe(true);
   });
 
   it("asks before cancelling", async () => {

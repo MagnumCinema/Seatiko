@@ -58,14 +58,22 @@ export function validPatch(p: ApplicationPatch, current: Pick<Profile, 'cityId'>
   return true;
 }
 
-/** Applies a patch; returns the new profile and the stable keys of what changed (for the activity journal). */
-export function applyPatch(cur: Profile, p: ApplicationPatch): { next: Profile; changed: string[] } {
+/** One profile change for the activity journal: "was → became" (BACKEND_TASKS №34). */
+export type ProfileChange = { field: string; before: unknown; after: unknown };
+
+/**
+ * Applies a patch; returns the new profile, the stable keys of what changed and the changes with their
+ * values (for the activity journal). The map point is one `location` change of { lat, lng }.
+ */
+export function applyPatch(cur: Profile, p: ApplicationPatch): { next: Profile; changed: string[]; changes: ProfileChange[] } {
   const next = { ...cur };
   const changed: string[] = [];
+  const changes: ProfileChange[] = [];
   const set = <K extends keyof Profile>(key: K, value: Profile[K] | undefined, label: string, same: (a: Profile[K], b: Profile[K]) => boolean) => {
     if (value === undefined || same(cur[key], value)) return;
     next[key] = value;
     changed.push(label);
+    if (label !== 'latitude' && label !== 'longitude') changes.push({ field: label, before: cur[key], after: value });
   };
   const eq = <T>(a: T, b: T) => a === b;
   set('name', p.name, 'name', sameText);
@@ -82,7 +90,14 @@ export function applyPatch(cur: Profile, p: ApplicationPatch): { next: Profile; 
   set('priceLevel', p.price_level, 'price_level', eq);
   set('averageCheck', p.average_check, 'average_check', eq);
   set('hoursText', p.hours_text, 'hours', eq);
-  return { next, changed };
+  if (next.lat !== cur.lat || next.lng !== cur.lng) {
+    // Keep the journal in the order of the form: the point sits after the city.
+    const at = changes.findIndex((c) => ['price_level', 'average_check', 'hours'].includes(c.field));
+    const point = { field: 'location', before: { lat: cur.lat, lng: cur.lng }, after: { lat: next.lat, lng: next.lng } };
+    if (at < 0) changes.push(point);
+    else changes.splice(at, 0, point);
+  }
+  return { next, changed, changes };
 }
 
 /** Everything a venue needs before moderation (applicationComplete). */

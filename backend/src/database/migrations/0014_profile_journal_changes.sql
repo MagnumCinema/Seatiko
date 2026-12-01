@@ -1,0 +1,2 @@
+ALTER TABLE "application_activities" ADD COLUMN "changes" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "application_activities" ADD COLUMN "change_request_id" text DEFAULT '' NOT NULL;

@@ -579,8 +579,8 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       if (!app) return false;
       const cityIds = new Set((await this.repo.cities()).map((c) => c.id));
       if (!validPatch(patch, app, (c) => cityIds.has(c))) throw new Error('invalid_fields');
-      const { next, changed } = applyPatch(app, patch);
-      if (changed.length) await this.repo.updateApplicationFromCrm(appId, next, changed, now);
+      const { next, changed, changes } = applyPatch(app, patch);
+      if (changed.length) await this.repo.updateApplicationFromCrm(appId, next, changed, changes, now);
       this.trigger();
       return true;
     }

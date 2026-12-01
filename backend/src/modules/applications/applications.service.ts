@@ -11,6 +11,7 @@ import { VenueRolesService } from '../venue-roles/venue-roles.service.js';
 import {
   applicationComplete,
   applyPatch,
+  type ProfileChange,
   canReview,
   DEFAULT_LAYOUT,
   MAX_APPLICATION_PHOTOS,
@@ -71,14 +72,16 @@ export function presentApplication(a: ApplicationRow) {
   };
 }
 
-const presentActivity = (e: ActivityRow) => ({
+const presentActivity = (e: ActivityRow & { actorName?: string }) => ({
   id: e.id,
   application_id: e.applicationId,
   actor_user_id: e.actorUserId,
   actor_role: e.actorRole,
+  actor_name: e.actorName ?? '',
   action: e.action,
-  // Go encodes an empty list here as null.
-  changed_fields: e.changedFields.length ? e.changedFields : null,
+  changed_fields: e.changedFields,
+  changes: e.changes,
+  ...(e.changeRequestId ? { change_request_id: e.changeRequestId } : {}),
   ...(e.note ? { note: e.note } : {}),
   created_at: formatDbTime(e.createdAt),
 });
@@ -108,9 +111,27 @@ export class ApplicationsService {
     return this.clock.now().toISOString();
   }
 
-  private async record(db: Db, appId: string, actorId: string, action: string, changed: string[] = [], note = '') {
+  /** One entry of the application journal; `changes` are "was → became", `changeRequestId` ties PROFILE_CHANGE_* to its request (№34). */
+  private async record(
+    db: Db,
+    appId: string,
+    actorId: string,
+    action: string,
+    opts: { changed?: string[]; changes?: ProfileChange[]; changeRequestId?: string; note?: string } = {},
+  ) {
     const role = (await this.repo.userRole(actorId, db)) ?? 'system';
-    await this.repo.record(db, { id: randomUUID(), applicationId: appId, actorUserId: actorId, actorRole: role, action, changedFields: changed, note, createdAt: this.now() });
+    await this.repo.record(db, {
+      id: randomUUID(),
+      applicationId: appId,
+      actorUserId: actorId,
+      actorRole: role,
+      action,
+      changedFields: opts.changed ?? [],
+      changes: opts.changes ?? [],
+      changeRequestId: opts.changeRequestId ?? '',
+      note: opts.note ?? '',
+      createdAt: this.now(),
+    });
   }
 
   async create(ownerId: string) {
@@ -174,14 +195,14 @@ export class ApplicationsService {
       if (cur.ownerUserId !== ownerId) throw forbidden();
       if (!EDITABLE.includes(cur.status)) throw conflict('not_editable');
       if (!validPatch(patch, cur, (c) => cities.some((x) => x.id === c && x.country === 'MD'))) throw badRequest('invalid_fields');
-      const { next, changed } = applyPatch(profileOf(cur), patch);
+      const { next, changed, changes } = applyPatch(profileOf(cur), patch);
       if (!changed.length) return cur;
       const updated = await this.repo.update(tx, id, {
         ...next,
         ...(cur.status === 'REJECTED' ? { status: 'DRAFT', rejectReason: '' } : {}),
         updatedAt: this.now(),
       });
-      await this.record(tx, id, ownerId, 'PROFILE_UPDATED', changed);
+      await this.record(tx, id, ownerId, 'PROFILE_UPDATED', { changed, changes });
       // A type chosen for a venue without roles seeds the type's preset roles.
       if (changed.includes('venue_type') && next.venueType) await this.roles.seedIfEmpty(cur.venueId || cur.id, tx);
       return updated;
@@ -207,7 +228,7 @@ export class ApplicationsService {
           ...(cur.status === 'REJECTED' ? { status: 'DRAFT', rejectReason: '' } : {}),
           updatedAt: this.now(),
         });
-        await this.record(tx, id, ownerId, 'PHOTO_ADDED', ['photos']);
+        await this.record(tx, id, ownerId, 'PHOTO_ADDED', { changed: ['photos'], changes: [{ field: 'photos', before: null, after: url }] });
         return row;
       });
       return { application: presentApplication(updated), url };
@@ -230,7 +251,7 @@ export class ApplicationsService {
         ...(cur.status === 'REJECTED' ? { status: 'DRAFT', rejectReason: '' } : {}),
         updatedAt: this.now(),
       });
-      await this.record(tx, id, ownerId, 'PHOTO_REMOVED', ['photos']);
+      await this.record(tx, id, ownerId, 'PHOTO_REMOVED', { changed: ['photos'], changes: [{ field: 'photos', before: url, after: null }] });
       return row;
     });
     const key = this.media.keyOf(url);
@@ -265,7 +286,7 @@ export class ApplicationsService {
       if (!cur) throw notFound('not_found');
       if (!canReview(cur.status) || cur.venueId) throw conflict('invalid_status');
       const row = await this.repo.update(tx, id, { status, rejectReason: status === 'REJECTED' ? rejectReason : '', updatedAt: this.now() });
-      await this.record(tx, id, adminId, reviewAction(status), [], rejectReason);
+      await this.record(tx, id, adminId, reviewAction(status), { note: rejectReason });
       return row;
     });
     return presentApplication(app);
@@ -332,7 +353,9 @@ export class ApplicationsService {
     if (!validChangeRequest(patch, app, (c) => cities.some((x) => x.id === c && x.country === 'MD'))) throw badRequest('invalid_fields');
     const change = await this.repo.transaction(async (tx) => {
       const row = await this.repo.insertChange(tx, { id: randomUUID(), applicationId: id, ownerUserId: ownerId, status: 'PENDING', patch, createdAt: this.now() });
-      await this.record(tx, id, ownerId, 'PROFILE_CHANGE_REQUESTED');
+      // What the owner asks for, against the profile as it is now.
+      const { changed, changes } = applyPatch(profileOf(app), patch);
+      await this.record(tx, id, ownerId, 'PROFILE_CHANGE_REQUESTED', { changed, changes, changeRequestId: row.id });
       return row;
     });
     return presentChange(change);
@@ -350,16 +373,16 @@ export class ApplicationsService {
       if (status === 'APPROVED') {
         const app = await this.repo.lock(tx, c.applicationId);
         if (!app) throw notFound('not_found');
-        const { next, changed } = applyPatch(profileOf(app), c.patch);
+        const { next, changed, changes } = applyPatch(profileOf(app), c.patch);
         await this.repo.update(tx, app.id, { ...next, updatedAt: this.now() });
         // The live venue gets only the requested fields; the rest of its profile is left as it is.
         const venuePatch = venueChanges(next, changed);
         if (app.venueId && Object.keys(venuePatch).length) await this.repo.updateVenue(tx, app.venueId, venuePatch);
-        await this.record(tx, app.id, adminId, 'PROFILE_CHANGE_APPROVED', [], note);
+        await this.record(tx, app.id, adminId, 'PROFILE_CHANGE_APPROVED', { changed, changes, changeRequestId: c.id, note });
         return this.repo.updateChange(tx, changeId, { status: 'APPROVED' });
       }
       if (status === 'REJECTED') {
-        await this.record(tx, c.applicationId, adminId, 'PROFILE_CHANGE_REJECTED', [], note);
+        await this.record(tx, c.applicationId, adminId, 'PROFILE_CHANGE_REJECTED', { changeRequestId: c.id, note });
         return this.repo.updateChange(tx, changeId, { status: 'REJECTED', note });
       }
       throw badRequest('bad_request');

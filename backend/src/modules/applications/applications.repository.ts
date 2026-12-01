@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import {
   applicationActivities,
@@ -68,8 +68,14 @@ export class ApplicationsRepository {
     await db.insert(applicationActivities).values(row);
   }
 
-  activity(appId: string): Promise<ActivityRow[]> {
-    return this.db.select().from(applicationActivities).where(eq(applicationActivities.applicationId, appId)).orderBy(desc(applicationActivities.createdAt));
+  /** The application journal, newest first, with each author's name as it is now (the CRM and the system have none). */
+  activity(appId: string): Promise<Array<ActivityRow & { actorName: string }>> {
+    return this.db
+      .select({ ...getTableColumns(applicationActivities), actorName: sql<string>`coalesce(nullif(trim(${users.displayName}), ''), nullif(trim(${users.firstName} || ' ' || ${users.lastName}), ''), ${users.email}, '')` })
+      .from(applicationActivities)
+      .leftJoin(users, eq(users.id, applicationActivities.actorUserId))
+      .where(eq(applicationActivities.applicationId, appId))
+      .orderBy(desc(applicationActivities.createdAt));
   }
 
   /** Deletes the application and its published venue with everything at it. */

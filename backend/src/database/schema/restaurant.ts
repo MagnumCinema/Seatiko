@@ -55,6 +55,13 @@ export const applicationActivities = pgTable(
     actorRole: text().notNull().default('system'),
     action: text().notNull(),
     changedFields: textList('changed_fields'),
+    /**
+     * What changed, "was → became" (BACKEND_TASKS №34): profile fields (localized ones as { ru, en, ro },
+     * the map point as `location` { lat, lng }), a photo's URL under `photos`. Empty for older entries.
+     */
+    changes: jsonb().$type<ActivityChange[]>().notNull().default([]),
+    /** The change request a PROFILE_CHANGE_* entry belongs to ('' for other actions). */
+    changeRequestId: text().notNull().default(''),
     note: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
   },

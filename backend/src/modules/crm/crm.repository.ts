@@ -4,6 +4,7 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq, gte, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import {
+  type ActivityChange,
   applicationActivities,
   applications,
   cities,
@@ -142,10 +143,10 @@ export class CrmRepository {
   }
 
   /** Descriptive fields edited in the CRM, journaled as CRM_PROFILE_UPDATED. */
-  async updateApplicationFromCrm(id: string, patch: Partial<typeof applications.$inferInsert>, changed: string[], at: string): Promise<void> {
+  async updateApplicationFromCrm(id: string, patch: Partial<typeof applications.$inferInsert>, changed: string[], changes: ActivityChange[], at: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx.update(applications).set({ ...patch, updatedAt: at }).where(eq(applications.id, id));
-      await tx.insert(applicationActivities).values({ id: randomUUID(), applicationId: id, actorUserId: 'twenty-crm', actorRole: 'system', action: 'CRM_PROFILE_UPDATED', changedFields: changed, createdAt: at });
+      await tx.insert(applicationActivities).values({ id: randomUUID(), applicationId: id, actorUserId: 'twenty-crm', actorRole: 'system', action: 'CRM_PROFILE_UPDATED', changedFields: changed, changes, createdAt: at });
     });
   }
 

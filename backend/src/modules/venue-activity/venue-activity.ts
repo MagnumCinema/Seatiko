@@ -105,14 +105,16 @@ export class VenueActivityService {
     const rows = await this.db.execute<FeedRow>(sql`
       select * from (
         select id, venue_id, actor_user_id, actor_role, actor_name, action, target_type, target_id, target_label, changes, note,
-          created_at::text as created_at, 'venue' as source
+          created_at::text as created_at, 'venue' as source, '' as change_request_id
         from venue_activities
         union all
         select aa.id, coalesce(a.venue_id, a.id), aa.actor_user_id, aa.actor_role,
           coalesce(nullif(trim(u.display_name), ''), nullif(trim(u.first_name || ' ' || u.last_name), ''), u.email, ''),
           aa.action, 'profile', a.id, a.name->>'ru',
-          (select coalesce(jsonb_agg(jsonb_build_object('field', f, 'before', null, 'after', null)), '[]'::jsonb) from unnest(aa.changed_fields) f),
-          aa.note, aa.created_at::text, 'profile'
+          -- Entries since №34 carry "was → became"; older ones only the names of the fields.
+          case when jsonb_array_length(aa.changes) > 0 then aa.changes
+            else (select coalesce(jsonb_agg(jsonb_build_object('field', f, 'before', null, 'after', null)), '[]'::jsonb) from unnest(aa.changed_fields) f) end,
+          aa.note, aa.created_at::text, 'profile', aa.change_request_id
         from application_activities aa join applications a on a.id = aa.application_id left join users u on u.id = aa.actor_user_id
       ) feed
       where true
@@ -140,6 +142,7 @@ export class VenueActivityService {
         ...(r.target_label ? { target_label: r.target_label } : {}),
         changes: r.changes ?? [],
         ...(r.note ? { note: r.note } : {}),
+        ...(r.change_request_id ? { change_request_id: r.change_request_id } : {}),
         source: r.source,
         created_at: formatDbTime(r.created_at),
       })),
@@ -172,6 +175,7 @@ type FeedRow = {
   note: string;
   created_at: string;
   source: 'venue' | 'profile';
+  change_request_id: string;
 };
 
 export type FeedQuery = {
