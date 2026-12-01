@@ -4,6 +4,9 @@ import { and, asc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { staffMembers, users, workShifts } from '../../database/schema/index.js';
 
+/** The database or a transaction on it. */
+export type Tx = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
+
 export type MemberRow = typeof staffMembers.$inferSelect;
 export type ShiftRow = typeof workShifts.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
@@ -124,14 +127,39 @@ export class StaffTeamRepository {
     return this.db.select().from(workShifts).where(inArray(workShifts.staffId, memberIds)).orderBy(asc(workShifts.date), asc(workShifts.startTime));
   }
 
-  async insertShift(row: typeof workShifts.$inferInsert): Promise<ShiftRow> {
-    const [created] = await this.db.insert(workShifts).values(row).returning();
+  async insertShift(row: typeof workShifts.$inferInsert, db: Tx = this.db): Promise<ShiftRow> {
+    const [created] = await db.insert(workShifts).values(row).returning();
     return created;
   }
 
-  async updateShift(id: string, patch: Partial<typeof workShifts.$inferInsert>): Promise<ShiftRow> {
-    const [row] = await this.db.update(workShifts).set(patch).where(eq(workShifts.id, id)).returning();
+  async updateShift(id: string, patch: Partial<typeof workShifts.$inferInsert>, db: Tx = this.db): Promise<ShiftRow> {
+    const [row] = await db.update(workShifts).set(patch).where(eq(workShifts.id, id)).returning();
     return row;
+  }
+
+  /** Runs `fn` in a transaction holding a lock on one person, so two checks cannot both pass (№30). */
+  personLocked<T>(personKey: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`shift-person:${personKey}`}))`);
+      return fn(tx);
+    });
+  }
+
+  /** Every membership of the same person (by account, else e-mail), in all venues, except deactivated ones. */
+  async personMemberIds(m: Pick<MemberRow, 'id' | 'userId' | 'email'>, db: Tx = this.db): Promise<string[]> {
+    const rows = await db
+      .select({ id: staffMembers.id })
+      .from(staffMembers)
+      .where(and(ne(staffMembers.status, 'REVOKED'), or(m.userId ? eq(staffMembers.userId, m.userId) : sql`false`, sql`lower(${staffMembers.email}) = ${m.email.toLowerCase()}`)));
+    return [...new Set([m.id, ...rows.map((r) => r.id)])];
+  }
+
+  /** Shifts that hold these memberships' time from `from` to `to` (a swap request still does). */
+  shiftsAround(staffIds: string[], from: string, to: string, exceptId = '', statuses = ['PENDING', 'CONFIRMED', 'SWAP_REQUESTED'], db: Tx = this.db): Promise<ShiftRow[]> {
+    return db
+      .select()
+      .from(workShifts)
+      .where(and(inArray(workShifts.staffId, staffIds), gte(workShifts.date, from), sql`${workShifts.date} <= ${to}`, inArray(workShifts.status, statuses), ne(workShifts.id, exceptId)));
   }
 
   /** Upcoming (today and later) shifts of a member take their new role. */
