@@ -12,6 +12,7 @@ import {
   eventInquiries,
   menuItems,
   profileChangeRequests,
+  supportRequests,
   reservations,
   staffMembers,
   tables,
@@ -123,6 +124,19 @@ export class CrmRepository {
       .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, eq(users.role, 'admin'), isNull(users.deletedAt)))
       .limit(1);
     return row?.id;
+  }
+
+  supportRequests() {
+    return this.db.select().from(supportRequests).orderBy(asc(supportRequests.createdAt));
+  }
+
+  /** The team's status of a support request, set in the CRM (TWENTY_PLAN T4). */
+  async setSupportStatusFromCrm(id: string, status: string, at: string): Promise<'ok' | 'missing'> {
+    const [row] = await this.db.select({ status: supportRequests.status }).from(supportRequests).where(eq(supportRequests.id, id));
+    if (!row) return 'missing';
+    if (row.status === status) return 'ok';
+    await this.db.update(supportRequests).set({ status, updatedAt: at, resolvedAt: status === 'RESOLVED' ? at : null }).where(eq(supportRequests.id, id));
+    return 'ok';
   }
 
   changeRequests() {

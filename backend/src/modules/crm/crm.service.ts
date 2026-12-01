@@ -38,9 +38,9 @@ export type CrmStatus = {
   failures?: CrmFailure[];
 };
 
-type CrmKind = 'person' | 'company' | 'reservation' | 'staffShift' | 'eventRequest' | 'venueMonth' | 'changeRequest';
+type CrmKind = 'person' | 'company' | 'reservation' | 'staffShift' | 'eventRequest' | 'venueMonth' | 'changeRequest' | 'supportRequest';
 type CrmFailure = { kind: CrmKind; id: string; error: string };
-const PLURAL: Record<CrmKind, string> = { person: 'people', company: 'companies', reservation: 'reservations', staffShift: 'staffShifts', eventRequest: 'eventRequests', venueMonth: 'venueMonths', changeRequest: 'changeRequests' };
+const PLURAL: Record<CrmKind, string> = { person: 'people', company: 'companies', reservation: 'reservations', staffShift: 'staffShifts', eventRequest: 'eventRequests', venueMonth: 'venueMonths', changeRequest: 'changeRequests', supportRequest: 'supportRequests' };
 /** The field holding the Seatiko id on each CRM object. */
 const KEY_FIELD: Record<CrmKind, string> = {
   person: 'seatikoUserId',
@@ -50,6 +50,7 @@ const KEY_FIELD: Record<CrmKind, string> = {
   eventRequest: 'seatikoInquiryId',
   venueMonth: 'seatikoMonthKey',
   changeRequest: 'seatikoChangeRequestId',
+  supportRequest: 'seatikoSupportId',
 };
 
 const iso = (d: Date) => formatTime(d);
@@ -174,7 +175,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       this.schemaReady = true;
     }
     this.runFailures = [];
-    const [users, apps, activities, cityRows, bookings, staff, shifts, inquiries, roleNames, changeRows, approvedChanges] = await Promise.all([
+    const [users, apps, activities, cityRows, bookings, staff, shifts, inquiries, roleNames, changeRows, approvedChanges, supportRows] = await Promise.all([
       this.repo.users(),
       this.repo.applications(),
       this.repo.activities(),
@@ -186,6 +187,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       this.repo.roleNames(),
       this.repo.changeRequests(),
       this.repo.approvedChanges(),
+      this.repo.supportRequests(),
     ]);
     const userById = new Map(users.map((u) => [u.id, u]));
     const cityName = new Map(cityRows.map((c) => [c.id, c.name.ro]));
@@ -240,6 +242,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     for (const m of staff) if (m.userId && m.status === 'ACTIVE' && appOfVenue.has(m.venueId)) wanted.add(m.userId);
     for (const { r } of bookings) if (appOfVenue.has(r.venueId) && !isDemoGuest(r.userId)) wanted.add(r.userId);
     for (const q of inquiries) if (appOfVenue.has(q.venueId) && !isDemoGuest(q.userId)) wanted.add(q.userId);
+    for (const s of supportRows) if (s.userId && !isDemoGuest(s.userId)) wanted.add(s.userId);
     for (const id of linkedPeople.keys()) wanted.add(id);
     const workplace = workplaces(realApps, staff, roleNames);
     const hoursByUser = new Map<string, { shiftsThisWeek: number; hoursThisWeek: number; hoursThisMonth: number }>();
@@ -284,7 +287,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
 
     // 3. Bookings of real restaurants.
     const appByVenue = new Map(realApps.filter((a) => a.venueId).map((a) => [a.venueId!, a]));
-    await this.push(
+    const reservationIds = await this.push(
       client,
       'reservation',
       bookings.flatMap(({ r, tableNumber }) => {
@@ -412,7 +415,35 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       { deleteMissing: true },
     );
 
-    // 7. Restaurant months (12 months of each published restaurant), from the same reports.
+    // 7. Support requests (TWENTY_PLAN T4): the team sets the status in the CRM, it comes back by webhook.
+    const supportTopics: Record<string, string> = { BOOKING: 'Бронь', COMPLAINT: 'Жалоба', VENUE: 'Заведение', ACCOUNT: 'Аккаунт', OTHER: 'Другое' };
+    await this.push(
+      client,
+      'supportRequest',
+      supportRows.map((s) => {
+        const app = s.venueId ? appOfVenue.get(s.venueId) : undefined;
+        return {
+          seatikoId: s.id,
+          payload: {
+            name: `${supportTopics[s.topic] ?? s.topic} · ${s.email}`,
+            seatikoSupportId: s.id,
+            topic: s.topic,
+            supportStatus: s.status,
+            message: s.message,
+            contactEmail: emailValue(s.email),
+            contactName: s.name,
+            pageUrl: s.pageUrl,
+            submittedAt: formatDbTime(s.createdAt),
+            resolvedAt: s.resolvedAt ? formatDbTime(s.resolvedAt) : null,
+            personId: s.userId ? (personIds.get(s.userId) ?? null) : null,
+            restaurantId: app ? (companyIds.get(app.id) ?? null) : null,
+            reservationId: s.reservationId ? (reservationIds.get(s.reservationId) ?? null) : null,
+          },
+        };
+      }),
+    );
+
+    // 8. Restaurant months (12 months of each published restaurant), from the same reports.
     await this.push(
       client,
       'venueMonth',
@@ -420,7 +451,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       { deleteMissing: figures.complete },
     );
 
-    // 8. Onboarding tasks (a few records; listed at most once a minute).
+    // 9. Onboarding tasks (a few records; listed at most once a minute).
     if (this.clock.now().getTime() - this.tasksAt >= 60_000) {
       await this.syncTasks(client, realApps, companyIds, activities);
       this.tasksAt = this.clock.now().getTime();
@@ -690,6 +721,16 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       if (changed.length) await this.repo.updateApplicationFromCrm(appId, next, changed, changes, now);
       this.trigger();
       return true;
+    }
+
+    if (name === 'supportRequest.updated') {
+      const id = text(data, 'seatikoSupportId');
+      const status = text(data, 'supportStatus');
+      if (!id || !status) return false;
+      if (!['NEW', 'IN_PROGRESS', 'RESOLVED'].includes(status)) throw new Error('invalid_status');
+      const result = await this.repo.setSupportStatusFromCrm(id, status, now);
+      if (result === 'ok') this.trigger();
+      return result === 'ok';
     }
 
     if (name === 'eventRequest.updated') {
