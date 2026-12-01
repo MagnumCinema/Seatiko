@@ -4,7 +4,8 @@ import { api, chisinauDate, localTime, newGuest, publishedVenue } from './client
 
 let venue: Awaited<ReturnType<typeof publishedVenue>>;
 let other: Awaited<ReturnType<typeof publishedVenue>>;
-let guest: Awaited<ReturnType<typeof newGuest>>;
+// One active booking per guest: three guests, the first one with a phone.
+const guests: Awaited<ReturnType<typeof newGuest>>[] = [];
 const ids: string[] = [];
 
 const list = (query: Record<string, string | number | undefined> = {}, token = venue.ownerToken) =>
@@ -13,15 +14,15 @@ const list = (query: Record<string, string | number | undefined> = {}, token = v
 beforeAll(async () => {
   venue = await publishedVenue();
   other = await publishedVenue();
-  guest = await newGuest('list');
-  await api('PATCH', '/api/v1/me', { token: guest.token, body: { phone: '+37369111222' } });
-  for (const [day, time, table] of [
+  for (let i = 0; i < 3; i++) guests.push(await newGuest(`list-${i}`));
+  await api('PATCH', '/api/v1/me', { token: guests[0].token, body: { phone: '+37369111222' } });
+  for (const [i, [day, time, table]] of ([
     [2, '12:00', 0],
     [3, '13:00', 1],
     [4, '14:00', 2],
-  ] as const) {
+  ] as const).entries()) {
     const res = await api('POST', '/api/v1/reservations', {
-      token: guest.token,
+      token: guests[i].token,
       body: { venue_id: venue.venueId, table_id: venue.tables[table].id, guests: 2, reserved_for: localTime(day, time), notes: day === 2 ? 'У окна' : undefined },
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -50,7 +51,7 @@ describe('cabinet booking list (№23, №29)', () => {
   it('filters by venue day and status, and pages with a cursor', async () => {
     const day = await list({ from: chisinauDate(3), to: chisinauDate(3) });
     expect(day.body.reservations.map((r: any) => r.id)).toEqual([ids[1]]);
-    await api('POST', `/api/v1/reservations/${ids[2]}/cancel`, { token: guest.token, body: {} });
+    await api('POST', `/api/v1/reservations/${ids[2]}/cancel`, { token: guests[2].token, body: {} });
     expect((await list({ status: 'CANCELLED' })).body.reservations.map((r: any) => r.id)).toEqual([ids[2]]);
     expect((await list({ status: 'CONFIRMED,PENDING' })).body.reservations.map((r: any) => r.id)).toEqual([ids[1], ids[0]]);
 
@@ -73,7 +74,7 @@ describe('cabinet booking list (№23, №29)', () => {
   });
 
   it('tells "I am coming" from a guest at the table (seated_at)', async () => {
-    await api('POST', `/api/v1/reservations/${ids[1]}/confirm-arrival`, { token: guest.token, body: {} });
+    await api('POST', `/api/v1/reservations/${ids[1]}/confirm-arrival`, { token: guests[1].token, body: {} });
     const coming = (await list()).body.reservations.find((r: any) => r.id === ids[1]);
     expect(coming).toMatchObject({ status: 'CHECKED_IN', arrival_confirmed_at: expect.any(String) });
     expect(coming.seated_at).toBeUndefined();
@@ -82,7 +83,8 @@ describe('cabinet booking list (№23, №29)', () => {
     const avail = await api('GET', '/api/v1/availability', { query: { date: chisinauDate(0), guests: 2, limit: 12 } });
     const slot = avail.body.venues.find((v: any) => v.venue_id === venue.venueId)?.slots?.[0];
     if (!slot || new Date(slot.starts_at).getTime() > Date.now() + 3 * 3600_000) return;
-    const today = await api('POST', '/api/v1/reservations', { token: guest.token, body: { venue_id: venue.venueId, table_id: slot.table_id, guests: 2, reserved_for: slot.starts_at } });
+    const walkIn = await newGuest('list-today');
+    const today = await api('POST', '/api/v1/reservations', { token: walkIn.token, body: { venue_id: venue.venueId, table_id: slot.table_id, guests: 2, reserved_for: slot.starts_at } });
     await api('POST', `/api/v1/restaurant/reservations/${today.body.reservation.id}/seat`, { token: venue.ownerToken });
     expect((await list()).body.reservations.find((r: any) => r.id === today.body.reservation.id).seated_at).toEqual(expect.any(String));
   });
