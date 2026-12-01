@@ -7,7 +7,6 @@ import {
   fill,
   LockIcon,
   PlusIcon,
-  withSupportLink,
   type SiteCopy,
 } from "@/components/cabinet-profile-fields";
 import {
@@ -306,7 +305,7 @@ export function PhotosSection({
         {(published || changeable) && !changing && (
           <p className="vp-note">
             <LockIcon />
-            <span>{withSupportLink(t.photosPublishedNote)}</span>
+            <span>{t.photosPublishedNote}</span>
           </p>
         )}
         {canChange && !changing && (
