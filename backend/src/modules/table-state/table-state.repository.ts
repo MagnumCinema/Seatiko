@@ -139,18 +139,30 @@ export class TableStateRepository {
     return extended;
   }
 
-  /** Tables whose next booking became due (release_before_min before it) while they still show FREE. */
+  /**
+   * Tables whose stored state is behind the clock: FREE while their next booking became due
+   * (release_before_min before it), or RESERVED for a booking not due yet or no longer expected.
+   */
   async dueToReserve(now: Date): Promise<string[]> {
+    const at = now.toISOString();
     const rows = await this.db.execute<{ table_id: string }>(sql`
       select distinct rt.table_id from ${reservationTables} rt
       join ${reservations} r on r.id = rt.reservation_id
       join ${tables} t on t.id = rt.table_id
       join ${venues} v on v.id = r.venue_id
       where rt.active and r.status in ('PENDING', 'CONFIRMED', 'CHECKED_IN')
-        and upper(rt.blocks) > ${now.toISOString()}
-        and r.reserved_for - make_interval(mins => v.release_before_min) <= ${now.toISOString()}
+        and upper(rt.blocks) > ${at}
+        and r.reserved_for - make_interval(mins => v.release_before_min) <= ${at}
         and t.status = 'FREE'
-        and not exists (select 1 from ${sessions} s where s.reservation_id = r.id)`);
+        and not exists (select 1 from ${sessions} s where s.reservation_id = r.id)
+      union
+      select t.id from ${tables} t
+      join ${reservations} r on r.id = t.reservation_id
+      join ${venues} v on v.id = t.venue_id
+      where t.status = 'RESERVED'
+        and (r.reserved_for - make_interval(mins => v.release_before_min) > ${at}
+             or r.status not in ('PENDING', 'CONFIRMED', 'CHECKED_IN'))
+      limit 500`);
     return rows.rows.map((r) => r.table_id);
   }
 

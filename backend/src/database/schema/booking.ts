@@ -23,6 +23,8 @@ export const reservations = pgTable(
     cancelReason: text().notNull().default(''),
     /** The guest cancelled later than the venue's free_cancel_before_min (BACKEND_TASKS №41). */
     cancelledLate: boolean().notNull().default(false),
+    /** The status a guest's cancellation replaced, so "Undo" can bring it back for UNDO_CANCEL_SECONDS (BACKEND_TASKS №63). */
+    statusBeforeCancel: text().notNull().default(''),
     source: text().notNull().default('WEB'),
     notes: text().notNull().default(''),
     arrivalConfirmedAt: ts('arrival_confirmed_at'),
@@ -98,6 +100,8 @@ export const eventInquiries = pgTable(
     notes: text().notNull().default(''),
     /** PENDING | CONTACTED | CONFIRMED */
     status: text().notNull().default('PENDING'),
+    /** How long the event lasts (60–600 min); null when the guest did not say (BACKEND_TASKS №64). */
+    durationMin: integer(),
     adminPhone: text().notNull().default(''),
     adminTelegram: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),

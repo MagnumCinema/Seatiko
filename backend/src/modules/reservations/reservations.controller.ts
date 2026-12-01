@@ -43,7 +43,14 @@ const inquiryBody = z.object({
   contact_method: z.string().min(1),
   contact_phone: z.string().min(1),
   contact_name: z.string().min(1),
-  notes: z.string().optional(),
+  // Wishes for the event: cleaned like a booking comment, longer (the site allows 600 plus its own line).
+  notes: z
+    .string()
+    .transform(cleanNotes)
+    .refine((s) => s.length <= 1000, 'notes_too_long')
+    .optional(),
+  // How long the event lasts (BACKEND_TASKS №64).
+  duration_min: z.number().int().min(60, 'invalid_duration').max(600, 'invalid_duration').optional(),
 });
 const watchBody = z.object({ venue_id: z.string().min(1) });
 
@@ -112,6 +119,13 @@ export class ReservationsController {
   @HttpCode(200)
   async cancel(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return { reservation: await this.reservations.cancel(user.id, id) };
+  }
+
+  /** "Undo" a cancellation within 30 s (the cancel answer says until when: undo_until). */
+  @Post('reservations/:id/restore')
+  @HttpCode(200)
+  async restore(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return { reservation: await this.reservations.restore(user.id, id) };
   }
 
   @Get('reservations/:id/preorder')

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { badRequest, conflict, forbidden, notFound, pgCode } from '../../core/errors/domain-error.js';
-import { Clock, dbDate } from '../../core/time/time.js';
+import { Clock, dbDate, formatTime } from '../../core/time/time.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import type { VenueRecord } from '../catalog/catalog.repository.js';
 import { tableBusyAt } from '../catalog/domain/availability.js';
@@ -27,6 +27,8 @@ import { presentReservation } from './reservations.presenter.js';
 import { type ReservationRow, ReservationsRepository, type TableRow, type Tx } from './reservations.repository.js';
 
 const DAY = 24 * 3600_000;
+/** How long a guest may undo their own cancellation (BACKEND_TASKS №63). */
+export const UNDO_CANCEL_SECONDS = 30;
 /** The reason a guest reads when the venue never confirmed the booking. */
 const NOT_CONFIRMED_IN_TIME = 'Ресторан не подтвердил бронь до её времени';
 const ONE_ACTIVE_MESSAGE =
@@ -264,10 +266,47 @@ export class ReservationsService {
       // Later than the venue's free cancellation time (BACKEND_TASKS №41); a booking the venue never confirmed is never late.
       const venue = await this.catalog.publishedVenue(r.venueId, tx);
       const late = r.status !== 'PENDING' && venue !== undefined && now.getTime() > dbDate(r.reservedFor).getTime() - freeCancelBefore(venue) * 60_000;
-      await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'guest', cancelledLate: late, updatedAt: now.toISOString() });
+      await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'guest', cancelledLate: late, statusBeforeCancel: r.status, updatedAt: now.toISOString() });
       await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [id]), now);
       publish.push(...(await this.cancelPreorder(tx, r, now.toISOString())));
     });
+    for (const p of publish) p();
+    // "Undo" is open this long (BACKEND_TASKS №63): POST /reservations/:id/restore.
+    const undoUntil = new Date(this.clock.now().getTime() + UNDO_CANCEL_SECONDS * 1000);
+    return { ...(await this.present(id)), undo_until: formatTime(undoUntil) };
+  }
+
+  /**
+   * "Undo" right after the guest cancelled (BACKEND_TASKS №63): within UNDO_CANCEL_SECONDS the booking
+   * comes back with its status, tables and the preorder that cancellation stopped, if its tables and
+   * time are still free (409 slot_taken otherwise; 409 undo_expired after the window).
+   */
+  async restore(userId: string, id: string) {
+    const publish: Array<() => void> = [];
+    try {
+      await this.repo.transaction(async (tx) => {
+        const r = await this.own(tx, userId, id);
+        const now = this.clock.now();
+        if (r.status !== 'CANCELLED' || r.cancelledBy !== 'guest' || !r.statusBeforeCancel) throw conflict('invalid_status');
+        if (now.getTime() - dbDate(r.updatedAt).getTime() > UNDO_CANCEL_SECONDS * 1000) throw conflict('undo_expired');
+        if (await this.repo.hasActive(tx, userId, new Date(now.getTime() - ACTIVE_BOOKING_LOOKBACK_MS))) {
+          throw conflict('active_reservation_exists', { message: ONE_ACTIVE_MESSAGE });
+        }
+        await this.repo.reactivate(tx, id);
+        await this.repo.update(tx, id, { status: r.statusBeforeCancel, cancelledBy: '', cancelledLate: false, statusBeforeCancel: '', updatedAt: now.toISOString() });
+        await this.tableState.refresh(tx, await this.tableState.tablesOf(tx, id), now);
+        // The preorder this cancellation stopped goes back to the kitchen queue.
+        const o = await this.orders.cancelledWith(r.id, r.updatedAt, tx);
+        if (o) {
+          await this.orders.update(tx, o.id, { status: 'SUBMITTED', updatedAt: now.toISOString() });
+          const staff = await this.notifications.venueStaffRecipients(o.venueId, tx);
+          publish.push(await this.notifications.notify('PREORDER_UPDATED', staff, { venueId: o.venueId, reservationId: r.id, orderId: o.id, at: r.reservedFor }, tx));
+        }
+      });
+    } catch (error) {
+      if (overlapped(error)) throw conflict('slot_taken');
+      throw error;
+    }
     for (const p of publish) p();
     return this.present(id);
   }

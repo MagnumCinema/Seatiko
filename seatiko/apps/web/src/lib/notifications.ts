@@ -18,9 +18,11 @@ export const NOTIFICATION_TEXT: Record<string, MessageKey> = {
   RESERVATION_DECLINED: "notify.reservation_declined",
   WAITLIST_READY: "notify.waitlist_ready",
   WAITLIST_EXPIRED: "notify.waitlist_expired",
+  TABLE_RELEASE_DUE: "notify.table_release_due",
+  TABLE_RELEASE_EXTENDED: "notify.table_release_extended",
 };
 
-const STAFF_KINDS = new Set(["PREORDER_CREATED", "PREORDER_UPDATED", "PREORDER_CANCELLED", "RESERVATION_PENDING"]);
+const STAFF_KINDS = new Set(["PREORDER_CREATED", "PREORDER_UPDATED", "PREORDER_CANCELLED", "RESERVATION_PENDING", "TABLE_RELEASE_DUE"]);
 
 export function notificationTextKey(n: Pick<AppNotification, "kind">): MessageKey {
   return NOTIFICATION_TEXT[n.kind] ?? "notify.generic";

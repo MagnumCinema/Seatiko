@@ -119,7 +119,8 @@ export class CatalogRepository {
   }
 
   /** Reservations shown on the public board (not cancelled / no-show), with their primary table. */
-  scheduleReservations(venueId: string) {
+  /** Bookings on the board, optionally only those starting in [from, until) (BACKEND_TASKS №65). */
+  scheduleReservations(venueId: string, from?: Date, until?: Date) {
     return this.db
       .select({
         id: reservations.id,
@@ -131,7 +132,14 @@ export class CatalogRepository {
       })
       .from(reservations)
       .leftJoin(tables, eq(tables.id, reservations.tableId))
-      .where(and(eq(reservations.venueId, venueId), sql`${reservations.status} not in ('CANCELLED', 'NO_SHOW')`));
+      .where(
+        and(
+          eq(reservations.venueId, venueId),
+          sql`${reservations.status} not in ('CANCELLED', 'NO_SHOW')`,
+          from ? sql`${reservations.reservedFor} >= ${from.toISOString()}` : undefined,
+          until ? sql`${reservations.reservedFor} < ${until.toISOString()}` : undefined,
+        ),
+      );
   }
 
   async waitingCount(venueId: string): Promise<number> {

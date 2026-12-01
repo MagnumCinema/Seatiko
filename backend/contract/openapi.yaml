@@ -444,6 +444,66 @@ paths:
                       $ref: '#/components/schemas/Table'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/venues/{id}/availability/days:
+    get:
+      operationId: ListVenueAvailabilityDays
+      summary: List Venue Availability Days
+      description: >-
+        The booking calendar (BACKEND_TASKS №65): for each venue day from `from` (default today) to `to`
+        (default 6 days later; at most 62), whether the venue opens and whether a table is still free for the
+        party. Days outside the venue's booking window have has_free false. 400 invalid_date / invalid_range.
+      tags:
+        - Map and venues
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: guests
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+        - name: duration_min
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  days:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        date:
+                          type: string
+                          format: date
+                        open:
+                          type: boolean
+                        has_free:
+                          type: boolean
+                  timezone:
+                    type: string
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/venues/{id}/schedule:
     get:
       operationId: ListVenueSchedule
@@ -456,6 +516,17 @@ paths:
           required: true
           schema:
             type: string
+        - name: from
+          in: query
+          description: First venue day (YYYY-MM-DD); with `to`, only bookings starting on those days (at most 62).
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
       responses:
         '200':
           description: OK
@@ -1377,6 +1448,36 @@ paths:
                 properties:
                   order:
                     $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/reservations/{id}/restore:
+    post:
+      operationId: RestoreReservation
+      summary: Restore Reservation
+      description: >-
+        "Undo" the guest's own cancellation within 30 s (undo_until in the cancel answer): status, tables and the
+        preorder that cancellation stopped come back. 409 undo_expired after the window, slot_taken when the table
+        and time were booked meanwhile, active_reservation_exists when the guest booked again.
+      tags:
+        - Reservations
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reservation:
+                    $ref: '#/components/schemas/Reservation'
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/reservations/{id}/cancel:
@@ -4561,6 +4662,8 @@ components:
           $ref: '#/components/schemas/LocalizedString'
         event_type:
           type: string
+        duration_min:
+          type: integer
         guest_count:
           type: integer
         preferred_date:
@@ -4905,6 +5008,10 @@ components:
         cancelled_late:
           type: boolean
           description: The guest cancelled later than the venue's free_cancel_before_min (omitted otherwise).
+        undo_until:
+          type: string
+          format: date-time
+          description: Only in the answer of the guest's cancel; POST /reservations/{id}/restore works until then.
         source:
           type: string
         notes:
@@ -5700,6 +5807,13 @@ components:
           type: string
         event_type:
           type: string
+          enum: [birthday, banquet, corporate, romantic, wedding, anniversary, business_lunch, other]
+          description: Other values are stored as other.
+        duration_min:
+          type: integer
+          minimum: 60
+          maximum: 600
+          description: "How long the event lasts (400 invalid_duration outside). preferred_date must start while the venue is open that day and end by closing (400 invalid_time, reason closed)."
         guest_count:
           type: integer
           minimum: 1

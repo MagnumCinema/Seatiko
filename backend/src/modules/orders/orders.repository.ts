@@ -55,6 +55,16 @@ export class OrdersRepository {
     return this.load(and(eq(orders.preorder, true), inArray(orders.reservationId, reservationIds), ne(orders.status, 'CANCELLED')), db);
   }
 
+  /** The booking's preorder cancelled at that very moment (by the guest's cancellation, to undo it). */
+  async cancelledWith(reservationId: string, at: string, db: Db = this.db): Promise<{ id: string; venueId: string } | undefined> {
+    const [row] = await db
+      .select({ id: orders.id, venueId: orders.venueId })
+      .from(orders)
+      .where(and(eq(orders.preorder, true), eq(orders.reservationId, reservationId), eq(orders.status, 'CANCELLED'), eq(orders.updatedAt, at)))
+      .limit(1);
+    return row;
+  }
+
   async count(db: Db = this.db): Promise<number> {
     const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(orders);
     return row?.n ?? 0;

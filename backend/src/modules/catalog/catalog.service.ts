@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { notFound } from '../../core/errors/domain-error.js';
-import { Clock, dbDate } from '../../core/time/time.js';
+import { Clock, dbDate, venueLocalTime } from '../../core/time/time.js';
 import { DEFAULT_CITY_ID } from '../../database/reference/cities.js';
 import { CatalogRepository, type Db, type TableRecord, type VenueRecord } from './catalog.repository.js';
 import { presentCity, presentMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
-import { type AvailabilityQuery, type AvailabilityTable, searchAvailability } from './domain/availability.js';
-import { quotedWaitMinutes, turnoverBuffer, visitMinutes } from './domain/booking-rules.js';
+import { type AvailabilityQuery, type AvailabilityTable, searchAvailability, venueAvailability } from './domain/availability.js';
+import { bookingDisabledReason, quotedWaitMinutes, turnoverBuffer, visitMinutes } from './domain/booking-rules.js';
+import { hoursOnWeekday, weekdayOf } from './domain/opening-hours.js';
 import { venueSchedule } from './domain/schedule.js';
 
 const DAY = 24 * 3600_000;
@@ -108,9 +109,36 @@ export class CatalogService {
     return { venue_id: venueId, waiting, quoted_wait_min: quotedWaitMinutes(waiting + 1, venue.freeTables, venue.tableCount, turnover), free_tables: venue.freeTables };
   }
 
-  async schedule(venueId: string) {
+  /**
+   * The booking calendar of a venue (BACKEND_TASKS №65): for each local date, whether it opens and
+   * whether a table is still free for the party then. Dates outside its booking window are closed.
+   */
+  async availabilityDays(venueId: string, dates: Array<{ year: number; month: number; day: number; iso: string }>, guests: number, durationMin: number) {
     const venue = await this.requireVenue(venueId);
-    const [reservations, tables] = await Promise.all([this.repo.scheduleReservations(venueId), this.repo.listTables(venueId)]);
+    const now = this.clock.now();
+    const bookable = bookingDisabledReason(venue) === null;
+    const tables = bookable ? (await this.repo.listTables(venueId)).map(toAvailabilityTable) : [];
+    const first = dates.length ? venueLocalTime(dates[0].year, dates[0].month, dates[0].day, 0) : now;
+    const last = dates.length ? venueLocalTime(dates.at(-1)!.year, dates.at(-1)!.month, dates.at(-1)!.day, 0) : now;
+    const blocks = (await this.repo.activeBlocks(tables.map((t) => t.id), new Date(first.getTime() - DAY), new Date(last.getTime() + 2 * DAY))).map((b) => ({
+      tableId: b.tableId,
+      from: dbDate(b.from),
+      until: dbDate(b.until),
+    }));
+    return dates.map((d) => {
+      const day = venueLocalTime(d.year, d.month, d.day, 12 * 60);
+      const open = hoursOnWeekday(venue.hoursText, weekdayOf(d)) !== null;
+      const free =
+        open &&
+        bookable &&
+        venueAvailability(venue, tables, blocks, { day, guests, durationMin, windowMin: 0, limit: 1, now }).result.slots.length > 0;
+      return { date: d.iso, open, has_free: free };
+    });
+  }
+
+  async schedule(venueId: string, range?: { from: Date; until: Date }) {
+    const venue = await this.requireVenue(venueId);
+    const [reservations, tables] = await Promise.all([this.repo.scheduleReservations(venueId, range?.from, range?.until), this.repo.listTables(venueId)]);
     const visit = visitMinutes(venue);
     return venueSchedule(
       reservations.map((r) => ({

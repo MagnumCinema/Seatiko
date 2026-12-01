@@ -7,6 +7,32 @@ import { CatalogService } from './catalog.service.js';
 import { DEFAULT_AVAILABILITY_WINDOW_MIN } from './domain/availability.js';
 
 const MAX_DAYS_OUT = 90;
+/** Longest range of days the calendar and the board answer at once. */
+const MAX_RANGE_DAYS = 62;
+
+/** A YYYY-MM-DD calendar date, or 400 invalid_date. */
+function parseDate(raw: string): { year: number; month: number; day: number; iso: string } {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(raw);
+  const [y, mo, d] = m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (!m || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) throw badRequest('invalid_date');
+  return { year: y, month: mo, day: d, iso: raw };
+}
+
+/** Venue days from `from` (default today) to `to` (default from + 6), at most MAX_RANGE_DAYS, else 400 invalid_range. */
+function dateRange(from?: string, to?: string): Array<{ year: number; month: number; day: number; iso: string }> {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: VENUE_TIME_ZONE }).format(new Date());
+  const start = parseDate(from || today);
+  const startMs = Date.UTC(start.year, start.month - 1, start.day);
+  const end = to ? parseDate(to) : undefined;
+  const count = end ? Math.round((Date.UTC(end.year, end.month - 1, end.day) - startMs) / 86_400_000) + 1 : 7;
+  if (count < 1 || count > MAX_RANGE_DAYS) throw badRequest('invalid_range');
+  return Array.from({ length: count }, (_, i) => {
+    const d = new Date(startMs + i * 86_400_000);
+    return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), iso: d.toISOString().slice(0, 10) };
+  });
+}
+
 const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/i;
 
 /** Optional integer query param in [min, max], else the error code (as intQuery in Go). */
@@ -44,9 +70,25 @@ export class CatalogController {
     return { tables: await this.catalog.listTables(id) };
   }
 
+  /** The busy board; ?from=&to= (YYYY-MM-DD, venue days, at most 62) limits it to those days (BACKEND_TASKS №65). */
   @Get('venues/:id/schedule')
-  async schedule(@Param('id') id: string) {
-    return { slots: await this.catalog.schedule(id) };
+  async schedule(@Param('id') id: string, @Query('from') from?: string, @Query('to') to?: string) {
+    if (!from && !to) return { slots: await this.catalog.schedule(id) };
+    const days = dateRange(from, to);
+    const first = days[0];
+    const last = days.at(-1)!;
+    const range = { from: venueLocalTime(first.year, first.month, first.day, 0), until: venueLocalTime(last.year, last.month, last.day, 24 * 60) };
+    return { slots: await this.catalog.schedule(id, range) };
+  }
+
+  /** Calendar of a venue: [{ date, open, has_free }] for ?from=&to= (default: its booking window), ?guests=, ?duration_min=. */
+  @Get('venues/:id/availability/days')
+  @Header('Cache-Control', 'no-store')
+  async availabilityDays(@Param('id') id: string, @Query() q: Record<string, string | undefined>) {
+    const guests = intParam(q.guests, 2, 1, 50, 'invalid_guests');
+    const durationMin = intParam(q.duration_min ?? q.duration, 0, 0, 480, 'invalid_duration');
+    const days = dateRange(q.from, q.to);
+    return { days: await this.catalog.availabilityDays(id, days, guests, durationMin), timezone: VENUE_TIME_ZONE };
   }
 
   @Get('venues/:id/menu')

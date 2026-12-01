@@ -141,6 +141,11 @@ export class ReservationsRepository {
       );
   }
 
+  /** The booking holds its tables again (undo of a cancellation); the EXCLUDE constraint refuses it if taken. */
+  async reactivate(tx: Tx, id: string): Promise<void> {
+    await tx.update(reservationTables).set({ active: true }).where(eq(reservationTables.reservationId, id));
+  }
+
   async delete(tx: Tx, id: string): Promise<void> {
     await tx.delete(reservations).where(eq(reservations.id, id));
   }

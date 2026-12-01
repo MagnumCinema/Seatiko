@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { badRequest, notFound } from '../../core/errors/domain-error.js';
-import { Clock, formatDbTime } from '../../core/time/time.js';
+import { Clock, formatDbTime, venueLocalParts } from '../../core/time/time.js';
+import { hoursOnWeekday, weekdayOf } from '../catalog/domain/opening-hours.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { ReservationsRepository } from './reservations.repository.js';
 
@@ -20,7 +21,12 @@ export type InquiryInput = {
   contact_phone: string;
   contact_name: string;
   notes?: string;
+  duration_min?: number;
 };
+
+/** Event formats the site offers (BACKEND_TASKS №64); anything else is kept as "other". */
+export const EVENT_TYPES = ['birthday', 'banquet', 'corporate', 'romantic', 'wedding', 'anniversary', 'business_lunch', 'other'];
+export const eventType = (raw: string) => (EVENT_TYPES.includes(raw.trim().toLowerCase()) ? raw.trim().toLowerCase() : 'other');
 
 type InquiryRow = Awaited<ReturnType<ReservationsRepository['insertInquiry']>>;
 
@@ -32,6 +38,7 @@ function presentInquiry(q: InquiryRow, venueName: { ru: string; en: string; ro: 
     venue_name: venueName ?? EMPTY,
     event_type: q.eventType,
     guest_count: q.guestCount,
+    ...(q.durationMin ? { duration_min: q.durationMin } : {}),
     preferred_date: formatDbTime(q.preferredDate),
     contact_method: q.contactMethod,
     contact_phone: q.contactPhone,
@@ -58,12 +65,19 @@ export class GuestRequestsService {
     const venue = await this.catalog.publishedVenue(input.venue_id);
     if (!venue) throw notFound('venue_not_found');
     if (input.guest_count < 1) throw badRequest('invalid_params');
+    // The event must start while the venue is open that day and end by closing (its length, when given).
+    const local = venueLocalParts(input.preferred_date);
+    const minute = local.hour * 60 + local.minute;
+    const hours = hoursOnWeekday(venue.hoursText, weekdayOf(local));
+    const span = input.duration_min ?? 0;
+    if (!hours || minute < hours.openMin || minute + span > hours.closeMin) throw badRequest('invalid_time', { reason: 'closed' });
     const now = this.clock.now().toISOString();
     const row = await this.repo.insertInquiry({
       id: randomUUID(),
       userId,
       venueId: venue.id,
-      eventType: input.event_type,
+      eventType: eventType(input.event_type),
+      durationMin: input.duration_min ?? null,
       guestCount: input.guest_count,
       preferredDate: input.preferred_date.toISOString(),
       contactMethod: input.contact_method,
