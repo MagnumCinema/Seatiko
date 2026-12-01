@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ApplicationActivity, ProfileChangeRequest } from "@/lib/api";
+import type { ProfileChangeRequest, VenueActivity } from "@/lib/api";
 import {
   actionMeta,
   actorOf,
@@ -8,6 +8,7 @@ import {
   DEFAULT_HISTORY_FILTERS,
   filterEntries,
   filtersActive,
+  formatChangeValue,
   groupEntriesByDay,
   KNOWN_ACTIONS,
   linkChangeRequests,
@@ -17,23 +18,38 @@ import {
   sortEntries,
   toCsv,
   toHistoryEntry,
+  type ChangeValueCopy,
   type HistoryEntry,
 } from "@/lib/cabinet-history";
 
 const OWNER = "user-owner";
 
-function raw(partial: Partial<ApplicationActivity> & { id: string; action: string; created_at: string }): ApplicationActivity {
+/** A profile-journal row as GET /restaurant/activity sends it (application id as the target). */
+type RawInput = Partial<Omit<VenueActivity, "actor">> & {
+  id: string;
+  action: string;
+  created_at: string;
+  actor_role?: string;
+  actor_user_id?: string;
+  actor_name?: string;
+  changed_fields?: string[];
+};
+
+function raw({ actor_role = "owner", actor_user_id = OWNER, actor_name = "", changed_fields = [], ...partial }: RawInput): VenueActivity {
   return {
-    application_id: "app-1",
-    actor_user_id: OWNER,
-    actor_role: "restaurant",
-    changed_fields: [],
+    venue_id: "venue-1",
+    actor: { role: actor_role, user_id: actor_user_id, name: actor_name },
+    target_type: "profile",
+    target_id: "app-1",
+    target_label: "Олива",
+    changes: changed_fields.map((field) => ({ field, before: null, after: null })),
+    source: "profile",
     ...partial,
   };
 }
 
-function entry(partial: Partial<ApplicationActivity> & { id: string; action: string; created_at: string }): HistoryEntry {
-  const value = toHistoryEntry(raw(partial), OWNER);
+function entry(partial: RawInput): HistoryEntry {
+  const value = toHistoryEntry(raw(partial), OWNER, "app-1");
   if (!value) throw new Error("bad entry");
   return value;
 }
@@ -55,22 +71,61 @@ describe("actions", () => {
     expect(actionMeta("MENU_IMPORTED")).toEqual({ category: "other", tone: "muted", target: null });
     expect(entry({ id: "x", action: "MENU_IMPORTED", created_at: "2026-11-26T10:00:00Z" }).known).toBe(false);
   });
+
+  it("sends venue actions to their cabinet sections", () => {
+    expect(actionMeta("RESERVATION_NO_SHOW")).toEqual({ category: "bookings", tone: "danger", target: "reservations" });
+    expect(actionMeta("MENU_ITEM_STOPPED").target).toBe("menu");
+    expect(actionMeta("SHIFTS_COPIED").target).toBe("shifts");
+    expect(actionMeta("ROLE_UPDATED").category).toBe("team");
+    expect(actionMeta("RULES_UPDATED").target).toBe("rules");
+    expect(actionMeta("QR_REISSUED").category).toBe("floor");
+  });
 });
 
 describe("actorOf", () => {
-  it("tells the owner, Seatiko moderators, the CRM sync and other venue users apart", () => {
-    expect(actorOf({ actor_role: "restaurant", actor_user_id: OWNER }, OWNER)).toBe("owner");
-    expect(actorOf({ actor_role: "admin", actor_user_id: "user-admin" }, OWNER)).toBe("seatiko");
-    expect(actorOf({ actor_role: "system", actor_user_id: "twenty-crm" }, OWNER)).toBe("system");
-    expect(actorOf({ actor_role: "restaurant", actor_user_id: "" }, OWNER)).toBe("system");
-    expect(actorOf({ actor_role: "restaurant", actor_user_id: "user-manager" }, OWNER)).toBe("staff");
+  it("tells the owner, staff, guests, Seatiko moderators and the system apart", () => {
+    expect(actorOf({ role: "owner", user_id: OWNER }, OWNER)).toBe("owner");
+    expect(actorOf({ role: "admin", user_id: "user-admin" }, OWNER)).toBe("seatiko");
+    expect(actorOf({ role: "system", user_id: "twenty-crm" }, OWNER)).toBe("system");
+    expect(actorOf({ role: "owner", user_id: "" }, OWNER)).toBe("system");
+    expect(actorOf({ role: "staff", user_id: "user-manager" }, OWNER)).toBe("staff");
+    expect(actorOf({ role: "guest", user_id: "user-guest" }, OWNER)).toBe("guest");
   });
 });
 
 describe("toHistoryEntry", () => {
-  it("accepts the null the API sends for an empty field list", () => {
-    const value = entry({ id: "a", action: "APPLICATION_SUBMITTED", created_at: "2026-11-26T10:00:00Z", changed_fields: null });
-    expect(value.fields).toEqual([]);
+  it("reads profile entries as field names and venue entries as changes with a target", () => {
+    const profile = entry({ id: "a", action: "PROFILE_UPDATED", created_at: "2026-11-26T10:00:00Z", changed_fields: ["phone", "latitude"] });
+    expect(profile).toMatchObject({ appId: "app-1", fields: ["location", "phone"], changes: [], targetLabel: "" });
+
+    const venue = toHistoryEntry(
+      raw({
+        id: "b",
+        action: "RESERVATION_CANCELLED",
+        created_at: "2026-11-26T10:00:00Z",
+        source: "venue",
+        target_type: "reservation",
+        target_id: "res-1",
+        target_label: "30.11 19:00 · 4 · №5",
+        actor_role: "staff",
+        actor_user_id: "user-host",
+        actor_name: "Анна Коваленко",
+        changes: [{ field: "status", before: "CONFIRMED", after: "CANCELLED" }],
+        note: "Закрыто на банкет",
+      }),
+      OWNER,
+      "app-1",
+    );
+    expect(venue).toMatchObject({
+      category: "bookings",
+      target: "reservations",
+      actor: "staff",
+      actorName: "Анна Коваленко",
+      targetLabel: "30.11 19:00 · 4 · №5",
+      fields: [],
+      changes: [{ field: "status", before: "CONFIRMED", after: "CANCELLED" }],
+      note: "Закрыто на банкет",
+    });
   });
 
   it("drops the redundant «photos» field of photo actions", () => {
@@ -78,7 +133,7 @@ describe("toHistoryEntry", () => {
   });
 
   it("skips rows with a broken date", () => {
-    expect(toHistoryEntry(raw({ id: "a", action: "PHOTO_ADDED", created_at: "nope" }), OWNER)).toBeNull();
+    expect(toHistoryEntry(raw({ id: "a", action: "PHOTO_ADDED", created_at: "nope" }), OWNER, "app-1")).toBeNull();
   });
 
   it("trims the note", () => {
@@ -178,6 +233,45 @@ describe("patchRows", () => {
       { field: "hours", value: "09–23" },
     ]);
     expect(patchRows(null)).toEqual([]);
+  });
+});
+
+describe("formatChangeValue", () => {
+  const copy: ChangeValueCopy = {
+    yes: "да",
+    no: "нет",
+    empty: "пусто",
+    byDefault: "по умолчанию",
+    minutes: "{n} мин",
+    days: "{n} дн.",
+    money: "{n} MDL",
+    permissions: "прав: {n}",
+    customRole: "своя роль",
+    statuses: { CANCELLED: "отменена" },
+    roles: { cook: "Повар" },
+  };
+  const f = (field: string, value: unknown) => formatChangeValue(field, value, copy, "ru");
+
+  it("writes statuses, roles, money, minutes, days and yes/no in words", () => {
+    expect(f("status", "CANCELLED")).toBe("отменена");
+    expect(f("status", "WEIRD")).toBe("WEIRD");
+    expect(f("role", "cook")).toBe("Повар");
+    expect(f("role", "custom-0123456789ab")).toBe("своя роль");
+    expect(f("price", 55)).toBe("55 MDL");
+    expect(f("hold_minutes", 20)).toBe("20 мин");
+    expect(f("max_late_arrival_min", 0)).toBe("0 мин");
+    expect(f("booking_horizon_days", 7)).toBe("7 дн.");
+    expect(f("stopped", true)).toBe("да");
+    expect(f("permissions", ["floor.orders", "venue.menu_stop"])).toBe("прав: 2");
+  });
+
+  it("tells a reset booking rule from an empty value", () => {
+    expect(f("max_late_arrival_min", null)).toBe("по умолчанию");
+    expect(f("notes", null)).toBe("пусто");
+  });
+
+  it("shows booking times in the venue time zone", () => {
+    expect(f("reserved_for", "2026-11-30T17:00:00.000Z")).toMatch(/19:00/);
   });
 });
 

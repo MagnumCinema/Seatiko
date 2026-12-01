@@ -1,13 +1,13 @@
 /**
- * Owner cabinet → «История действий»: turns the application activity journal
- * (GET /restaurant/applications/:id/activity) and the owner's profile change
- * requests (GET /restaurant/change-requests) into a readable, filterable feed.
- * Pure functions only; the panel lives in components/cabinet-history.tsx.
+ * Owner cabinet → «История действий»: turns the venue journal (GET /restaurant/activity — bookings,
+ * floor, menu, team, roles, shifts, booking rules, and the application journal of profile, photos and
+ * moderation) and the owner's profile change requests (GET /restaurant/change-requests) into a
+ * readable, filterable feed. Pure functions only; the panel lives in components/cabinet-history.tsx.
  */
-import type { ApplicationActivity, ApplicationUpdate, ProfileChangeRequest } from "@/lib/api";
+import type { ApplicationUpdate, ProfileChangeRequest, VenueActivity, VenueActivityChange } from "@/lib/api";
 import { addDays, dayKey, normalizeSearch, VENUE_TIME_ZONE } from "@/lib/cabinet-bookings";
 
-/** Actions the API writes today (applications.service.ts, crm.repository.ts). */
+/** Actions the API writes today (venue-activity call sites, applications.service.ts, crm.repository.ts). */
 export const KNOWN_ACTIONS = [
   "APPLICATION_CREATED",
   "PROFILE_UPDATED",
@@ -22,31 +22,119 @@ export const KNOWN_ACTIONS = [
   "PROFILE_CHANGE_APPROVED",
   "PROFILE_CHANGE_REJECTED",
   "CRM_PROFILE_UPDATED",
+  "RESERVATION_CREATED",
+  "RESERVATION_REQUESTED",
+  "RESERVATION_UPDATED",
+  "RESERVATION_ARRIVAL_CONFIRMED",
+  "RESERVATION_CONFIRMED",
+  "RESERVATION_DECLINED",
+  "RESERVATION_CANCELLED",
+  "RESERVATION_RESTORED",
+  "RESERVATION_SEATED",
+  "RESERVATION_NO_SHOW",
+  "TABLE_STATUS_CHANGED",
+  "FLOOR_UPDATED",
+  "QR_REISSUED",
+  "MENU_ITEM_CREATED",
+  "MENU_ITEM_UPDATED",
+  "MENU_ITEM_DELETED",
+  "MENU_ITEM_STOPPED",
+  "MENU_ITEM_RESUMED",
+  "STAFF_INVITED",
+  "STAFF_JOINED",
+  "STAFF_REMOVED",
+  "STAFF_ROLE_CHANGED",
+  "ROLE_CREATED",
+  "ROLE_UPDATED",
+  "ROLE_DELETED",
+  "ROLES_PRESET_ADDED",
+  "SHIFT_CREATED",
+  "SHIFTS_CREATED",
+  "SHIFTS_COPIED",
+  "SHIFT_DELETED",
+  "SHIFT_REASSIGNED",
+  "SHIFT_RESPONDED",
+  "RULES_UPDATED",
 ] as const;
 export type KnownAction = (typeof KNOWN_ACTIONS)[number];
 
-export type HistoryCategory = "profile" | "photos" | "moderation" | "changes" | "other";
+export type HistoryCategory =
+  | "bookings"
+  | "floor"
+  | "menu"
+  | "team"
+  | "rules"
+  | "profile"
+  | "photos"
+  | "moderation"
+  | "changes"
+  | "other";
 export type HistoryTone = "ok" | "info" | "warn" | "danger" | "muted";
 /** Where an entry's link leads: a cabinet section or the public venue page. */
-export type HistoryTarget = "profile" | "overview" | "venue" | null;
-export type HistoryActor = "owner" | "seatiko" | "system" | "staff";
+export type HistoryTarget =
+  | "profile"
+  | "overview"
+  | "venue"
+  | "reservations"
+  | "floor"
+  | "menu"
+  | "staff"
+  | "shifts"
+  | "rules"
+  | null;
+export type HistoryActor = "owner" | "staff" | "guest" | "seatiko" | "system";
 
 type ActionMeta = { category: HistoryCategory; tone: HistoryTone; target: HistoryTarget };
 
+const m = (category: HistoryCategory, tone: HistoryTone, target: HistoryTarget): ActionMeta => ({ category, tone, target });
+
 const ACTION_META: Record<KnownAction, ActionMeta> = {
-  APPLICATION_CREATED: { category: "profile", tone: "muted", target: "profile" },
-  PROFILE_UPDATED: { category: "profile", tone: "info", target: "profile" },
-  PHOTO_ADDED: { category: "photos", tone: "info", target: "profile" },
-  PHOTO_REMOVED: { category: "photos", tone: "warn", target: "profile" },
-  APPLICATION_SUBMITTED: { category: "moderation", tone: "info", target: "overview" },
-  REVIEW_STARTED: { category: "moderation", tone: "muted", target: "overview" },
-  APPLICATION_APPROVED: { category: "moderation", tone: "ok", target: "overview" },
-  APPLICATION_REJECTED: { category: "moderation", tone: "danger", target: "profile" },
-  APPLICATION_PUBLISHED: { category: "moderation", tone: "ok", target: "venue" },
-  PROFILE_CHANGE_REQUESTED: { category: "changes", tone: "info", target: "profile" },
-  PROFILE_CHANGE_APPROVED: { category: "changes", tone: "ok", target: "profile" },
-  PROFILE_CHANGE_REJECTED: { category: "changes", tone: "danger", target: "profile" },
-  CRM_PROFILE_UPDATED: { category: "profile", tone: "info", target: "profile" },
+  APPLICATION_CREATED: m("profile", "muted", "profile"),
+  PROFILE_UPDATED: m("profile", "info", "profile"),
+  PHOTO_ADDED: m("photos", "info", "profile"),
+  PHOTO_REMOVED: m("photos", "warn", "profile"),
+  APPLICATION_SUBMITTED: m("moderation", "info", "overview"),
+  REVIEW_STARTED: m("moderation", "muted", "overview"),
+  APPLICATION_APPROVED: m("moderation", "ok", "overview"),
+  APPLICATION_REJECTED: m("moderation", "danger", "profile"),
+  APPLICATION_PUBLISHED: m("moderation", "ok", "venue"),
+  PROFILE_CHANGE_REQUESTED: m("changes", "info", "profile"),
+  PROFILE_CHANGE_APPROVED: m("changes", "ok", "profile"),
+  PROFILE_CHANGE_REJECTED: m("changes", "danger", "profile"),
+  CRM_PROFILE_UPDATED: m("profile", "info", "profile"),
+  RESERVATION_CREATED: m("bookings", "info", "reservations"),
+  RESERVATION_REQUESTED: m("bookings", "info", "reservations"),
+  RESERVATION_UPDATED: m("bookings", "info", "reservations"),
+  RESERVATION_ARRIVAL_CONFIRMED: m("bookings", "ok", "reservations"),
+  RESERVATION_CONFIRMED: m("bookings", "ok", "reservations"),
+  RESERVATION_DECLINED: m("bookings", "danger", "reservations"),
+  RESERVATION_CANCELLED: m("bookings", "warn", "reservations"),
+  RESERVATION_RESTORED: m("bookings", "info", "reservations"),
+  RESERVATION_SEATED: m("bookings", "ok", "reservations"),
+  RESERVATION_NO_SHOW: m("bookings", "danger", "reservations"),
+  TABLE_STATUS_CHANGED: m("floor", "muted", "floor"),
+  FLOOR_UPDATED: m("floor", "info", "floor"),
+  QR_REISSUED: m("floor", "warn", "floor"),
+  MENU_ITEM_CREATED: m("menu", "info", "menu"),
+  MENU_ITEM_UPDATED: m("menu", "info", "menu"),
+  MENU_ITEM_DELETED: m("menu", "warn", "menu"),
+  MENU_ITEM_STOPPED: m("menu", "warn", "menu"),
+  MENU_ITEM_RESUMED: m("menu", "ok", "menu"),
+  STAFF_INVITED: m("team", "info", "staff"),
+  STAFF_JOINED: m("team", "ok", "staff"),
+  STAFF_REMOVED: m("team", "warn", "staff"),
+  STAFF_ROLE_CHANGED: m("team", "info", "staff"),
+  ROLE_CREATED: m("team", "info", "staff"),
+  ROLE_UPDATED: m("team", "info", "staff"),
+  ROLE_DELETED: m("team", "warn", "staff"),
+  ROLES_PRESET_ADDED: m("team", "info", "staff"),
+  SHIFT_CREATED: m("team", "muted", "shifts"),
+  SHIFTS_CREATED: m("team", "muted", "shifts"),
+  SHIFTS_COPIED: m("team", "muted", "shifts"),
+  SHIFT_DELETED: m("team", "warn", "shifts"),
+  SHIFT_REASSIGNED: m("team", "info", "shifts"),
+  SHIFT_RESPONDED: m("team", "info", "shifts"),
+  RULES_UPDATED: m("rules", "info", "rules"),
 };
 
 const OTHER_META: ActionMeta = { category: "other", tone: "muted", target: null };
@@ -122,6 +210,7 @@ export function normalizeFields(keys: readonly string[] | null | undefined): str
 
 export type HistoryEntry = {
   id: string;
+  /** The cabinet application the entry belongs to. */
   appId: string;
   /** Instant in ms. */
   at: number;
@@ -131,35 +220,48 @@ export type HistoryEntry = {
   tone: HistoryTone;
   target: HistoryTarget;
   actor: HistoryActor;
-  /** Normalized field keys (see normalizeFields). Photo actions carry none: the title says it. */
+  /** The author's name as the journal stored it (empty for the system). */
+  actorName: string;
+  /** What the action was about: a booking line, a dish, a person, a role ("" when none). */
+  targetLabel: string;
+  /** Profile entries: normalized field keys (see normalizeFields). Photo actions carry none: the title says it. */
   fields: string[];
+  /** Venue entries: what changed, "was → became". */
+  changes: VenueActivityChange[];
   note: string;
 };
 
 /** Who did it, from the owner's point of view. */
-export function actorOf(entry: Pick<ApplicationActivity, "actor_role" | "actor_user_id">, ownerId: string): HistoryActor {
-  if (entry.actor_role === "admin") return "seatiko";
-  if (entry.actor_role === "system" || !entry.actor_user_id) return "system";
-  if (entry.actor_user_id === ownerId) return "owner";
+export function actorOf(actor: Pick<VenueActivity["actor"], "role" | "user_id">, ownerId: string): HistoryActor {
+  if (actor.role === "admin") return "seatiko";
+  if (actor.role === "system" || !actor.user_id) return "system";
+  if (actor.user_id === ownerId) return "owner";
+  if (actor.role === "guest") return "guest";
   return "staff";
 }
 
-export function toHistoryEntry(raw: ApplicationActivity, ownerId: string): HistoryEntry | null {
+/** One journal row of the venue `appId` as a feed entry; null when its date is broken. */
+export function toHistoryEntry(raw: VenueActivity, ownerId: string, appId: string): HistoryEntry | null {
   const at = Date.parse(raw.created_at);
   if (!Number.isFinite(at)) return null;
   const meta = actionMeta(raw.action);
-  const photo = meta.category === "photos";
+  const profile = raw.source === "profile";
+  const changes = raw.changes ?? [];
   return {
     id: raw.id,
-    appId: raw.application_id,
+    appId,
     at,
     action: raw.action,
     known: isKnownAction(raw.action),
     category: meta.category,
     tone: meta.tone,
     target: meta.target,
-    actor: actorOf(raw, ownerId),
-    fields: photo ? [] : normalizeFields(raw.changed_fields),
+    actor: actorOf(raw.actor ?? { role: "system", user_id: "" }, ownerId),
+    actorName: (raw.actor?.name ?? "").trim(),
+    // The profile journal names the venue as its target; the feed already shows the venue.
+    targetLabel: profile ? "" : (raw.target_label ?? "").trim(),
+    fields: profile && meta.category !== "photos" ? normalizeFields(changes.map((c) => c.field)) : [],
+    changes: profile ? [] : changes,
     note: (raw.note ?? "").trim(),
   };
 }
@@ -253,6 +355,83 @@ export function patchRows(patch: ApplicationUpdate | null | undefined): PatchRow
 export function clip(value: string, max = 140): string {
   const text = value.replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/* ---------- Venue changes ("was → became") ---------- */
+
+/** Words the change values are written with, in the current language. */
+export type ChangeValueCopy = {
+  yes: string;
+  no: string;
+  empty: string;
+  /** A booking rule reset to the platform default (null, BACKEND_TASKS №42). */
+  byDefault: string;
+  /** "{n} мин" */
+  minutes: string;
+  /** "{n} дн." */
+  days: string;
+  /** "{n} MDL" */
+  money: string;
+  /** "{n} прав" */
+  permissions: string;
+  /** A custom role whose key carries no name. */
+  customRole: string;
+  /** Booking, table, team and shift statuses by code. */
+  statuses: Record<string, string>;
+  /** Preset role names by key. */
+  roles: Record<string, string>;
+};
+
+/** Booking rules whose null means "the platform default". */
+const RULE_FIELDS = new Set([
+  "booking_interval_min",
+  "hold_minutes",
+  "preorder_lead_min",
+  "session_start_before_min",
+  "release_before_min",
+  "max_late_arrival_min",
+  "confirm_min_guests",
+  "waitlist_call_min",
+  "booking_horizon_days",
+  "min_notice_min",
+  "min_party_size",
+  "max_party_size",
+  "turnover_buffer_min",
+  "free_cancel_before_min",
+  "visit_duration_min",
+  "max_visit_duration_min",
+]);
+
+/** A booking rule: its null is a value ("by default"), not "nothing yet". */
+export const isRuleField = (field: string) => RULE_FIELDS.has(field);
+
+/** Fields whose values mean nothing to a reader (ids): the row shows that they changed, not the values. */
+export const OPAQUE_FIELDS = new Set(["table_ids"]);
+
+const fillN = (template: string, n: number | string) => template.replace("{n}", String(n));
+
+/** One side of a venue change as text: statuses, roles, minutes, money, dates and yes/no in words. */
+export function formatChangeValue(field: string, value: unknown, copy: ChangeValueCopy, locale: string, timeZone = VENUE_TIME_ZONE): string {
+  if (value === null || value === undefined || value === "") return RULE_FIELDS.has(field) ? copy.byDefault : copy.empty;
+  if (typeof value === "boolean") return value ? copy.yes : copy.no;
+  if (field === "status") return copy.statuses[String(value)] ?? String(value);
+  if (field === "role") {
+    const key = String(value);
+    return copy.roles[key] ?? (key.startsWith("custom-") ? copy.customRole : key);
+  }
+  if (field === "permissions" && Array.isArray(value)) return fillN(copy.permissions, value.length);
+  if (field === "price" && typeof value === "number") return fillN(copy.money, value);
+  if (field === "booking_horizon_days" && typeof value === "number") return fillN(copy.days, value);
+  if (/_min$|^hold_minutes$/.test(field) && typeof value === "number") return fillN(copy.minutes, value);
+  if ((field === "reserved_for" || field === "expected_arrival") && typeof value === "string") {
+    const at = Date.parse(value);
+    if (Number.isFinite(at)) {
+      return new Intl.DateTimeFormat(locale, { timeZone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+    }
+  }
+  if (Array.isArray(value)) return value.map(String).join(", ");
+  if (typeof value === "object") return JSON.stringify(value);
+  return clip(String(value));
 }
 
 /* ---------- Filters ---------- */

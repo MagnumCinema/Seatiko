@@ -259,6 +259,42 @@ export type ApplicationActivity = {
   created_at: string;
 };
 
+/** One "was → became" of a venue journal entry; profile entries carry field names only (null values). */
+export type VenueActivityChange = { field: string; before: unknown; after: unknown };
+
+/** An entry of the venue journal (GET /restaurant/activity, BACKEND_TASKS №33). */
+export type VenueActivity = {
+  id: string;
+  /** The published venue id, or the application id before publication. */
+  venue_id: string;
+  actor: { user_id: string; role: "owner" | "admin" | "staff" | "guest" | "system" | string; name: string };
+  action: string;
+  target_type: string;
+  target_id?: string;
+  target_label?: string;
+  changes: VenueActivityChange[];
+  note?: string;
+  /** `profile`: the application journal (profile, photos, moderation, change requests). */
+  source: "venue" | "profile";
+  created_at: string;
+};
+
+export type VenueActivityPage = { activity: VenueActivity[]; next_cursor?: string };
+
+/** What a venue role may do (BACKEND_TASKS №20). */
+export type VenuePermission = string;
+
+/** A venue the signed-in user owns or works at (GET /me/venues, BACKEND_TASKS №36). */
+export type MyVenue = {
+  venue_id: string;
+  application_id?: string;
+  name: LocalizedString;
+  published: boolean;
+  role: "owner" | "staff";
+  staff_role?: { key: string; name: string; color: string };
+  permissions: VenuePermission[];
+};
+
 export type ApplicationUpdate = {
   name?: LocalizedString;
   description?: LocalizedString;
@@ -883,6 +919,26 @@ export async function listApplicationActivity(
     `/api/v1/restaurant/applications/${id}/activity`,
   );
   return data.activity ?? [];
+}
+
+/**
+ * The venue journal, newest first: bookings, floor, menu, team, rules and the application journal in one
+ * feed. `venue_id` takes a venue or its application id; `cursor` is next_cursor of the previous page.
+ */
+export async function listVenueActivity(params: { venue_id?: string; cursor?: string; limit?: number } = {}): Promise<VenueActivityPage> {
+  const query = new URLSearchParams();
+  if (params.venue_id) query.set("venue_id", params.venue_id);
+  if (params.cursor) query.set("cursor", params.cursor);
+  if (params.limit) query.set("limit", String(params.limit));
+  const qs = query.toString();
+  const data = await apiFetch<VenueActivityPage>(`/api/v1/restaurant/activity${qs ? `?${qs}` : ""}`);
+  return { activity: data.activity ?? [], ...(data.next_cursor ? { next_cursor: data.next_cursor } : {}) };
+}
+
+/** Venues the user owns or works at, with their permissions there. */
+export async function fetchMyVenues(): Promise<{ admin: boolean; venues: MyVenue[] }> {
+  const data = await apiFetch<{ admin: boolean; venues: MyVenue[] }>("/api/v1/me/venues");
+  return { admin: Boolean(data.admin), venues: data.venues ?? [] };
 }
 
 export async function listRestaurantReservations(): Promise<

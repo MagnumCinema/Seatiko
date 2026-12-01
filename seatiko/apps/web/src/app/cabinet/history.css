@@ -221,6 +221,19 @@ html[data-theme="light"] .ch-intro > span { color: #246046; background: color-mi
   overflow-wrap: anywhere;
 }
 
+/* What the entry is about: a booking line, a dish, a person, a role. */
+.ch-target {
+  min-width: 0;
+  margin: 0;
+  color: var(--site-fg);
+  font-size: .8rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* "Was → became" of a venue change: the old value is quieter. */
+.ch-changes .ch-was { color: var(--site-muted); font-weight: 500; }
+
 /* Changed fields as chips. */
 .ch-fields {
   min-width: 0;

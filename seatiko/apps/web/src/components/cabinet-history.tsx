@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useLocale } from "@/components/locale-provider";
 import { SelectMenu, type SelectMenuOption } from "@/components/ui/select-menu";
 import {
-  listApplicationActivity,
   listMyChangeRequests,
+  listVenueActivity,
   pickLocale,
   type LocalizedString,
   type ProfileChangeRequest,
@@ -19,30 +19,38 @@ import {
   DEFAULT_HISTORY_FILTERS,
   filterEntries,
   filtersActive,
+  formatChangeValue,
   groupEntriesByDay,
+  isRuleField,
+  OPAQUE_FIELDS,
   linkChangeRequests,
   patchRows,
   sortEntries,
   toCsv,
   toHistoryEntry,
+  type ChangeValueCopy,
   type HistoryActor,
   type HistoryCategory,
   type HistoryCategoryFilter,
   type HistoryEntry,
   type HistoryFilters,
   type HistoryPeriod,
+  type HistoryTarget,
   type HistoryWho,
   type PatchRow,
 } from "@/lib/cabinet-history";
 import { getSiteCopy } from "@/lib/site-copy";
 
 const PAGE_SIZE = 30;
+/** Entries asked of the API at once (its maximum is 200). */
+const FEED_PAGE = 200;
 const ALL = "all";
 
-export type HistoryOpenTarget = "profile" | "overview";
+/** Cabinet sections an entry can open. */
+export type HistoryOpenTarget = Exclude<HistoryTarget, "venue" | null>;
 
-/** One venue's journal; `loadedAt` is the last successful load. */
-type VenueLog = { entries: HistoryEntry[]; failed: boolean; loadedAt: number | null };
+/** One venue's journal; `loadedAt` is the last successful load, `cursor` continues to older entries. */
+type VenueLog = { entries: HistoryEntry[]; failed: boolean; loadedAt: number | null; cursor?: string };
 
 type Props = {
   apps: VenueApplication[];
@@ -73,6 +81,41 @@ function Svg({ children, size = 16 }: { children: ReactNode; size?: number }) {
 }
 
 const CATEGORY_ICONS: Record<HistoryCategory, ReactNode> = {
+  bookings: (
+    <Svg>
+      <rect x="3.5" y="5" width="17" height="15" rx="2.5" />
+      <path d="M8 3v4M16 3v4M3.5 10h17" />
+      <path d="m9 15 2 2 4-4" />
+    </Svg>
+  ),
+  floor: (
+    <Svg>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" />
+      <circle cx="9" cy="9" r="2" />
+      <rect x="13" y="13" width="4.5" height="4.5" rx="1" />
+    </Svg>
+  ),
+  menu: (
+    <Svg>
+      <path d="M7 3v8a2 2 0 0 0 2 2v8" />
+      <path d="M5 3v5M9 3v5" />
+      <path d="M17 21V3c-2 1.5-3 4-3 7v4h3" />
+    </Svg>
+  ),
+  team: (
+    <Svg>
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" />
+      <path d="M16 4.5a3.2 3.2 0 0 1 0 6.4M18 14c1.9.8 3 2.9 3 6" />
+    </Svg>
+  ),
+  rules: (
+    <Svg>
+      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="10" cy="17" r="2" />
+    </Svg>
+  ),
   profile: (
     <Svg>
       <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z" />
@@ -184,11 +227,15 @@ function InfoIcon() {
 
 /* ---------- Panel ---------- */
 
+type ChangeRow = { label: string; before: string; after: string; opaque: boolean };
+
 type Described = HistoryEntry & {
   title: string;
-  actorName: string;
+  /** The author as shown: «Вы», a moderator, the system, or the name the journal stored. */
+  actorLabel: string;
   venueName: string;
   fieldLabels: string[];
+  changeRows: ChangeRow[];
   request?: ProfileChangeRequest;
   requestRows: { label: string; value: string; empty: boolean }[];
   noteLabel: string;
@@ -234,12 +281,14 @@ export function CabinetHistoryPanel({
   const [now, setNow] = useState(() => Date.now());
   const loadSeq = useRef(0);
 
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
   const load = useCallback(
     async (ids: string[]) => {
       const seq = ++loadSeq.current;
       setRefreshing(true);
       const [activity, changeRequests] = await Promise.all([
-        Promise.allSettled(ids.map((id) => listApplicationActivity(id))),
+        Promise.allSettled(ids.map((id) => listVenueActivity({ venue_id: id, limit: FEED_PAGE }))),
         listMyChangeRequests().then(
           (list) => ({ ok: true as const, list }),
           () => ({ ok: false as const, list: [] as ProfileChangeRequest[] }),
@@ -253,15 +302,16 @@ export function CabinetHistoryPanel({
           const result = activity[index];
           if (result.status === "fulfilled") {
             next[id] = {
-              entries: result.value
-                .map((row) => toHistoryEntry({ ...row, application_id: row.application_id || id }, ownerId))
+              entries: result.value.activity
+                .map((row) => toHistoryEntry(row, ownerId, id))
                 .filter((row): row is HistoryEntry => row !== null),
               failed: false,
               loadedAt: Date.now(),
+              cursor: result.value.next_cursor,
             };
           } else {
             // Keep what was shown before; only mark the venue as failed.
-            next[id] = { entries: current[id]?.entries ?? [], failed: true, loadedAt: current[id]?.loadedAt ?? null };
+            next[id] = { ...current[id], entries: current[id]?.entries ?? [], failed: true, loadedAt: current[id]?.loadedAt ?? null };
           }
         });
         return next;
@@ -272,6 +322,35 @@ export function CabinetHistoryPanel({
       setRefreshing(false);
     },
     [ownerId],
+  );
+
+  /** The next, older page of every venue in view that has one; a failed page keeps its cursor for a retry. */
+  const loadOlder = useCallback(
+    async (ids: string[]) => {
+      const pending = ids.filter((id) => logs[id]?.cursor);
+      if (!pending.length) return;
+      const seq = loadSeq.current;
+      setLoadingOlder(true);
+      const pages = await Promise.allSettled(pending.map((id) => listVenueActivity({ venue_id: id, cursor: logs[id]?.cursor, limit: FEED_PAGE })));
+      setLoadingOlder(false);
+      // A reload since then replaced the lists; these pages would not fit them.
+      if (seq !== loadSeq.current) return;
+      setLogs((current) => {
+        const next = { ...current };
+        pending.forEach((id, index) => {
+          const page = pages[index];
+          const log = current[id];
+          if (!log || page.status !== "fulfilled") return;
+          const seen = new Set(log.entries.map((entry) => entry.id));
+          const older = page.value.activity
+            .map((row) => toHistoryEntry(row, ownerId, id))
+            .filter((row): row is HistoryEntry => row !== null && !seen.has(row.id));
+          next[id] = { ...log, entries: [...log.entries, ...older], cursor: page.value.next_cursor };
+        });
+        return next;
+      });
+    },
+    [logs, ownerId],
   );
 
   useEffect(() => {
@@ -299,6 +378,7 @@ export function CabinetHistoryPanel({
   // The oldest successful load of the venues in view: «updated at» never claims more than is true.
   const loadedTimes = scopeLogs.map((log) => log?.loadedAt ?? null);
   const updatedAt = loadedTimes.some((time) => time === null) ? null : Math.min(...(loadedTimes as number[]));
+  const hasOlder = scopeLogs.some((log) => Boolean(log?.cursor));
 
   const entries = useMemo(
     () => sortEntries(scopeIds.flatMap((id) => logs[id]?.entries ?? [])),
@@ -348,16 +428,22 @@ export function CabinetHistoryPanel({
     [cityNames, copy, locale, siteCopy],
   );
 
+  const valueCopy: ChangeValueCopy = useMemo(
+    () => ({ ...copy.values, roles: siteCopy.cabinet.roles.presets as Record<string, string> }),
+    [copy, siteCopy],
+  );
+
   const described: Described[] = useMemo(() => {
-    const actorName = (actor: HistoryActor) =>
-      actor === "owner"
+    const actorLabel = (entry: HistoryEntry) =>
+      entry.actor === "owner"
         ? ownerName || copy.actorOwnerFallback
-        : actor === "seatiko"
+        : entry.actor === "seatiko"
           ? copy.actorSeatiko
-          : actor === "system"
+          : entry.actor === "system"
             ? copy.actorSystem
-            : copy.actorStaff;
+            : entry.actorName || (entry.actor === "guest" ? copy.actorGuest : copy.actorStaff);
     const fieldLabel = (key: string) => (copy.fields as Record<string, string>)[key] ?? key;
+    const changeLabel = (key: string) => (copy.changeFields as Record<string, string>)[key] ?? fieldLabel(key);
     return entries.map((entry) => {
       const title = entry.known ? (copy.actions as Record<string, string>)[entry.action] : copy.otherAction;
       const request = links.get(entry.id);
@@ -376,28 +462,43 @@ export function CabinetHistoryPanel({
             ? copy.moderatorComment
             : copy.note;
       const venueName = venueTitle(appById.get(entry.appId));
+      const changeRows: ChangeRow[] = entry.changes.map((change) => {
+        const opaque = OPAQUE_FIELDS.has(change.field);
+        const created = (change.before === null || change.before === undefined) && !isRuleField(change.field);
+        return {
+          label: changeLabel(change.field),
+          // A value set for the first time (an invite's role) reads better without «пусто →».
+          before: opaque || created ? "" : formatChangeValue(change.field, change.before, valueCopy, locale),
+          after: opaque ? "" : formatChangeValue(change.field, change.after, valueCopy, locale),
+          opaque,
+        };
+      });
+      const author = actorLabel(entry);
       const search = [
         title,
-        actorName(entry.actor),
+        author,
         venueName,
+        entry.targetLabel,
         ...fieldLabels,
         ...requestRows.flatMap((row) => [row.label, row.value]),
+        ...changeRows.flatMap((row) => [row.label, row.before, row.after]),
         entry.note,
         entry.known ? "" : entry.action,
       ].join(" ");
       return {
         ...entry,
         title,
-        actorName: actorName(entry.actor),
+        actorLabel: author,
         venueName,
         fieldLabels,
+        changeRows,
         request,
         requestRows,
         noteLabel,
         search,
       };
     });
-  }, [appById, copy, entries, formatValue, links, ownerName, venueTitle]);
+  }, [appById, copy, entries, formatValue, links, locale, ownerName, valueCopy, venueTitle]);
 
   const filtered = useMemo(
     () => filterEntries(described, filters, now, (entry) => entry.search),
@@ -439,6 +540,11 @@ export function CabinetHistoryPanel({
 
   const categoryChips: { id: HistoryCategoryFilter; label: string }[] = [
     { id: "all", label: copy.catAll },
+    { id: "bookings", label: copy.catBookings },
+    { id: "floor", label: copy.catFloor },
+    { id: "menu", label: copy.catMenu },
+    { id: "team", label: copy.catTeam },
+    { id: "rules", label: copy.catRules },
     { id: "profile", label: copy.catProfile },
     { id: "photos", label: copy.catPhotos },
     { id: "moderation", label: copy.catModeration },
@@ -449,8 +555,11 @@ export function CabinetHistoryPanel({
     id === "all"
       ? Object.values(categoryCounts).reduce<number>((sum, n) => sum + (n ?? 0), 0)
       : categoryCounts[id as HistoryCategory] ?? 0;
-  // «Other» only appears when the API sends an action this screen does not know yet.
-  const visibleChips = categoryChips.filter((chip) => chip.id !== "other" || described.some((e) => e.category === "other"));
+  // A chip shows when the loaded history has that kind of entry (or it is the chosen one); «other» only
+  // appears when the API sends an action this screen does not know yet.
+  const visibleChips = categoryChips.filter(
+    (chip) => chip.id === "all" || chip.id === filters.category || described.some((e) => e.category === chip.id),
+  );
 
   const venueOptions: SelectMenuOption[] = [
     { value: ALL, label: copy.allVenues },
@@ -458,9 +567,10 @@ export function CabinetHistoryPanel({
   ];
   const whoLabels: Record<HistoryActor, string> = {
     owner: copy.whoOwner,
+    staff: copy.whoStaff,
+    guest: copy.whoGuest,
     seatiko: copy.whoSeatiko,
     system: copy.whoSystem,
-    staff: copy.whoStaff,
   };
   const whoOptions: SelectMenuOption[] = [
     { value: ALL, label: copy.whoAll },
@@ -482,13 +592,15 @@ export function CabinetHistoryPanel({
       ...filtered.map((entry) => {
         const details = entry.requestRows.length
           ? entry.requestRows.map((row) => `${row.label}: ${row.value}`).join("; ")
-          : entry.fieldLabels.join(", ");
+          : entry.changeRows.length
+            ? entry.changeRows.map((row) => (row.opaque ? row.label : `${row.label}: ${row.before ? `${row.before} → ` : ""}${row.after}`)).join("; ")
+            : entry.fieldLabels.join(", ");
         return [
           `${dayKey(entry.at)} ${formatClock(entry.at)}`,
           ...(multiVenue ? [entry.venueName] : []),
-          entry.actorName,
+          entry.actorLabel,
           entry.known ? entry.title : `${entry.title} (${entry.action})`,
-          details,
+          [entry.targetLabel, details].filter(Boolean).join(" — "),
           entry.note,
         ];
       }),
@@ -534,11 +646,21 @@ export function CabinetHistoryPanel({
         </a>
       );
     }
-    if (entry.target !== "profile" && entry.target !== "overview") return null;
+    if (!entry.target) return null;
     const target = entry.target;
+    const labels: Record<HistoryOpenTarget, string> = {
+      profile: copy.openProfile,
+      overview: copy.openOverview,
+      reservations: copy.openReservations,
+      floor: copy.openFloor,
+      menu: copy.openMenu,
+      staff: copy.openStaff,
+      shifts: copy.openShifts,
+      rules: copy.openRules,
+    };
     return (
       <button type="button" className="btn btn--link ch-link" onClick={() => onOpen(entry.appId, target)}>
-        {target === "profile" ? copy.openProfile : copy.openOverview}
+        {labels[target]}
         <ArrowIcon />
       </button>
     );
@@ -669,7 +791,7 @@ export function CabinetHistoryPanel({
         </div>
       )}
 
-      {(failedIds.length > 0 && !allFailed) || (requestsFailed && !firstLoad) || viewerZone !== VENUE_TIME_ZONE ? (
+      {(failedIds.length > 0 && !allFailed) || (requestsFailed && !firstLoad) || (active && hasOlder) || viewerZone !== VENUE_TIME_ZONE ? (
         <div className="ch-notes">
           {failedIds.length > 0 && !allFailed && (
             <p className="ch-note is-warn" role="alert">
@@ -684,6 +806,7 @@ export function CabinetHistoryPanel({
             </p>
           )}
           {requestsFailed && !firstLoad && <p className="ch-note">{copy.requestsUnavailable}</p>}
+          {active && hasOlder && <p className="ch-note">{copy.olderNote}</p>}
           {viewerZone !== VENUE_TIME_ZONE && <p className="ch-note">{copy.timezoneNote}</p>}
         </div>
       ) : null}
@@ -716,6 +839,11 @@ export function CabinetHistoryPanel({
               {copy.resetFilters}
             </button>
           )}
+          {hasOlder && (
+            <button type="button" className="btn btn--ghost btn--md ch-btn" onClick={() => void loadOlder(scopeIds)} disabled={loadingOlder}>
+              {loadingOlder ? copy.loadingOlder : copy.loadOlder}
+            </button>
+          )}
         </div>
       ) : (
         <div className="ch-groups">
@@ -738,8 +866,9 @@ export function CabinetHistoryPanel({
                           <strong className="ch-title">{entry.title}</strong>
                           <time dateTime={new Date(entry.at).toISOString()}>{formatClock(entry.at)}</time>
                         </div>
+                        {entry.targetLabel && <p className="ch-target">{entry.targetLabel}</p>}
                         <p className="ch-meta">
-                          <span>{entry.actorName}</span>
+                          <span>{entry.actorLabel}</span>
                           {effectiveScope === ALL && <span className="ch-venue">{entry.venueName}</span>}
                           {!entry.known && <code>{fill(copy.actionCode, { code: entry.action })}</code>}
                         </p>
@@ -761,6 +890,31 @@ export function CabinetHistoryPanel({
                                   <dd className={row.empty ? "is-empty" : ""}>
                                     <ArrowIcon />
                                     <span>{row.value}</span>
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          </div>
+                        ) : entry.changeRows.length > 0 ? (
+                          <div className="ch-request ch-changes">
+                            <dl>
+                              {entry.changeRows.map((row) => (
+                                <div key={row.label}>
+                                  <dt>{row.label}</dt>
+                                  <dd className={row.opaque ? "is-empty" : ""}>
+                                    {row.opaque ? (
+                                      <span>{copy.changedLabel.toLocaleLowerCase()}</span>
+                                    ) : (
+                                      <>
+                                        {row.before && (
+                                          <>
+                                            <span className="ch-was">{row.before}</span>
+                                            <ArrowIcon />
+                                          </>
+                                        )}
+                                        <span>{row.after}</span>
+                                      </>
+                                    )}
                                   </dd>
                                 </div>
                               ))}
@@ -798,10 +952,16 @@ export function CabinetHistoryPanel({
               </section>
             );
           })}
-          {filtered.length > shown.length && (
+          {filtered.length > shown.length ? (
             <button type="button" className="btn btn--ghost btn--sm ch-btn ch-more" onClick={() => setVisible((n) => n + PAGE_SIZE)}>
               {fill(copy.showMore, { n: Math.min(PAGE_SIZE, filtered.length - shown.length) })}
             </button>
+          ) : (
+            hasOlder && (
+              <button type="button" className="btn btn--ghost btn--sm ch-btn ch-more" onClick={() => void loadOlder(scopeIds)} disabled={loadingOlder}>
+                {loadingOlder ? copy.loadingOlder : copy.loadOlder}
+              </button>
+            )
           )}
         </div>
       )}
