@@ -23,6 +23,8 @@ export type CabinetBooking = {
   tableNumbers: number[];
   guestName: string;
   guestEmail: string;
+  /** The guest's phone, when the API shares it (BACKEND_TASKS №23). */
+  guestPhone: string;
   guests: number;
   status: string;
   /** Start and end of the visit, epoch ms. */
@@ -35,6 +37,10 @@ export type CabinetBooking = {
   source?: BookingSource;
   arrivalConfirmedAt?: number;
   expectedArrival?: number;
+  /** The guest sat down (QR or seated by staff). */
+  seatedAt?: number;
+  /** The API says when guests sit down (BACKEND_TASKS №29); older answers do not. */
+  seatedKnown: boolean;
   createdAt?: number;
   preorder?: Order;
 };
@@ -59,9 +65,9 @@ function time(value?: string | null): number | undefined {
 const SOURCES: BookingSource[] = ["WEB", "ANDROID", "IOS", "PHONE", "WALK_IN"];
 
 /**
- * Joins the owner list (guest name and email) with the venue-panel list (duration, notes,
- * tables, source, announced arrival) by booking id. `details` may be null when that request
- * failed: the venue default duration is used then, as the API does for bookings without one.
+ * Bookings as the cabinet shows them. The owner list carries every detail since BACKEND_TASKS №29;
+ * `details` (the venue-panel list) only fills in what an older answer lacks, and may be null — the
+ * venue default duration is used then, as the API does for bookings without one.
  */
 export function mergeBookings(
   owner: RestaurantReservation[],
@@ -74,34 +80,40 @@ export function mergeBookings(
     const start = time(row.reserved_for);
     if (start === undefined) continue;
     const extra = byId.get(row.id);
-    const ownDuration = extra?.duration_min ?? 0;
+    const ownDuration = row.duration_min ?? extra?.duration_min ?? 0;
     const durationMin = ownDuration > 0 ? ownDuration : rules.visitMin;
-    const expectedArrival = time(extra?.expected_arrival);
+    const expectedArrival = time(row.expected_arrival ?? extra?.expected_arrival);
     // The table stays booked until the announced arrival plus the visit (bookingWindow in the API).
     const from = expectedArrival && expectedArrival > start ? expectedArrival : start;
-    const tableNumbers = extra?.table_numbers?.length
-      ? extra.table_numbers
-      : row.table_number
-        ? [row.table_number]
-        : [];
-    const source = extra?.source && SOURCES.includes(extra.source) ? extra.source : undefined;
+    const tableNumbers = row.table_numbers?.length
+      ? row.table_numbers
+      : extra?.table_numbers?.length
+        ? extra.table_numbers
+        : row.table_number
+          ? [row.table_number]
+          : [];
+    const rawSource = row.source ?? extra?.source;
+    const source = rawSource && SOURCES.includes(rawSource as BookingSource) ? (rawSource as BookingSource) : undefined;
     out.push({
       id: row.id,
       venueId: row.venue_id,
-      tableIds: extra?.table_ids?.length ? extra.table_ids : [row.table_id],
+      tableIds: row.table_ids?.length ? row.table_ids : extra?.table_ids?.length ? extra.table_ids : [row.table_id],
       tableNumbers,
       guestName: row.guest_name?.trim() ?? "",
       guestEmail: row.guest_email ?? "",
+      guestPhone: row.guest_phone?.trim() ?? "",
       guests: row.guests,
       status: row.status,
       start,
       end: from + durationMin * MINUTE,
       durationMin,
       durationKnown: ownDuration > 0,
-      notes: (extra?.notes ?? "").trim(),
+      notes: (row.notes ?? extra?.notes ?? "").trim(),
       source,
       arrivalConfirmedAt: time(row.arrival_confirmed_at ?? extra?.arrival_confirmed_at),
       expectedArrival,
+      seatedAt: time(row.seated_at),
+      seatedKnown: row.updated_at !== undefined,
       createdAt: time(row.created_at),
       preorder: row.preorder ?? extra?.preorder,
     });
@@ -161,11 +173,14 @@ export function bookingState(b: CabinetBooking, now: number, holdMin: number): B
   if (b.status === "NO_SHOW") return "no_show";
   if (b.status === "PENDING") return "pending";
   if (b.status === "CHECKED_IN") {
-    // The API sets CHECKED_IN both for "I'm coming" (with arrival_confirmed_at) and for a QR
-    // check-in at the table (without it, possibly before the booked time).
+    // CHECKED_IN is both "I'm coming" and sitting at the table; seated_at tells them apart (BACKEND_TASKS №29).
+    if (b.seatedAt) return "arrived";
     if (b.expectedArrival && b.expectedArrival > b.start && b.expectedArrival > now) return "due";
     if (now < b.start && b.arrivalConfirmedAt) return "arrival_confirmed";
-    return "arrived";
+    if (!b.seatedKnown) return "arrived";
+    // Said they are coming but not at the table yet.
+    const from = b.expectedArrival && b.expectedArrival > b.start ? b.expectedArrival : b.start;
+    return now < from + holdMin * MINUTE ? "late" : "not_marked";
   }
   if (b.status === "CONFIRMED") {
     if (now < b.start) return "confirmed";
@@ -320,7 +335,8 @@ export function normalizeSearch(value: string): string {
 export function matchesQuery(b: CabinetBooking, query: string): boolean {
   const words = normalizeSearch(query).split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const haystack = normalizeSearch(`${b.guestName} ${b.guestEmail} ${b.notes}`);
+  // A phone matches with or without spaces and the country code.
+  const haystack = normalizeSearch(`${b.guestName} ${b.guestEmail} ${b.guestPhone} ${b.guestPhone.replace(/\D/g, "")} ${b.notes}`);
   const tables = b.tableNumbers.map(String);
   return words.every((word) => {
     const digits = word.replace(/^(?:№|#|nr\.?)/, "");

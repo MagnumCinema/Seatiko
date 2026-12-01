@@ -271,6 +271,7 @@ export function staffBookings(rows: Reservation[], rules: VenueBookingRules, nam
       tableNumbers: row.table_numbers?.length ? row.table_numbers : row.table_number ? [row.table_number] : [],
       guestName: names.get(row.id)?.trim() ?? "",
       guestEmail: "",
+      guestPhone: "",
       guests: row.guests,
       status: row.status,
       start,
@@ -281,6 +282,8 @@ export function staffBookings(rows: Reservation[], rules: VenueBookingRules, nam
       source: row.source && SOURCES.includes(row.source) ? row.source : undefined,
       arrivalConfirmedAt: time(row.arrival_confirmed_at),
       expectedArrival,
+      // The staff list does not say when guests sit down yet.
+      seatedKnown: false,
       createdAt: time(row.created_at),
       preorder: row.preorder,
     });

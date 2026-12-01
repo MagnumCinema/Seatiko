@@ -60,6 +60,8 @@ function booking(id: string, at: string, extra: Partial<CabinetBooking> = {}): C
     tableNumbers: [1],
     guestName: "Гость",
     guestEmail: "",
+    guestPhone: "",
+    seatedKnown: false,
     guests: 2,
     status: "CONFIRMED",
     start,
@@ -127,6 +129,30 @@ describe("mergeBookings", () => {
   });
 });
 
+describe("mergeBookings with the single cabinet list (№29)", () => {
+  it("takes every detail from the owner row, without the venue-panel list", () => {
+    const [b] = mergeBookings(
+      [
+        owner("a", "2026-11-26T16:00:00Z", {
+          table_ids: ["t1", "t2"],
+          table_numbers: [3, 4],
+          duration_min: 120,
+          notes: " У окна ",
+          source: "ANDROID",
+          guest_phone: "+373 69 111 222",
+          seated_at: "2026-11-26T16:05:00Z",
+          updated_at: "2026-11-26T16:05:00Z",
+        }),
+      ],
+      null,
+      { visitMin: 90, holdMin: 15 },
+    );
+    expect(b).toMatchObject({ tableIds: ["t1", "t2"], tableNumbers: [3, 4], durationMin: 120, notes: "У окна", source: "ANDROID", guestPhone: "+373 69 111 222", seatedKnown: true });
+    expect(b.seatedAt).toBe(Date.parse("2026-11-26T16:05:00Z"));
+    expect(b.end).toBe(Date.parse("2026-11-26T16:00:00Z") + 120 * MIN);
+  });
+});
+
 describe("venue days", () => {
   it("keys days in the venue zone, not UTC", () => {
     // 23:30 UTC on the 26th is already the 27th in Chișinău.
@@ -168,6 +194,15 @@ describe("bookingState", () => {
     expect(bookingState(b, NOW + 10 * MIN, 15)).toBe("late");
     expect(bookingState(b, NOW + 15 * MIN, 15)).toBe("not_marked");
     expect(bookingState(b, NOW + 10 * MIN, 0)).toBe("not_marked");
+  });
+
+  it("uses seated_at: «I'm coming» is not a guest at the table (№29)", () => {
+    const coming = booking("c", at, { status: "CHECKED_IN", arrivalConfirmedAt: NOW - 60 * MIN, seatedKnown: true });
+    expect(bookingState(coming, NOW - MIN, 15)).toBe("arrival_confirmed");
+    expect(bookingState(coming, NOW + 10 * MIN, 15)).toBe("late");
+    expect(bookingState(coming, NOW + 20 * MIN, 15)).toBe("not_marked");
+    const seated = { ...coming, seatedAt: NOW + 5 * MIN };
+    expect(bookingState(seated, NOW + 10 * MIN, 15)).toBe("arrived");
   });
 
   it("tells a confirmed arrival, an announced late arrival and a guest at the table apart", () => {
@@ -279,6 +314,13 @@ describe("matchesQuery", () => {
     tableNumbers: [12],
     notes: "Ёлка у окна",
   });
+  it("finds a guest by phone, with or without spaces and the country code (№23)", () => {
+    const withPhone = { ...b, guestPhone: "+373 69 111 222" };
+    expect(matchesQuery(withPhone, "69 111 222")).toBe(true);
+    expect(matchesQuery(withPhone, "37369111222")).toBe(true);
+    expect(matchesQuery(b, "69111222")).toBe(false);
+  });
+
   it("ignores case and diacritics", () => {
     expect(matchesQuery(b, "stefan placinta")).toBe(true);
     expect(matchesQuery(b, "ЕЛКА")).toBe(true);

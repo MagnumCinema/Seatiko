@@ -377,6 +377,21 @@ export type RestaurantReservation = {
   created_at: string;
   /** Active preorder of this booking, if any. */
   preorder?: Order;
+  /* One list for the cabinet (BACKEND_TASKS №29): what the venue-panel list used to add. */
+  table_ids?: string[];
+  table_numbers?: number[];
+  /** The booking's length, or the venue's visit length. */
+  duration_min?: number;
+  source?: string;
+  notes?: string;
+  expected_arrival?: string | null;
+  /** The guest sat down (QR or seated by staff), unlike arrival_confirmed_at ("I'm coming"). */
+  seated_at?: string | null;
+  updated_at?: string;
+  /** The guest's phone (BACKEND_TASKS №23); absent for deleted accounts and 30 days after the visit. */
+  guest_phone?: string;
+  cancelled_by?: string;
+  cancel_reason?: string;
 };
 
 export type Session = {

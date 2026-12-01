@@ -9,7 +9,6 @@ import {
   fetchVenue,
   listRestaurantReservations,
   pickLocale,
-  staffListReservations,
   type Reservation,
   type RestaurantReservation,
   type Table,
@@ -149,6 +148,12 @@ const CloseIcon = () => (
     <path d="M18 6 6 18M6 6l12 12" />
   </Icon>
 );
+const PhoneIcon = () => (
+  <Icon>
+    <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z" />
+  </Icon>
+);
+
 const MailIcon = () => (
   <Icon>
     <rect x="3" y="5" width="18" height="14" rx="2" />
@@ -510,15 +515,22 @@ function BookingDetails({
             </div>
           )}
 
-          {booking.guestEmail && (
+          {(booking.guestEmail || booking.guestPhone) && (
             <div className="cb-drawer-block">
               <h4>{copy.guestLabel}</h4>
-              <p className="cb-email">{booking.guestEmail}</p>
+              {booking.guestPhone && <p className="cb-email">{booking.guestPhone}</p>}
+              {booking.guestEmail && <p className="cb-email">{booking.guestEmail}</p>}
             </div>
           )}
         </div>
 
         <footer className="cb-drawer-foot">
+          {booking.guestPhone && (
+            <a className="btn btn--secondary btn--md cb-btn" href={`tel:${booking.guestPhone.replace(/[^\d+]/g, "")}`}>
+              <PhoneIcon />
+              <span>{copy.callGuest}</span>
+            </a>
+          )}
           {booking.guestEmail && (
             <a className="btn btn--secondary btn--md cb-btn" href={`mailto:${booking.guestEmail}`}>
               <MailIcon />
@@ -668,8 +680,6 @@ export function CabinetBookingsPanel({
   const text = useBookingText();
   const { copy, ui } = text;
   const [ownerRows, setOwnerRows] = useState<RestaurantReservation[]>(initialRows);
-  const [details, setDetails] = useState<Reservation[] | null>(null);
-  const [detailsFailed, setDetailsFailed] = useState(false);
   const [tables, setTables] = useState<Table[]>([]);
   const [rules, setRules] = useState<VenueBookingRules>(DEFAULT_RULES);
   const [loadState, setLoadState] = useState<LoadState>(initialRows.length ? "ready" : "loading");
@@ -699,9 +709,9 @@ export function CabinetBookingsPanel({
   const load = useCallback(async () => {
     const request = ++requestRef.current;
     setRefreshing(true);
-    const [owner, venueDetails, venueTables, venue] = await Promise.all([
+    // One list carries every booking detail since BACKEND_TASKS №29 (no venue-panel list to join).
+    const [owner, venueTables, venue] = await Promise.all([
       listRestaurantReservations().catch(() => null),
-      staffListReservations(venueId).catch(() => null),
       fetchTables(venueId).catch(() => null),
       fetchVenue(venueId).catch(() => null),
     ]);
@@ -717,8 +727,6 @@ export function CabinetBookingsPanel({
     }
     setOwnerRows(owner.filter((row) => row.venue_id === venueId));
     onOwnerRowsRef.current?.(owner);
-    setDetails(venueDetails);
-    setDetailsFailed(venueDetails === null);
     setRefreshFailed(false);
     setUpdatedAt(Date.now());
     setLoadState("ready");
@@ -762,7 +770,7 @@ export function CabinetBookingsPanel({
     return () => window.clearInterval(timer);
   }, []);
 
-  const bookings = useMemo(() => mergeBookings(ownerRows, details, rules), [ownerRows, details, rules]);
+  const bookings = useMemo(() => mergeBookings(ownerRows, null, rules), [ownerRows, rules]);
   const byId = useMemo(() => new Map(bookings.map((b) => [b.id, b])), [bookings]);
 
   // A booking picked on the overview opens once the data is here.
@@ -1065,14 +1073,13 @@ export function CabinetBookingsPanel({
         </div>
       </div>
 
-      {(refreshFailed || detailsFailed || viewerZone !== VENUE_TIME_ZONE) && (
+      {(refreshFailed || viewerZone !== VENUE_TIME_ZONE) && (
         <div className="cb-notes">
           {refreshFailed && updatedAt && (
             <p className="cb-note is-warn" role="alert">
               {fill(copy.refreshFailed, { time: formatClock(updatedAt) })}
             </p>
           )}
-          {detailsFailed && <p className="cb-note">{copy.detailsUnavailable}</p>}
           {viewerZone !== VENUE_TIME_ZONE && <p className="cb-note">{copy.timezoneNote}</p>}
         </div>
       )}

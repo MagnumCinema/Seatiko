@@ -28,6 +28,8 @@ function booking(id: string, at: string, extra: Partial<CabinetBooking> = {}): C
     tableNumbers: [1],
     guestName: `Guest ${id}`,
     guestEmail: "",
+    guestPhone: "",
+    seatedKnown: false,
     guests: 2,
     status: "CONFIRMED",
     start,

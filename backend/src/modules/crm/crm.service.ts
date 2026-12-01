@@ -1,17 +1,18 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import type { Env } from '../../config/env.schema.js';
-import { Clock, dbDate, formatDbTime, formatTime, venueLocalParts } from '../../core/time/time.js';
-import { compositeString, recordId, stringField, TwentyClient, type TwentyRecord } from '../../integrations/twenty/twenty.client.js';
+import { Clock, formatDbTime, formatTime, venueLocalParts } from '../../core/time/time.js';
+import { BATCH_SIZE, recordId, stringField, TwentyClient, type TwentyRecord } from '../../integrations/twenty/twenty.client.js';
 import { ensureDashboard, ensurePipeline } from '../../integrations/twenty/twenty-workspace.js';
 import { applyPatch, validPatch } from '../applications/domain/application-rules.js';
 import type { ApplicationPatch } from '../../database/schema/restaurant.js';
-import { type ApplicationRow, CrmRepository, type UserRow } from './crm.repository.js';
+import { type ApplicationRow, CrmRepository } from './crm.repository.js';
 import { onboardingTasks, TASK_PREFIX } from './domain/onboarding-tasks.js';
 import { emailValue, isDemoApplication, isDemoGuest, isDemoUser, localizedValue, phoneFromTwenty, phoneValue } from './domain/projection.js';
 import { staffTime, shiftHours } from './domain/staff-time.js';
-import { JOB_TITLES, workplaces } from './domain/workplace.js';
+import { roleTitle, workplaces } from './domain/workplace.js';
 import { verifyWebhook } from './domain/webhook-signature.js';
 
 /** Emitted by services after a change the CRM should see; the sync runs shortly after. */
@@ -27,21 +28,25 @@ export type CrmStatus = {
   last_error?: string;
   webhook_configured: boolean;
   last_webhook_at?: string;
+  /** Rows the last sync could not send (the rest went through). */
+  failed_records?: number;
+  failures?: CrmFailure[];
 };
 
-const iso = (d: Date) => formatTime(d);
-const userUpdatedAt = (u: { updatedAt: string; createdAt: string }) => formatDbTime(u.updatedAt || u.createdAt);
+type CrmKind = 'person' | 'company' | 'reservation' | 'staffShift' | 'eventRequest';
+type CrmFailure = { kind: CrmKind; id: string; error: string };
+const PLURAL: Record<CrmKind, string> = { person: 'people', company: 'companies', reservation: 'reservations', staffShift: 'staffShifts', eventRequest: 'eventRequests' };
+/** The field holding the Seatiko id on each CRM object. */
+const KEY_FIELD: Record<CrmKind, string> = { person: 'seatikoUserId', company: 'seatikoId', reservation: 'seatikoReservationId', staffShift: 'seatikoShiftId', eventRequest: 'seatikoInquiryId' };
 
-/** Whether a CRM record holds other values than Seatiko for these fields (numbers compared as numbers). */
-function differs(rec: TwentyRecord, want: TwentyRecord, keys: string[]): boolean {
-  return keys.some((k) => {
-    const a = rec[k] ?? null;
-    const b = want[k] ?? null;
-    if (typeof b === 'number' || typeof a === 'number') return Number(a ?? 0) !== Number(b ?? 0);
-    if (k === 'shiftDate' && typeof a === 'string' && typeof b === 'string') return a.slice(0, 10) !== b;
-    return (a ?? '') !== (b ?? '');
-  });
+const iso = (d: Date) => formatTime(d);
+
+/** A change our own API key made (Twenty marks its source API): not a person's edit. */
+function isEcho(data: TwentyRecord | undefined): boolean {
+  const source = ['updatedBy', 'createdBy'].map((k) => (data?.[k] as TwentyRecord | undefined)?.source).find((v) => typeof v === 'string') as string | undefined;
+  return source?.toUpperCase() === 'API';
 }
+const userUpdatedAt = (u: { updatedAt: string; createdAt: string }) => formatDbTime(u.updatedAt || u.createdAt);
 
 /**
  * Mirrors Seatiko into Twenty CRM (people, restaurant companies, reservations,
@@ -61,6 +66,9 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private debounce?: NodeJS.Timeout;
   private failures = 0;
+  private tasksAt = 0;
+  private readonly bootstrapped = new Set<CrmKind>();
+  private runFailures: CrmFailure[] = [];
   private readonly state: CrmStatus;
   readonly publicUrl: string;
 
@@ -116,9 +124,10 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     this.debounce.unref();
   }
 
-  /** One reconciliation at a time; a call during a run waits for it and runs again. */
-  async reconcile(): Promise<void> {
+  /** One reconciliation at a time; a call during a run waits for it and runs again. `full` sends every row again. */
+  async reconcile(opts: { full?: boolean } = {}): Promise<void> {
     if (!this.client) throw new Error('Twenty CRM integration is disabled');
+    if (opts.full) await this.repo.invalidateAll();
     while (this.running) await this.running.catch(() => undefined);
     this.running = this.run(this.client);
     try {
@@ -149,14 +158,8 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       await client.ensureSchema();
       this.schemaReady = true;
     }
-    const [people, companies, reservations, crmShifts, crmEvents] = await Promise.all([
-      client.listAll('people'),
-      client.listAll('companies'),
-      client.listAll('reservations'),
-      client.listAll('staffShifts'),
-      client.listAll('eventRequests'),
-    ]);
-    const [users, apps, activities, cityRows, bookings, staff, shifts, inquiries] = await Promise.all([
+    this.runFailures = [];
+    const [users, apps, activities, cityRows, bookings, staff, shifts, inquiries, roleNames] = await Promise.all([
       this.repo.users(),
       this.repo.applications(),
       this.repo.activities(),
@@ -165,153 +168,63 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       this.repo.staff(),
       this.repo.shifts(),
       this.repo.eventInquiries(),
+      this.repo.roleNames(),
     ]);
     const userById = new Map(users.map((u) => [u.id, u]));
     const cityName = new Map(cityRows.map((c) => [c.id, c.name.ro]));
-
-    const personIds = new Map<string, string>();
-    const person = async (u: UserRow) => {
-      if (!personIds.has(u.id)) personIds.set(u.id, await this.syncUser(client, people, u));
-      return personIds.get(u.id)!;
-    };
-    for (const u of users) if (u.role !== 'admin' && !isDemoUser(u.id)) await person(u);
-
     const realApps = apps.filter((a) => !isDemoApplication(a.id));
-    const companyIds = new Map<string, string>();
-    for (const a of realApps) {
-      const owner = userById.get(a.ownerUserId);
-      if (!owner) throw new Error(`load owner for application ${a.id}: not found`);
-      await person(owner);
-      companyIds.set(a.id, await this.syncApplication(client, companies, a, owner, cityName.get(a.cityId) ?? ''));
-    }
-
-    // People → Company and Job Title: owners at their restaurant, staff where they have access.
-    const workplace = workplaces(realApps, staff);
-    const current = new Map(people.map((p) => [recordId(p), { companyId: stringField(p, 'companyId'), jobTitle: stringField(p, 'jobTitle') }]));
-    for (const u of users) {
-      const pid = personIds.get(u.id);
-      if (!pid) continue;
-      const place = workplace.get(u.id);
-      const was = current.get(pid) ?? { companyId: '', jobTitle: '' };
-      if (place) {
-        const cid = companyIds.get(place.applicationId)!;
-        if (was.companyId !== cid || was.jobTitle !== place.jobTitle) await client.update('people', pid, { companyId: cid, jobTitle: place.jobTitle });
-      } else if (u.role === 'staff' && Object.values(JOB_TITLES).includes(was.jobTitle)) {
-        // Access revoked: the workplace this sync set goes; a title the team typed stays.
-        await client.update('people', pid, { companyId: null, jobTitle: '' });
-      }
-    }
-
-    const appByVenue = new Map(realApps.filter((a) => a.venueId).map((a) => [a.venueId!, a]));
-    for (const { r, tableNumber } of bookings) {
-      if (isDemoGuest(r.userId)) continue;
-      const app = appByVenue.get(r.venueId);
-      if (!app) continue; // venues without an application (seed / open data) are not in the CRM
-      const guest = userById.get(r.userId);
-      if (!guest) throw new Error(`load reservation guest ${r.userId}: not found`);
-      const guestId = await person(guest);
-      const updatedAt = formatDbTime(r.updatedAt || r.createdAt);
-      await client.upsert(
-        'reservations',
-        reservations,
-        {
-          name: `${r.id.slice(0, 8)} · table ${tableNumber ?? 0}`,
-          seatikoReservationId: r.id,
-          seatikoUserId: r.userId,
-          seatikoVenueId: r.venueId,
-          seatikoTableId: r.tableId,
-          seatikoUpdatedAt: updatedAt,
-          reservedFor: formatDbTime(r.reservedFor),
-          guests: r.guests,
-          tableNumber: tableNumber ?? 0,
-          guestEmail: emailValue(guest.email),
-          bookingStatus: r.status,
-          source: r.source || 'WEB',
-          restaurantId: companyIds.get(app.id),
-          guestId,
-        },
-        (rec) => stringField(rec, 'seatikoReservationId') === r.id,
-      );
-    }
-
-    // A restaurant that is not published yet is its application: its staff, shifts and
-    // requests point at the application id; after publishing, at the venue id.
+    // A restaurant that is not published yet is its application: its staff, shifts and requests
+    // point at the application id; after publishing, at the venue id.
     const appOfVenue = new Map<string, ApplicationRow>();
     for (const a of realApps) {
       appOfVenue.set(a.id, a);
       if (a.venueId) appOfVenue.set(a.venueId, a);
     }
-    await this.syncStaffTime(client, people, crmShifts, companies, { users, realApps, staff, shifts, appOfVenue, personIds, companyIds });
-    await this.syncEventRequests(client, crmEvents, { inquiries, userById, appOfVenue, companyIds, person });
 
-    await this.syncTasks(client, realApps, companyIds, activities);
-    if (!this.workspaceReady) {
-      await ensurePipeline(client);
-      await ensureDashboard(client);
-      this.workspaceReady = true;
-    }
-  }
-
-  /** Shifts as CRM records, staff hours on People, restaurant figures on Companies. */
-  private async syncStaffTime(
-    client: TwentyClient,
-    people: TwentyRecord[],
-    crmShifts: TwentyRecord[],
-    companies: TwentyRecord[],
-    ctx: {
-      users: UserRow[];
-      realApps: ApplicationRow[];
-      staff: Awaited<ReturnType<CrmRepository['staff']>>;
-      shifts: Awaited<ReturnType<CrmRepository['shifts']>>;
-      appOfVenue: Map<string, ApplicationRow>;
-      personIds: Map<string, string>;
-      companyIds: Map<string, string>;
-    },
-  ): Promise<void> {
-    const memberById = new Map(ctx.staff.map((m) => [m.id, m]));
-    const keep = new Set<string>();
-    for (const s of ctx.shifts) {
-      const app = ctx.appOfVenue.get(s.venueId);
-      if (!app) continue;
-      keep.add(s.id);
-      const member = memberById.get(s.staffId);
-      const hours = shiftHours(s.startTime, s.endTime);
-      const payload: TwentyRecord = {
-        name: `${s.staffName || member?.name || 'Сотрудник'} · ${s.date} ${s.startTime}–${s.endTime}`,
-        seatikoShiftId: s.id,
-        seatikoUpdatedAt: formatDbTime(s.updatedAt || s.createdAt),
-        shiftDate: s.date,
-        startTime: s.startTime,
-        endTime: s.endTime,
-        hours,
-        note: s.note,
-        reason: s.reason,
-        staffRole: (s.role || 'waiter').toUpperCase(),
-        shiftStatus: s.status,
-        employeeId: (member?.userId && ctx.personIds.get(member.userId)) || null,
-        restaurantId: ctx.companyIds.get(app.id) ?? null,
-      };
-      const match = (rec: TwentyRecord) => stringField(rec, 'seatikoShiftId') === s.id;
-      const existing = crmShifts.find(match);
-      // Shifts are planned on the site: an edit made in the CRM is put back.
-      if (existing && differs(existing, payload, ['name', 'shiftDate', 'startTime', 'endTime', 'hours', 'note', 'reason', 'staffRole', 'shiftStatus', 'employeeId', 'restaurantId'])) {
-        await client.update('staffShifts', recordId(existing), payload);
-      } else {
-        await client.upsert('staffShifts', crmShifts, payload, match);
-      }
-    }
-    for (const rec of crmShifts) {
-      const sid = stringField(rec, 'seatikoShiftId');
-      if (sid && !keep.has(sid)) await client.delete('staffShifts', recordId(rec));
-    }
-
+    // Figures shown on companies and people.
     const p = venueLocalParts(this.clock.now());
     const today = `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
-    const { byStaff, venueHoursThisWeek } = staffTime(ctx.shifts, today);
+    const { byStaff, venueHoursThisWeek } = staffTime(shifts, today);
+    const since = new Date(this.clock.now().getTime() - 30 * 24 * 3600_000).toISOString();
+    const stats = await this.repo.venueStats([...appOfVenue.keys()], since);
 
-    // Hours on People: everyone who is (or was) staff somewhere; one person may work in several places.
+    // 1. Restaurants.
+    const companyIds = await this.push(
+      client,
+      'company',
+      realApps.map((a) => {
+        const ids = [a.id, a.venueId].filter((x): x is string => Boolean(x));
+        const total = (k: 'tables' | 'seats' | 'menuItems' | 'reservations30d' | 'orders30d' | 'revenue30d') => ids.reduce((n, id) => n + (stats.get(id)?.[k] ?? 0), 0);
+        return {
+          seatikoId: a.id,
+          payload: {
+            ...this.companyPayload(a, cityName.get(a.cityId) ?? ''),
+            staffCount: staff.filter((m) => m.status === 'ACTIVE' && ids.includes(m.venueId)).length,
+            staffHoursThisWeek: Math.round(ids.reduce((n, id) => n + (venueHoursThisWeek.get(id) ?? 0), 0) * 100) / 100,
+            tablesCount: total('tables'),
+            seatsCount: total('seats'),
+            menuItemsCount: total('menuItems'),
+            reservations30d: total('reservations30d'),
+            orders30d: total('orders30d'),
+            revenue30dMdl: total('revenue30d'),
+          },
+        };
+      }),
+    );
+
+    // 2. People: owners and staff of real restaurants, and guests who booked or asked for a banquet there
+    // (not every guest account: the CRM keeps only people the team works with). Already linked
+    // people stay, so a deleted account's anonymised data reaches the CRM.
+    const linkedPeople = await this.repo.links('person');
+    const wanted = new Set<string>();
+    for (const a of realApps) wanted.add(a.ownerUserId);
+    for (const m of staff) if (m.userId && m.status === 'ACTIVE' && appOfVenue.has(m.venueId)) wanted.add(m.userId);
+    for (const { r } of bookings) if (appOfVenue.has(r.venueId) && !isDemoGuest(r.userId)) wanted.add(r.userId);
+    for (const q of inquiries) if (appOfVenue.has(q.venueId) && !isDemoGuest(q.userId)) wanted.add(q.userId);
+    for (const id of linkedPeople.keys()) wanted.add(id);
+    const workplace = workplaces(realApps, staff, roleNames);
     const hoursByUser = new Map<string, { shiftsThisWeek: number; hoursThisWeek: number; hoursThisMonth: number }>();
-    for (const m of ctx.staff) {
+    for (const m of staff) {
       if (!m.userId) continue;
       const t = byStaff.get(m.id) ?? { shiftsThisWeek: 0, hoursThisWeek: 0, hoursThisMonth: 0 };
       const sum = hoursByUser.get(m.userId) ?? { shiftsThisWeek: 0, hoursThisWeek: 0, hoursThisMonth: 0 };
@@ -321,103 +234,230 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
         hoursThisMonth: Math.round((sum.hoursThisMonth + t.hoursThisMonth) * 100) / 100,
       });
     }
-    const personById = new Map(people.map((r) => [recordId(r), r]));
-    for (const [userId, hours] of hoursByUser) {
-      const pid = ctx.personIds.get(userId);
-      const rec = pid ? personById.get(pid) : undefined;
-      if (pid && (!rec || differs(rec, hours, Object.keys(hours)))) await client.update('people', pid, hours);
-    }
-
-    // Restaurant figures on Companies.
-    const since = new Date(this.clock.now().getTime() - 30 * 24 * 3600_000).toISOString();
-    const venueIds = [...ctx.appOfVenue.keys()];
-    const stats = await this.repo.venueStats(venueIds, since);
-    const companyById = new Map(companies.map((r) => [recordId(r), r]));
-    for (const a of ctx.realApps) {
-      const cid = ctx.companyIds.get(a.id);
-      if (!cid) continue;
-      const ids = [a.id, a.venueId].filter((x): x is string => Boolean(x));
-      const total = (k: 'tables' | 'seats' | 'menuItems' | 'reservations30d' | 'orders30d' | 'revenue30d') => ids.reduce((n, id) => n + (stats.get(id)?.[k] ?? 0), 0);
-      const figures: TwentyRecord = {
-        staffCount: ctx.staff.filter((m) => m.status === 'ACTIVE' && ids.includes(m.venueId)).length,
-        staffHoursThisWeek: Math.round(ids.reduce((n, id) => n + (venueHoursThisWeek.get(id) ?? 0), 0) * 100) / 100,
-        tablesCount: total('tables'),
-        seatsCount: total('seats'),
-        menuItemsCount: total('menuItems'),
-        reservations30d: total('reservations30d'),
-        orders30d: total('orders30d'),
-        revenue30dMdl: total('revenue30d'),
-      };
-      const rec = companyById.get(cid);
-      if (!rec || differs(rec, figures, Object.keys(figures))) await client.update('companies', cid, figures);
-    }
-  }
-
-  /** Banquet requests; their status is managed in the CRM and written back (webhook). */
-  private async syncEventRequests(
-    client: TwentyClient,
-    crmEvents: TwentyRecord[],
-    ctx: {
-      inquiries: Awaited<ReturnType<CrmRepository['eventInquiries']>>;
-      userById: Map<string, UserRow>;
-      appOfVenue: Map<string, ApplicationRow>;
-      companyIds: Map<string, string>;
-      person: (u: UserRow) => Promise<string>;
-    },
-  ): Promise<void> {
-    const keep = new Set<string>();
-    for (const q of ctx.inquiries) {
-      const app = ctx.appOfVenue.get(q.venueId);
-      if (!app || isDemoGuest(q.userId)) continue;
-      keep.add(q.id);
-      const guest = ctx.userById.get(q.userId);
-      const payload: TwentyRecord = {
-        name: `${q.eventType || 'Банкет'} · ${q.guestCount} гостей · ${formatDbTime(q.preferredDate).slice(0, 10)}`,
-        seatikoInquiryId: q.id,
-        seatikoUpdatedAt: formatDbTime(q.updatedAt || q.createdAt),
-        eventType: q.eventType,
-        guests: q.guestCount,
-        preferredDate: formatDbTime(q.preferredDate),
-        contactMethod: q.contactMethod,
-        contactName: q.contactName,
-        contactPhone: q.contactPhone,
-        notes: q.notes,
-        requestStatus: q.status,
-        guestId: guest && !guest.deletedAt ? await ctx.person(guest) : null,
-        restaurantId: ctx.companyIds.get(app.id) ?? null,
-      };
-      await client.upsert('eventRequests', crmEvents, payload, (rec) => stringField(rec, 'seatikoInquiryId') === q.id);
-    }
-    for (const rec of crmEvents) {
-      const qid = stringField(rec, 'seatikoInquiryId');
-      if (qid && !keep.has(qid)) await client.delete('eventRequests', recordId(rec));
-    }
-  }
-
-  private syncUser(client: TwentyClient, people: TwentyRecord[], u: UserRow): Promise<string> {
-    return client.upsert(
-      'people',
-      people,
-      {
-        name: { firstName: u.firstName, lastName: u.lastName },
-        emails: emailValue(u.email),
-        phones: phoneValue(u.phone),
-        seatikoUserId: u.id,
-        seatikoRole: u.role.toUpperCase(),
-        seatikoLocale: u.locale,
-        seatikoUpdatedAt: userUpdatedAt(u),
-      },
-      (rec) => {
-        const ext = stringField(rec, 'seatikoUserId');
-        return ext ? ext === u.id : compositeString(rec, 'emails', 'primaryEmail').toLowerCase() === u.email.toLowerCase();
-      },
+    const personIds = await this.push(
+      client,
+      'person',
+      users
+        .filter((u) => wanted.has(u.id) && u.role !== 'admin' && !isDemoUser(u.id))
+        .map((u) => {
+          const place = workplace.get(u.id);
+          return {
+            seatikoId: u.id,
+            payload: {
+              name: { firstName: u.firstName, lastName: u.lastName },
+              emails: emailValue(u.email),
+              phones: phoneValue(u.phone),
+              seatikoUserId: u.id,
+              seatikoRole: u.role.toUpperCase(),
+              seatikoLocale: u.locale,
+              seatikoUpdatedAt: userUpdatedAt(u),
+              // Where they work; a staff member who lost access is unlinked, a title the team typed for others stays.
+              ...(place
+                ? { companyId: companyIds.get(place.applicationId) ?? null, jobTitle: place.jobTitle }
+                : u.role === 'staff'
+                  ? { companyId: null, jobTitle: '' }
+                  : {}),
+              ...hoursByUser.get(u.id),
+            },
+          };
+        }),
     );
+
+    // 3. Bookings of real restaurants.
+    const appByVenue = new Map(realApps.filter((a) => a.venueId).map((a) => [a.venueId!, a]));
+    await this.push(
+      client,
+      'reservation',
+      bookings.flatMap(({ r, tableNumber }) => {
+        const app = appByVenue.get(r.venueId);
+        const guest = userById.get(r.userId);
+        if (!app || !guest || isDemoGuest(r.userId)) return [];
+        return [
+          {
+            seatikoId: r.id,
+            payload: {
+              name: `${r.id.slice(0, 8)} · table ${tableNumber ?? 0}`,
+              seatikoReservationId: r.id,
+              seatikoUserId: r.userId,
+              seatikoVenueId: r.venueId,
+              seatikoTableId: r.tableId,
+              seatikoUpdatedAt: formatDbTime(r.updatedAt || r.createdAt),
+              reservedFor: formatDbTime(r.reservedFor),
+              guests: r.guests,
+              tableNumber: tableNumber ?? 0,
+              guestEmail: emailValue(guest.email),
+              bookingStatus: r.status,
+              source: r.source || 'WEB',
+              restaurantId: companyIds.get(app.id) ?? null,
+              guestId: personIds.get(r.userId) ?? null,
+            },
+          },
+        ];
+      }),
+    );
+
+    // 4. Shifts (planned on the site; removed ones go from the CRM too).
+    const memberById = new Map(staff.map((m) => [m.id, m]));
+    await this.push(
+      client,
+      'staffShift',
+      shifts.flatMap((sh) => {
+        const app = appOfVenue.get(sh.venueId);
+        if (!app) return [];
+        const member = memberById.get(sh.staffId);
+        const role = sh.role || member?.role || 'waiter';
+        return [
+          {
+            seatikoId: sh.id,
+            payload: {
+              name: `${sh.staffName || member?.name || 'Сотрудник'} · ${sh.date} ${sh.startTime}–${sh.endTime}`,
+              seatikoShiftId: sh.id,
+              seatikoUpdatedAt: formatDbTime(sh.updatedAt || sh.createdAt),
+              shiftDate: sh.date,
+              startTime: sh.startTime,
+              endTime: sh.endTime,
+              hours: shiftHours(sh.startTime, sh.endTime),
+              note: sh.note,
+              reason: sh.reason,
+              roleName: roleTitle(role, roleNames.get(`${sh.venueId}\u0000${role}`)),
+              shiftStatus: sh.status,
+              employeeId: (member?.userId && personIds.get(member.userId)) || null,
+              restaurantId: companyIds.get(app.id) ?? null,
+            },
+          },
+        ];
+      }),
+      { deleteMissing: true },
+    );
+
+    // 5. Banquet requests (their status is managed in the CRM and comes back by webhook).
+    await this.push(
+      client,
+      'eventRequest',
+      inquiries.flatMap((q) => {
+        const app = appOfVenue.get(q.venueId);
+        if (!app || isDemoGuest(q.userId)) return [];
+        const guest = userById.get(q.userId);
+        return [
+          {
+            seatikoId: q.id,
+            payload: {
+              name: `${q.eventType || 'Банкет'} · ${q.guestCount} гостей · ${formatDbTime(q.preferredDate).slice(0, 10)}`,
+              seatikoInquiryId: q.id,
+              seatikoUpdatedAt: formatDbTime(q.updatedAt || q.createdAt),
+              eventType: q.eventType,
+              guests: q.guestCount,
+              preferredDate: formatDbTime(q.preferredDate),
+              contactMethod: q.contactMethod,
+              contactName: q.contactName,
+              contactPhone: q.contactPhone,
+              notes: q.notes,
+              requestStatus: q.status,
+              guestId: guest && !guest.deletedAt ? (personIds.get(guest.id) ?? null) : null,
+              restaurantId: companyIds.get(app.id) ?? null,
+            },
+          },
+        ];
+      }),
+      { deleteMissing: true },
+    );
+
+    // 6. Onboarding tasks (a few records; listed at most once a minute).
+    if (this.clock.now().getTime() - this.tasksAt >= 60_000) {
+      await this.syncTasks(client, realApps, companyIds, activities);
+      this.tasksAt = this.clock.now().getTime();
+    }
+    if (!this.workspaceReady) {
+      await ensurePipeline(client);
+      await ensureDashboard(client);
+      this.workspaceReady = true;
+    }
+    this.state.failed_records = this.runFailures.length;
+    this.state.failures = this.runFailures.slice(0, 20);
   }
 
-  private async syncApplication(client: TwentyClient, companies: TwentyRecord[], a: ApplicationRow, owner: UserRow, city: string): Promise<string> {
-    const cityLabel = city || a.cityId;
-    const submittedAt = a.submittedAt ? formatDbTime(a.submittedAt) : null;
-    const payload: TwentyRecord = {
+  /**
+   * Sends the rows of one kind whose projection changed since Twenty last accepted it, in batches;
+   * returns Seatiko id → Twenty id. A kind without links yet is first matched with the records the
+   * CRM already has (by the Seatiko id field). A batch Twenty rejects is retried row by row, and a
+   * row that still fails is reported and skipped — it does not stop the sync.
+   */
+  private async push(client: TwentyClient, kind: CrmKind, rows: Array<{ seatikoId: string; payload: TwentyRecord }>, opts: { deleteMissing?: boolean } = {}): Promise<Map<string, string>> {
+    const plural = PLURAL[kind];
+    let links = await this.repo.links(kind);
+    if (!links.size && !this.bootstrapped.has(kind)) {
+      const existing = (await client.listAll(plural))
+        .map((rec) => ({ seatikoId: stringField(rec, KEY_FIELD[kind]), twentyId: recordId(rec), hash: '' }))
+        .filter((l) => l.seatikoId && l.twentyId);
+      await this.repo.saveLinks(kind, existing);
+      links = await this.repo.links(kind);
+    }
+    this.bootstrapped.add(kind);
+
+    const ids = new Map([...links].map(([seatikoId, l]) => [seatikoId, l.twentyId]));
+    const changed = rows
+      .map((row) => ({ ...row, hash: createHash('sha1').update(JSON.stringify(row.payload)).digest('hex') }))
+      .filter((row) => links.get(row.seatikoId)?.hash !== row.hash);
+    const send = async (batch: typeof changed) => {
+      const stored = await client.batchUpsert(
+        plural,
+        batch.map((row) => ({ ...(ids.has(row.seatikoId) ? { id: ids.get(row.seatikoId) } : {}), ...row.payload })),
+      );
+      const byKey = new Map(stored.map((rec) => [stringField(rec, KEY_FIELD[kind]), recordId(rec)]));
+      const saved = batch.flatMap((row) => {
+        const twentyId = byKey.get(row.seatikoId) || ids.get(row.seatikoId);
+        return twentyId ? [{ seatikoId: row.seatikoId, twentyId, hash: row.hash }] : [];
+      });
+      for (const l of saved) ids.set(l.seatikoId, l.twentyId);
+      await this.repo.saveLinks(kind, saved);
+    };
+    for (let i = 0; i < changed.length; i += BATCH_SIZE) {
+      const batch = changed.slice(i, i + BATCH_SIZE);
+      try {
+        await send(batch);
+      } catch (error) {
+        if (batch.length === 1) {
+          this.fail(kind, batch[0].seatikoId, error);
+          continue;
+        }
+        for (const row of batch) {
+          try {
+            await send([row]);
+          } catch (rowError) {
+            this.fail(kind, row.seatikoId, rowError);
+          }
+        }
+      }
+    }
+
+    if (opts.deleteMissing) {
+      const keep = new Set(rows.map((r) => r.seatikoId));
+      const gone = [...links.keys()].filter((id) => !keep.has(id));
+      for (const seatikoId of gone) {
+        try {
+          await client.delete(plural, links.get(seatikoId)!.twentyId);
+        } catch (error) {
+          // Already deleted in the CRM: nothing to keep.
+          if (!/returned 404/.test(String(error))) {
+            this.fail(kind, seatikoId, error);
+            continue;
+          }
+        }
+        ids.delete(seatikoId);
+      }
+      await this.repo.dropLinks(kind, gone.filter((id) => !ids.has(id)));
+    }
+    return ids;
+  }
+
+  private fail(kind: CrmKind, seatikoId: string, error: unknown) {
+    const message = String(error instanceof Error ? error.message : error).slice(0, 300);
+    this.runFailures.push({ kind, id: seatikoId, error: message });
+    this.logger.warn(`Twenty CRM: ${kind} ${seatikoId} skipped: ${message}`);
+  }
+
+  private companyPayload(a: ApplicationRow, city: string): TwentyRecord {
+    return {
       name: localizedValue(a.name),
       seatikoId: a.id,
       restaurantStatus: a.status,
@@ -430,8 +470,8 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       latitude: a.lat,
       longitude: a.lng,
       cityId: a.cityId,
-      cityName: cityLabel,
-      submittedAt,
+      cityName: city || a.cityId,
+      submittedAt: a.submittedAt ? formatDbTime(a.submittedAt) : null,
       priceLevel: a.priceLevel,
       photoUrls: JSON.stringify(a.photoUrls),
       rejectReason: a.rejectReason,
@@ -440,27 +480,6 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       venueId: a.venueId ?? '',
       ...(a.website ? { domainName: { primaryLinkUrl: a.website, primaryLinkLabel: a.website, secondaryLinks: [] } } : {}),
     };
-    const id = await client.upsert('companies', companies, payload, (rec) => {
-      const ext = stringField(rec, 'seatikoId');
-      if (ext) return ext === a.id;
-      // A legacy company without an email may be adopted by name; a different email is never merged.
-      const sameName = stringField(rec, 'name').trim().toLowerCase() === localizedValue(a.name).toLowerCase();
-      const recEmail = compositeString(rec, 'restaurantEmails', 'primaryEmail');
-      const email = a.email || owner.email;
-      return sameName && (!recEmail || !email || recEmail.toLowerCase() === email.toLowerCase());
-    });
-    // A kanban drag in the CRM cannot move moderation: repair the stage even when nothing else changed.
-    const rec = companies.find((c) => recordId(c) === id);
-    if (rec) {
-      const patch: TwentyRecord = {};
-      if (stringField(rec, 'restaurantStatus') !== a.status) patch.restaurantStatus = a.status;
-      if (stringField(rec, 'cityName') !== cityLabel) patch.cityName = cityLabel;
-      if (submittedAt) {
-        if (Date.parse(stringField(rec, 'submittedAt')) !== Math.floor(dbDate(a.submittedAt!).getTime())) patch.submittedAt = submittedAt;
-      } else if (rec.submittedAt != null) patch.submittedAt = null;
-      if (Object.keys(patch).length) await client.update('companies', id, patch);
-    }
-    return id;
   }
 
   /** Owns only tasks with our automation key; people's notes, assignees and manual completions stay. */
@@ -523,14 +542,20 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     const applied = await this.applyEvent(event);
     this.state.last_webhook_at = iso(this.clock.now());
+    // A person edited the record in the CRM: the next sync sends Seatiko's values again — protected fields
+    // come back, allowed edits arrive normalised. Our own writes echo back and are left alone.
+    const data = event.data && Object.keys(event.data).length ? event.data : event.record;
+    if (!isEcho(data) && typeof data?.id === 'string') {
+      await this.repo.invalidateLink(data.id);
+      this.trigger();
+    }
     return { ok: true, applied };
   }
 
   private async applyEvent(event: { event?: string; eventName?: string; data?: TwentyRecord; record?: TwentyRecord; updatedFields?: string[] }): Promise<boolean> {
     let data = event.data && Object.keys(event.data).length ? event.data : (event.record ?? {});
     const name = event.event || event.eventName || '';
-    const source = ['updatedBy', 'createdBy'].map((k) => (data[k] as TwentyRecord | undefined)?.source).find((s) => typeof s === 'string') as string | undefined;
-    if (source?.toUpperCase() === 'API') return false;
+    if (isEcho(data)) return false;
     const text = (r: TwentyRecord | undefined, k: string) => (typeof r?.[k] === 'string' ? (r[k] as string) : '');
     const num = (k: string) => (typeof data[k] === 'number' ? (data[k] as number) : undefined);
     const now = this.clock.now().toISOString();

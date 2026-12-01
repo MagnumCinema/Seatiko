@@ -151,7 +151,8 @@ export class AdminController {
   async reconcile() {
     if (!this.crm.enabled) throw unavailable('crm_disabled');
     try {
-      await this.crm.reconcile();
+      // The admin's button: a full pass that sends every row again.
+      await this.crm.reconcile({ full: true });
     } catch {
       throw new DomainError('crm_sync_failed', 502);
     }
