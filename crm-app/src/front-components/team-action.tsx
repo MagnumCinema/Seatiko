@@ -51,17 +51,21 @@ export function reasonAction(key: ActionKey) {
     };
 
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: theme.spacing(3), padding: theme.spacing(4) }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: theme.spacing[3], padding: theme.spacing[4] }}>
         <Text weight="medium">{a.label}</Text>
         <Text color="secondary">{a.question}</Text>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: theme.spacing(1) }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: theme.spacing[1] }}>
           <Text size="sm" color="secondary">
             {a.reason === 'required' ? 'Причина' : 'Комментарий для владельца (необязательно)'}
           </Text>
           <Textarea value={reason} onValueChange={setReason} rows={4} autoResize maxRows={10} disabled={saving} aria-label={a.reason === 'required' ? 'Причина' : 'Комментарий'} />
         </label>
-        {error ? <Text color="danger">{error}</Text> : null}
-        <MainButton color={a.danger ? 'danger' : 'blue'} disabled={!recordId || missing || saving} loading={saving} onClick={() => void submit()}>
+        {error ? (
+          <Text role="alert" style={{ color: theme.font.color.danger }}>
+            {error}
+          </Text>
+        ) : null}
+        <MainButton color={a.danger ? 'danger' : 'accent'} disabled={!recordId || missing || saving} loading={saving} onClick={() => void submit()}>
           {a.label}
         </MainButton>
       </div>

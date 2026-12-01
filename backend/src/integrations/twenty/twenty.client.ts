@@ -62,6 +62,7 @@ export const SYNCED_FIELDS: Record<string, Record<string, string>> = {
     guestsToday: 'NUMBER',
     bookingsTomorrow: 'NUMBER',
     guestsTomorrow: 'NUMBER',
+    pendingChangeRequests: 'NUMBER',
   },
   task: { seatikoTaskKey: 'TEXT', seatikoApplicationId: 'TEXT', seatikoAutoResolved: 'BOOLEAN' },
   reservation: {
@@ -91,6 +92,17 @@ export const SYNCED_FIELDS: Record<string, Record<string, string>> = {
     roleName: 'TEXT',
     shiftStatus: 'SELECT',
     employee: 'RELATION',
+    restaurant: 'RELATION',
+  },
+  changeRequest: {
+    seatikoChangeRequestId: 'TEXT',
+    requestStatus: 'SELECT',
+    changesText: 'TEXT',
+    photosAdded: 'TEXT',
+    photosRemoved: 'TEXT',
+    submittedAt: 'DATE_TIME',
+    reviewedAt: 'DATE_TIME',
+    reviewNote: 'TEXT',
     restaurant: 'RELATION',
   },
   venueMonth: {

@@ -104,6 +104,10 @@ services:
       TWENTY_PUBLIC_URL: ${SERVER_URL:-http://crm.localhost}
       TWENTY_API_KEY: ${TWENTY_API_KEY:-}
       TWENTY_WEBHOOK_SECRET: ${TWENTY_WEBHOOK_SECRET:-}
+      # Buttons of the Seatiko Twenty app (crm-app/): the secret signs each call; a CRM member acts as
+      # the Seatiko admin with the same email or the one mapped here ("crm@email=seatiko@email,…").
+      TWENTY_ACTIONS_SECRET: ${TWENTY_ACTIONS_SECRET:-}
+      TWENTY_ACTOR_EMAILS: ${TWENTY_ACTOR_EMAILS:-admin@seatiko.localhost=admin@seatiko.local}
       TWENTY_SYNC_INTERVAL_SECONDS: ${TWENTY_SYNC_INTERVAL_SECONDS:-15}
       # NestJS Observe telemetry (traces, errors, logs); nothing is sent while the key is empty.
       OBSERVE_APP_KEY: ${OBSERVE_APP_KEY:-}
