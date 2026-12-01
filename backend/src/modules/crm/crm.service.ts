@@ -5,7 +5,6 @@ import { OnEvent } from '@nestjs/event-emitter';
 import type { Env } from '../../config/env.schema.js';
 import { Clock, formatDbTime, formatTime, venueLocalParts } from '../../core/time/time.js';
 import { BATCH_SIZE, recordId, stringField, TwentyClient, type TwentyRecord } from '../../integrations/twenty/twenty.client.js';
-import { ensureDashboard, ensurePipeline } from '../../integrations/twenty/twenty-workspace.js';
 import { applyPatch, validPatch } from '../applications/domain/application-rules.js';
 import type { ApplicationPatch } from '../../database/schema/restaurant.js';
 import { type ApplicationRow, CrmRepository } from './crm.repository.js';
@@ -61,7 +60,6 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly webhookSecret: string;
   private readonly intervalMs: number;
   private schemaReady = false;
-  private workspaceReady = false;
   private running?: Promise<void>;
   private timer?: NodeJS.Timeout;
   private debounce?: NodeJS.Timeout;
@@ -154,8 +152,9 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async sync(client: TwentyClient): Promise<void> {
+    // The Seatiko Twenty app (crm-app/) owns the schema; without it the sync would write nowhere.
     if (!this.schemaReady) {
-      await client.ensureSchema();
+      await client.checkSchema();
       this.schemaReady = true;
     }
     this.runFailures = [];
@@ -366,11 +365,6 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     if (this.clock.now().getTime() - this.tasksAt >= 60_000) {
       await this.syncTasks(client, realApps, companyIds, activities);
       this.tasksAt = this.clock.now().getTime();
-    }
-    if (!this.workspaceReady) {
-      await ensurePipeline(client);
-      await ensureDashboard(client);
-      this.workspaceReady = true;
     }
     this.state.failed_records = this.runFailures.length;
     this.state.failures = this.runFailures.slice(0, 20);
