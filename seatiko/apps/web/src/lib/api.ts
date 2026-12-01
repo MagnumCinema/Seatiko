@@ -2284,3 +2284,43 @@ export async function deleteAccount(password: string): Promise<{ deleted: boolea
   // An account created with Google without a password sends none.
   return apiFetch("/api/v1/me", { method: "DELETE", body: password ? { password } : {} });
 }
+
+/** Requests to Seatiko support (TWENTY_PLAN T4); the team answers by e-mail and sets the status in the CRM. */
+export type SupportTopic = "BOOKING" | "COMPLAINT" | "VENUE" | "ACCOUNT" | "OTHER";
+export type SupportRequest = {
+  id: string;
+  topic: SupportTopic;
+  message: string;
+  status: "NEW" | "IN_PROGRESS" | "RESOLVED";
+  email: string;
+  venue_id?: string;
+  reservation_id?: string;
+  created_at: string;
+  resolved_at?: string;
+};
+export type SupportInput = {
+  topic: SupportTopic;
+  message: string;
+  venue_id?: string;
+  reservation_id?: string;
+  page_url?: string;
+  locale?: string;
+};
+
+/** Signed in: the account's e-mail; otherwise `email` (and `name`) is where the answer goes. */
+export async function sendSupportRequest(input: SupportInput & { email?: string; name?: string }): Promise<SupportRequest> {
+  const signedIn = Boolean(getToken());
+  const { email, name, reservation_id, ...rest } = input;
+  const body = signedIn ? { ...rest, reservation_id } : { ...rest, email, name };
+  const data = await apiFetch<{ support_request: SupportRequest }>(signedIn ? "/api/v1/support" : "/api/v1/public/support", {
+    method: "POST",
+    body,
+    auth: signedIn,
+  });
+  return data.support_request;
+}
+
+export async function listMySupportRequests(): Promise<SupportRequest[]> {
+  const data = await apiFetch<{ support_requests: SupportRequest[] }>("/api/v1/me/support");
+  return data.support_requests ?? [];
+}

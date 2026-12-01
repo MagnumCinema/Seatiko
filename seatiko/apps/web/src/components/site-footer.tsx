@@ -40,6 +40,7 @@ function ClockIcon() {
 export function SiteFooter() {
   const { locale } = useLocale();
   const copy = getSiteCopy(locale).footer;
+  const supportLink = getSiteCopy(locale).support.link;
   const pathname = usePathname();
   const [activeDocId, setActiveDocId] = useState<LegalDocId | null>(null);
 
@@ -76,6 +77,10 @@ export function SiteFooter() {
               </div>
 
               <div className="footer-contacts-list">
+                <Link href="/support" className="footer-contact-item">
+                  <MailIcon />
+                  <span>{supportLink}</span>
+                </Link>
                 <a href={`mailto:${copy.contactEmail}`} className="footer-contact-item">
                   <MailIcon />
                   <span>{copy.contactEmail}</span>

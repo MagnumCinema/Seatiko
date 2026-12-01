@@ -18,7 +18,6 @@ import {
   LocalizedField,
   LockIcon,
   ReviewDialog,
-  SUPPORT_EMAIL,
   type SiteCopy,
 } from "@/components/cabinet-profile-fields";
 import { CabinetOwnership } from "@/components/cabinet-ownership";
@@ -601,7 +600,7 @@ export function CabinetProfilePanel({
             <p>{t.reviewHint}</p>
             {!submitted && (
               <p className="vp-banner-support">
-                {t.urgentFix} <a href={`mailto:${SUPPORT_EMAIL}`}>{t.writeSupport}</a>
+                {t.urgentFix} <a href={`/support?topic=VENUE&venue=${encodeURIComponent(application.id)}`}>{t.writeSupport}</a>
               </p>
             )}
           </div>

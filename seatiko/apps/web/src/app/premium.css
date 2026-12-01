@@ -16420,3 +16420,128 @@ html[data-theme="light"] .venue-free-float.is-soon {
 .ownership-offer p { margin: 4px 0 0; font-size: .86rem; }
 .ownership-offer-note { color: var(--site-muted); }
 .ownership-offer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Support form (TWENTY_PLAN T4) */
+.support {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 640px;
+}
+.support-head h1 {
+  font-size: 1.6rem;
+  margin: 0 0 6px;
+  color: var(--site-fg);
+}
+.support-head p {
+  margin: 0;
+  color: var(--site-muted);
+}
+.support-head .support-context {
+  margin-top: 8px;
+  color: var(--site-fg);
+}
+.support-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.support-form select,
+.support-form textarea {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--site-border);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--site-fg);
+  font: inherit;
+  font-size: 0.88rem;
+}
+.support-form select {
+  height: 44px;
+}
+.support-form textarea {
+  resize: vertical;
+  min-height: 140px;
+}
+.support-form select:focus-visible,
+.support-form textarea:focus-visible {
+  outline: 2px solid var(--site-accent);
+  outline-offset: 1px;
+}
+.support-form .btn {
+  align-self: flex-start;
+}
+.support-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.support-error {
+  margin: 0;
+  color: #f0a0a0;
+}
+.support-sent {
+  padding: 18px;
+  border: 1px solid var(--site-border);
+  border-radius: 14px;
+  background: var(--site-surface);
+  color: var(--site-fg);
+}
+.support-sent p {
+  margin: 0 0 12px;
+}
+.support-mine h2 {
+  font-size: 1.1rem;
+  margin: 0 0 12px;
+  color: var(--site-fg);
+}
+.support-mine ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.support-mine li {
+  padding: 14px 16px;
+  border: 1px solid var(--site-border);
+  border-radius: 12px;
+  background: var(--site-surface);
+}
+.support-mine li p {
+  margin: 6px 0;
+  color: var(--site-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.support-mine time,
+.support-empty {
+  color: var(--site-muted);
+  font-size: 0.82rem;
+}
+.support-mine-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--site-muted);
+  font-size: 0.85rem;
+}
+.support-status {
+  font-weight: 650;
+}
+.support-status--new {
+  color: #e9b96e;
+}
+.support-status--in_progress {
+  color: #8ab4f8;
+}
+.support-status--resolved {
+  color: #7dcca0;
+}
+@media (max-width: 640px) {
+  .support-row {
+    grid-template-columns: 1fr;
+  }
+}

@@ -599,7 +599,7 @@ export default function CabinetPage() {
           <div className="owner-support">
             <span>{cabinetCopy.needHelp}</span>
             <p>{cabinetCopy.supportHelpText}</p>
-            <a href="mailto:partners@seatiko.md">{cabinetCopy.contactSupport}</a>
+            <a href="/support?topic=VENUE">{cabinetCopy.contactSupport}</a>
           </div>
         </aside>
 
