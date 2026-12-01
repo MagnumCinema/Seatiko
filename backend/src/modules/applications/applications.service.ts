@@ -412,7 +412,8 @@ export class ApplicationsService {
     const change = await this.repo.transaction(async (tx) => {
       const c = await this.repo.lockChange(tx, changeId);
       if (!c || c.applicationId !== id) throw notFound('not_found');
-      if (c.ownerUserId !== ownerId) throw forbidden();
+      // The venue's owner now (after a hand-over, a request of the previous owner too).
+      if ((await this.repo.byId(id, tx))?.ownerUserId !== ownerId) throw forbidden();
       if (c.status !== 'PENDING') throw conflict('not_pending');
       const row = await this.repo.updateChange(tx, changeId, { status: 'WITHDRAWN', reviewedAt: this.now(), reviewedBy: ownerId });
       await this.record(tx, id, ownerId, 'PROFILE_CHANGE_WITHDRAWN', { changeRequestId: changeId });

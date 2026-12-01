@@ -150,7 +150,7 @@ export async function newOwner(): Promise<{ token: string; user: any; email: str
  * admin publishes it, owner sets 4 tables and turns preorder on. Isolates the suite
  * from bookings other suites make at the pilot venues.
  */
-export async function publishedVenue(): Promise<{ venueId: string; ownerToken: string; tables: any[] }> {
+export async function publishedVenue(): Promise<{ venueId: string; appId: string; ownerToken: string; ownerEmail: string; tables: any[] }> {
   const owner = await newOwner();
   const admin = await login(DEMO.admin.email, DEMO.admin.password);
   const created = await api('POST', '/api/v1/restaurant/applications', { token: owner.token });
@@ -172,7 +172,7 @@ export async function publishedVenue(): Promise<{ venueId: string; ownerToken: s
   });
   await api('PATCH', `/api/v1/restaurant/venues/${venueId}/booking-rules`, { token: owner.token, body: { allow_preorder: true } });
   const qr = await api('GET', `/api/v1/restaurant/venues/${venueId}/qr`, { token: owner.token });
-  return { venueId, ownerToken: owner.token, tables: qr.body.tables };
+  return { venueId, appId, ownerToken: owner.token, ownerEmail: owner.email, tables: qr.body.tables };
 }
 
 /** A venue-local time on a day from today, as an RFC 3339 instant (Chisinau is UTC+2 in winter, UTC+3 in summer). */

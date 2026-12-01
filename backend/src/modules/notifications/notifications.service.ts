@@ -31,7 +31,15 @@ export type NotificationKind =
   /** To the venue's staff: a walk-in must free a table now for its booking (BACKEND_TASKS №43). */
   | 'TABLE_RELEASE_DUE'
   /** To a walk-in: the booked guest is late, you may stay longer (`at` = the new time). */
-  | 'TABLE_RELEASE_EXTENDED';
+  | 'TABLE_RELEASE_EXTENDED'
+  /** To the recipient: a venue is offered to them (BACKEND_TASKS №21). */
+  | 'OWNERSHIP_TRANSFER_OFFERED'
+  /** To the recipient: the owner withdrew the offer. */
+  | 'OWNERSHIP_TRANSFER_CANCELLED'
+  /** To the previous owner: the recipient took the venue over. */
+  | 'OWNERSHIP_TRANSFER_ACCEPTED'
+  /** To the owner: the recipient declined. */
+  | 'OWNERSHIP_TRANSFER_DECLINED';
 
 export type NotificationRef = { venueId?: string; reservationId?: string; orderId?: string; at?: Date | string | null };
 

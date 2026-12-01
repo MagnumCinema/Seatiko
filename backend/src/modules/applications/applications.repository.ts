@@ -107,11 +107,13 @@ export class ApplicationsRepository {
     return created;
   }
 
+  /** Change requests of the applications the user owns now (after a hand-over, the previous owner's too); all for admins. */
   changes(ownerId?: string): Promise<ChangeRow[]> {
     return this.db
-      .select()
+      .select(getTableColumns(profileChangeRequests))
       .from(profileChangeRequests)
-      .where(ownerId ? eq(profileChangeRequests.ownerUserId, ownerId) : undefined)
+      .innerJoin(applications, eq(applications.id, profileChangeRequests.applicationId))
+      .where(ownerId ? eq(applications.ownerUserId, ownerId) : undefined)
       .orderBy(desc(profileChangeRequests.createdAt));
   }
 

@@ -20,6 +20,7 @@ import { DiscoverModule } from './modules/discover/discover.module.js';
 import { DocsModule } from './modules/docs/docs.module.js';
 import { MapModule } from './modules/map/map.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
+import { OwnershipModule } from './modules/ownership/ownership.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
 import { ReservationsModule } from './modules/reservations/reservations.module.js';
 import { FloorModule } from './modules/floor/floor.module.js';
@@ -71,6 +72,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     VenueAdminModule,
     StaffTeamModule,
     VenueRolesModule,
+    OwnershipModule,
     AdminModule,
     DiscoverModule,
     CrmModule,
