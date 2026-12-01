@@ -317,7 +317,7 @@ export function PhotosSection({
           <div className="vp-photo-change-bar" role="region" aria-label={t.photoChangeStart}>
             <p>
               <strong>{fill(t.photoChangeCount, { add: added.length, remove: removed.length })}</strong>
-              <span>{t.photosPublishedNote}</span>
+              <span>{kept < 1 ? t.photoKeepOne : t.photosPublishedNote}</span>
             </p>
             <div>
               <button type="button" className="btn btn--ghost btn--md" disabled={sending} onClick={stopChanging}>
