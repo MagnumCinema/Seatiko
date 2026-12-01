@@ -13,7 +13,7 @@ const roleBody = z.object({
 const presetBody = z.object({ keys: z.array(z.string().max(64)).max(30).optional() });
 
 /** Team roles of a venue (owner of the venue or admin). */
-@Roles('restaurant', 'admin')
+@Roles('staff', 'restaurant', 'admin')
 @Controller('api/v1/restaurant/venues/:venueId/roles')
 export class VenueRolesController {
   constructor(private readonly roles: VenueRolesService) {}

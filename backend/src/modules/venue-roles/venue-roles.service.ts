@@ -83,7 +83,7 @@ export class VenueRolesService {
   }
 
   async list(ownerId: string, id: string) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.roles_manage', 'venue.staff_manage', 'venue.shifts_manage');
     const roles = await this.ensure(venueId);
     const venueType = await this.repo.venueType(venueId);
     return {
@@ -95,7 +95,7 @@ export class VenueRolesService {
   }
 
   async create(ownerId: string, id: string, input: RoleInput) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.roles_manage');
     const roles = await this.ensure(venueId);
     if (roles.length >= MAX_ROLES) throw conflict('too_many_roles');
     const name = cleanRoleName(input.name ?? '');
@@ -123,7 +123,7 @@ export class VenueRolesService {
   }
 
   private async venueRole(ownerId: string, id: string, roleId: string): Promise<RoleRow> {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.roles_manage');
     const role = await this.repo.role(roleId);
     if (!role || role.venueId !== venueId) throw notFound('not_found');
     return role;
@@ -173,7 +173,7 @@ export class VenueRolesService {
 
   /** Adds the preset roles of the venue type it is missing (all, or the listed keys). */
   async addPreset(ownerId: string, id: string, keys?: string[]) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.roles_manage');
     const roles = await this.ensure(venueId);
     const wanted = keys?.length ? new Set(keys) : undefined;
     const missing = missingPresetRoles(await this.repo.venueType(venueId), roles.map((r) => r.key)).filter((s) => !wanted || wanted.has(s.key));

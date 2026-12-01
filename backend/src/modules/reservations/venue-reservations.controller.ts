@@ -17,7 +17,7 @@ const reasonBody = z.object({
  * The venue's actions on a booking (BACKEND_TASKS №22): cancel with a reason, seat a guest who came
  * without scanning the QR, mark a no-show. Owner of the venue or admin.
  */
-@Roles('restaurant', 'admin')
+@Roles('staff', 'restaurant', 'admin')
 @Controller('api/v1/restaurant/reservations')
 export class VenueReservationsController {
   constructor(private readonly reservations: ReservationsService) {}

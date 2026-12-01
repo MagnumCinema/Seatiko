@@ -10,6 +10,7 @@ import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
 import { normalizeZone } from '../waitlist/waitlist.service.js';
 import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
+import type { Capability } from '../venue-roles/domain/role-presets.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { ageRestricted, clampX, clampY, validBookingRules } from './domain/venue-rules.js';
 import { type TableRow, VenueAdminRepository } from './venue-admin.repository.js';
@@ -72,16 +73,16 @@ export class VenueAdminService {
   ) {}
 
   /** Owner of this venue (or of the application it came from), else 403; returns the venue id. */
-  private async owned(ownerId: string, venueOrAppId: string): Promise<string> {
-    if (!(await this.access.ownerCanManage(ownerId, venueOrAppId))) throw forbidden();
-    const venueId = await this.repo.resolveVenueId(venueOrAppId);
+  /** The venue id when the user may do any of `capabilities` there (owner, admin or a member whose role allows it, BACKEND_TASKS №20). */
+  private async owned(userId: string, venueOrAppId: string, ...capabilities: Capability[]): Promise<string> {
+    const venueId = await this.access.requireCapability(userId, venueOrAppId, ...capabilities);
     if (!(await this.repo.venue(venueId))) throw notFound('not_found');
     return venueId;
   }
 
   /** Replaces the floor plan by table number: existing tables keep id and QR, new ones get a token, seated / reserved stay. */
   async replaceTables(ownerId: string, id: string, layout: TableInput[]) {
-    const venueId = await this.owned(ownerId, id);
+    const venueId = await this.owned(ownerId, id, 'venue.floor_edit');
     if (!layout.length || layout.some((t) => t.number < 1 || t.seats < 1 || t.seats > 20)) throw badRequest('bad_request');
     await this.repo.transaction(async (tx) => {
       const existing = new Map((await this.repo.tablesOf(venueId, tx)).map((t) => [t.number, t]));
@@ -113,7 +114,7 @@ export class VenueAdminService {
 
   /** Tables with their QR tokens; a table without one gets a random token (not derived from QR_SECRET). */
   async qr(ownerId: string, id: string) {
-    const venueId = await this.owned(ownerId, id);
+    const venueId = await this.owned(ownerId, id, 'venue.floor_edit', 'floor.tables');
     await this.repo.transaction(async (tx) => {
       for (const t of await this.repo.tablesOf(venueId, tx)) if (!t.qrToken) await this.repo.setQr(tx, t.id, randomQr());
     });
@@ -122,7 +123,7 @@ export class VenueAdminService {
 
   /** New random tokens for every table: printed codes stop working. */
   async regenerateQr(ownerId: string, id: string) {
-    const venueId = await this.owned(ownerId, id);
+    const venueId = await this.owned(ownerId, id, 'venue.floor_edit');
     await this.repo.transaction(async (tx) => {
       const all = await this.repo.tablesOf(venueId, tx);
       for (const t of all) await this.repo.setQr(tx, t.id, randomQr());
@@ -132,13 +133,13 @@ export class VenueAdminService {
   }
 
   async menu(ownerId: string, id: string) {
-    const venueId = await this.owned(ownerId, id);
+    const venueId = await this.owned(ownerId, id, 'venue.menu_edit', 'venue.menu_stop');
     return sortMenu(await this.repo.menuOf(venueId)).map(presentMenuItem);
   }
 
   /** Create (no id) or replace a dish; unspecified extras keep their values; alcohol is always 18+. */
   async saveMenuItem(ownerId: string, id: string, input: MenuInput) {
-    const venueId = await this.owned(ownerId, id);
+    const venueId = await this.owned(ownerId, id, 'venue.menu_edit');
     const n = input.name;
     if (!(n.ru.trim() || n.en.trim() || n.ro.trim()) || input.price < 0) throw badRequest('bad_request');
     const itemId = input.id?.trim() || randomUUID();
@@ -185,7 +186,7 @@ export class VenueAdminService {
   }
 
   async deleteMenuItem(ownerId: string, id: string, itemId: string) {
-    const venueId = await this.owned(ownerId, id);
+    const venueId = await this.owned(ownerId, id, 'venue.menu_edit');
     const item = await this.ownItem(venueId, itemId);
     await this.repo.deleteMenuItem(itemId);
     await this.journal.log({ venueId, actorId: ownerId, action: 'MENU_ITEM_DELETED', target: { type: 'menu_item', id: itemId, label: item.name.ru || item.name.en } });
@@ -194,7 +195,7 @@ export class VenueAdminService {
 
   /** Stop list: a stopped dish disappears from the guest menu. */
   async setStopped(ownerId: string, id: string, itemId: string, stopped: boolean) {
-    const venueId = await this.owned(ownerId, id);
+    const venueId = await this.owned(ownerId, id, 'venue.menu_stop', 'venue.menu_edit');
     const item = await this.ownItem(venueId, itemId);
     const saved = await this.repo.setStopped(itemId, stopped);
     if (item.stopped !== stopped) {
@@ -210,7 +211,7 @@ export class VenueAdminService {
   }
 
   async updateRules(ownerId: string, id: string, input: RulesInput) {
-    const venueId = await this.owned(ownerId, id);
+    const venueId = await this.owned(ownerId, id, 'venue.rules_edit');
     const v = (await this.repo.venue(venueId))!;
     const next = {
       bookingIntervalMin: input.booking_interval_min ?? v.bookingIntervalMin,
@@ -244,8 +245,7 @@ export class VenueAdminService {
 
   /** Owner (or admin) dashboard numbers. */
   async analytics(userId: string, id: string) {
-    const actor = await this.access.staffActor(userId, id);
-    if (!(await this.access.ownerCanManage(userId, id)) && actor?.role !== 'admin') throw forbidden();
+    await this.access.requireCapability(userId, id, 'venue.analytics');
     const venueId = await this.repo.resolveVenueId(id);
     if (!(await this.repo.venue(venueId))) throw notFound('not_found');
     const a = await this.repo.analytics(venueId);
@@ -260,8 +260,10 @@ export class VenueAdminService {
   }
 
   /** Bookings at the owner's venues (every venue for an admin), with preorders. */
-  async reservations(userId: string, role: string) {
-    const rows = await this.repo.ownerReservations(role === 'admin' ? undefined : userId);
+  /** Bookings of the venues the user may see bookings of (owned, or staffed with venue.reservations; all for admins). */
+  async reservations(userId: string, _role: string) {
+    const venueIds = await this.access.venuesWith(userId, 'venue.reservations');
+    const rows = await this.repo.ownerReservations(venueIds);
     const preorders = await this.orders.activePreorders(rows.map((x) => x.r.id));
     const now = this.clock.now();
     return rows.map(({ r, venueName, tableNumber, guest, noShows, lateCancels }) => {

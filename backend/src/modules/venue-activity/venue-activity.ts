@@ -3,12 +3,13 @@
 import { randomUUID } from 'node:crypto';
 import { Controller, Get, Global, Injectable, Module, Query } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { eq, sql } from 'drizzle-orm';
+import { inArray, or, sql } from 'drizzle-orm';
 import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorators.js';
-import { badRequest, forbidden } from '../../core/errors/domain-error.js';
+import { badRequest } from '../../core/errors/domain-error.js';
 import { formatDbTime, VENUE_TIME_ZONE, venueLocalTime } from '../../core/time/time.js';
 import type { Database } from '../../database/database.module.js';
-import { type ActivityChange, applications, users, venueActivities } from '../../database/schema/index.js';
+import { type ActivityChange, applications, venueActivities } from '../../database/schema/index.js';
+import { VenueAccessService } from '../venue-access/venue-access.service.js';
 
 export type ActivityTarget = 'reservation' | 'table' | 'menu_item' | 'staff' | 'role' | 'shift' | 'rules' | 'qr';
 export type Db = Pick<Database, 'select' | 'insert' | 'execute'>;
@@ -43,7 +44,10 @@ const ROLE_ALIASES: Record<string, string> = { restaurant: 'owner' };
 
 @Injectable()
 export class VenueActivityService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly access: VenueAccessService,
+  ) {}
 
   /** Appends one entry outside a transaction (single-statement actions). */
   log(input: ActivityInput): Promise<void> {
@@ -82,22 +86,18 @@ export class VenueActivityService {
   }
 
   /**
-   * The feed for an owner (their venues) or an admin (all), newest first, with the application journal
-   * (profile, photos, moderation, change requests) merged in. `cursor` continues after the last entry.
+   * The feed for an owner, a member whose role has `venue.audit` (their venues) or an admin (all),
+   * newest first, with the application journal (profile, photos, moderation, change requests) merged in.
+   * `cursor` continues after the last entry.
    */
   async feed(userId: string, q: FeedQuery) {
-    const [me] = await this.db.select({ role: users.role }).from(users).where(eq(users.id, userId));
-    const admin = me?.role === 'admin';
     let venueIds: string[] | undefined;
-    if (!admin) {
-      const apps = await this.db.select({ id: applications.id, venueId: applications.venueId }).from(applications).where(eq(applications.ownerUserId, userId));
-      venueIds = apps.flatMap((a) => [a.id, ...(a.venueId ? [a.venueId] : [])]);
-      if (q.venueId && !venueIds.includes(q.venueId)) throw forbidden();
-    }
     if (q.venueId) {
-      // An application id and its published venue id name the same venue.
-      const [app] = await this.db.select({ id: applications.id, venueId: applications.venueId }).from(applications).where(sql`${applications.id} = ${q.venueId} or ${applications.venueId} = ${q.venueId}`);
-      venueIds = app ? [app.id, ...(app.venueId ? [app.venueId] : [])] : [q.venueId];
+      await this.access.requireCapability(userId, q.venueId, 'venue.audit');
+      venueIds = await this.withApplications([q.venueId]);
+    } else {
+      const allowed = await this.access.venuesWith(userId, 'venue.audit');
+      venueIds = allowed && (await this.withApplications(allowed));
     }
     if (venueIds && !venueIds.length) return { activity: [] };
     const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
@@ -145,6 +145,16 @@ export class VenueActivityService {
       })),
       ...(rows.rows.length > limit && last ? { next_cursor: encodeCursor(last.created_at, last.id) } : {}),
     };
+  }
+
+  /** An application id and its published venue id name the same venue: the ids with their pairs. */
+  private async withApplications(ids: string[]): Promise<string[]> {
+    if (!ids.length) return [];
+    const apps = await this.db
+      .select({ id: applications.id, venueId: applications.venueId })
+      .from(applications)
+      .where(or(inArray(applications.id, ids), inArray(applications.venueId, ids)));
+    return [...new Set([...ids, ...apps.flatMap((a) => [a.id, ...(a.venueId ? [a.venueId] : [])])])];
   }
 }
 
@@ -198,8 +208,8 @@ function dayStart(raw: string, days = 0): Date {
   return venueLocalTime(Number(m[1]), Number(m[2]), Number(m[3]) + days, 0);
 }
 
-/** GET /restaurant/activity: the venue journal for owners (their venues) and admins. */
-@Roles('restaurant', 'admin')
+/** GET /restaurant/activity: the venue journal for owners, members with `venue.audit` and admins. */
+@Roles('staff', 'restaurant', 'admin')
 @Controller('api/v1/restaurant')
 export class VenueActivityController {
   constructor(private readonly activity: VenueActivityService) {}
@@ -223,7 +233,7 @@ export class VenueActivityController {
   }
 }
 
-/** The venue journal: recorded by every module that changes a venue, read by its owner. */
+/** The venue journal: recorded by every module that changes a venue, read by its owner and managers. */
 @Global()
 @Module({ providers: [VenueActivityService], controllers: [VenueActivityController], exports: [VenueActivityService] })
 export class VenueActivityModule {}

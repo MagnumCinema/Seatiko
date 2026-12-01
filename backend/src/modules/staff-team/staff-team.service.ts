@@ -86,7 +86,7 @@ export class StaffTeamService {
 
   /** An existing account joins at once (and becomes staff); a new email gets an invite to accept after sign-up. */
   async invite(ownerId: string, id: string, email: string, name = '', role = '') {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
     const addr = email.trim().toLowerCase();
     if (!addr) throw badRequest('bad_request');
     const roleKey = await this.roles.resolveKey(venueId, role);
@@ -108,7 +108,7 @@ export class StaffTeamService {
   }
 
   async team(ownerId: string, id: string) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage', 'venue.shifts_manage');
     const order = new Map((await this.roles.ensure(venueId)).map((r) => [r.key, r.position]));
     const pos = (key: string) => order.get(key) ?? Number.MAX_SAFE_INTEGER;
     return (await this.repo.team(venueId))
@@ -123,7 +123,7 @@ export class StaffTeamService {
   }
 
   async remove(ownerId: string, id: string, staffId: string) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
     const m = await this.teamMember(venueId, staffId);
     await this.repo.deleteMember(staffId);
     await this.log(venueId, ownerId, 'STAFF_REMOVED', { type: 'staff', id: staffId, label: m.name || m.email });
@@ -132,7 +132,7 @@ export class StaffTeamService {
 
   /** Gives a team member another venue role; their upcoming shifts follow. */
   async assignRole(ownerId: string, id: string, staffId: string, role: string) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
     const m = await this.teamMember(venueId, staffId);
     if (!role.trim()) throw badRequest('unknown_role');
     const key = await this.roles.resolveKey(venueId, role);
@@ -144,7 +144,7 @@ export class StaffTeamService {
 
   /** Sets "on shift" (or flips it without a value). */
   async toggleShift(ownerId: string, id: string, staffId: string, onShift?: boolean) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
     const m = await this.teamMember(venueId, staffId);
     return presentMember(await this.repo.updateMember(staffId, { onShift: onShift ?? !m.onShift }));
   }
@@ -185,7 +185,7 @@ export class StaffTeamService {
   }
 
   async createShift(ownerId: string, id: string, input: ShiftInput) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     const m = await this.repo.member((input.staff_id ?? '').trim());
     if (!m || m.venueId !== venueId) throw badRequest('bad_request');
     const date = (input.date ?? '').trim();
@@ -200,7 +200,7 @@ export class StaffTeamService {
 
   /** Same hours for several people and days; overlapping ones are skipped (409 when all are). */
   async batch(ownerId: string, id: string, input: BatchInput) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     const start = (input.start_time ?? '').trim();
     const end = (input.end_time ?? '').trim();
     if (shiftMinutes(start) === undefined || shiftMinutes(end) === undefined || !input.staff_ids?.length || !input.dates?.length) throw badRequest('bad_request');
@@ -226,7 +226,7 @@ export class StaffTeamService {
 
   /** Copies the 7 days from the source date to the week from the target date (declined shifts left out). */
   async copyWeek(ownerId: string, id: string, source: string, target: string) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     if (!validDate(source) || !validDate(target)) throw badRequest('bad_request');
     const created: ShiftRow[] = [];
     let skipped = 0;
@@ -247,19 +247,17 @@ export class StaffTeamService {
     return { shifts: await this.presentShifts(created), created_count: created.length, skipped_count: skipped };
   }
 
-  /** Owner, admin or staff see a venue schedule; ?role=<role key> filters. */
+  /** The owner, admins and the venue's own team see its schedule; ?role=<role key> filters. */
   async shifts(userId: string, id: string, role?: string) {
-    if (!(await this.access.ownerCanManage(userId, id))) {
-      const user = await this.repo.user(userId);
-      if (!user || (user.role !== 'admin' && user.role !== 'staff')) throw forbidden();
-    }
-    const venueId = await this.access.resolveVenueId(id);
+    const standing = await this.access.standing(userId, id);
+    if (!standing) throw forbidden();
+    const venueId = standing.venueId;
     const filter = role && role !== 'all' ? role.trim() : undefined;
     return this.presentShifts(await this.repo.shiftsOf(venueId, filter));
   }
 
   async deleteShift(ownerId: string, id: string, shiftId: string) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     const s = await this.repo.shift(shiftId);
     if (!s || s.venueId !== venueId) throw notFound('not_found');
     await this.repo.deleteShift(shiftId);
@@ -269,7 +267,7 @@ export class StaffTeamService {
 
   /** Gives the shift to another team member; it waits for their confirmation again. */
   async swap(ownerId: string, id: string, shiftId: string, newStaffId: string) {
-    const venueId = await this.access.requireOwner(ownerId, id);
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     const s = await this.repo.shift(shiftId);
     if (!s || s.venueId !== venueId) throw notFound('not_found');
     const m = await this.repo.member(newStaffId);
@@ -298,7 +296,7 @@ export class StaffTeamService {
     if (!s) throw notFound('not_found');
     const m = await this.repo.member(s.staffId);
     const assigned = Boolean(m && (m.userId === userId || m.email.toLowerCase() === user.email.toLowerCase()));
-    if (!assigned && user.role !== 'admin' && !(await this.access.ownerCanManage(userId, s.venueId))) throw forbidden();
+    if (!assigned) await this.access.requireCapability(userId, s.venueId, 'venue.shifts_manage');
     const updated = await this.repo.updateShift(shiftId, { status, ...(reason.trim() ? { reason: reason.trim() } : {}), updatedAt: this.now() });
     if (s.status !== status) await this.log(s.venueId, userId, 'SHIFT_RESPONDED', { type: 'shift', id: shiftId, label: shiftLabel(s) }, { changes: [{ field: 'status', before: s.status, after: status }], note: reason.trim() });
     return this.presentOne(updated);

@@ -26,7 +26,7 @@ function setup(opts: { type?: string; staff?: string[]; owner?: boolean } = {}) 
     venueType: async () => opts.type ?? '',
   } as unknown as VenueRolesRepository;
   const access = {
-    requireOwner: async () => {
+    requireCapability: async () => {
       if (opts.owner === false) throw new DomainError('forbidden', 403);
       return 'venue-1';
     },

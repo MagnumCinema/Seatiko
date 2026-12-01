@@ -97,8 +97,8 @@ export const profileChangeRequests = pgTable(
 /**
  * Roles of a venue team (waiter, cook, barista, custom ones…). `venueId` is the
  * application id until publication, like staff_members. Staff and shifts refer to
- * a role by its `key`. `permissions` is stored for the future venue-scoped access
- * (BACKEND_TASKS №20) and is not enforced yet.
+ * a role by its `key`. `permissions` are what members with this role may do at the venue
+ * (BACKEND_TASKS №20); VenueAccessService enforces them.
  */
 export const venueRoles = pgTable(
   'venue_roles',

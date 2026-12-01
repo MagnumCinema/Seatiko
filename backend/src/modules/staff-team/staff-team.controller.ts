@@ -20,7 +20,7 @@ const roleBody = z.object({ role: z.string().min(1).max(64) });
 const onShiftBody = z.object({ on_shift: z.boolean().optional() });
 
 /** Team and schedule in the restaurant cabinet (roles restaurant, admin). */
-@Roles('restaurant', 'admin')
+@Roles('staff', 'restaurant', 'admin')
 @Controller('api/v1/restaurant/venues/:venueId')
 export class StaffTeamController {
   constructor(private readonly team: StaffTeamService) {}

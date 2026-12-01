@@ -99,7 +99,7 @@ export class WaitlistService {
 
   /** Staff, owner or admin of the venue, else 400 / 403 like gateStaffVenue. */
   async gate(userId: string, venueId?: string): Promise<string> {
-    await this.access.requireStaff(userId, venueId);
+    await this.access.requireStaff(userId, venueId, 'floor.waitlist');
     return venueId!;
   }
 

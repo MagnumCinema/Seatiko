@@ -54,7 +54,7 @@ const rulesBody = z.object({
 const stopBody = z.object({ stopped: z.boolean().optional() });
 
 /** The owner's venue cabinet (roles restaurant, admin). */
-@Roles('restaurant', 'admin')
+@Roles('staff', 'restaurant', 'admin')
 @Controller('api/v1/restaurant')
 export class VenueAdminController {
   constructor(

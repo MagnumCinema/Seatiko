@@ -7,8 +7,8 @@ export type VenueType = (typeof VENUE_TYPES)[number];
 export const isVenueType = (v: string): v is VenueType => (VENUE_TYPES as readonly string[]).includes(v);
 
 /**
- * Capabilities a role may get in phase 2 (venue-scoped access). Stored with the
- * role now, not enforced and not shown yet.
+ * What a staff role may do at its venue (BACKEND_TASKS №20): floor.* and guests.verify_18 open parts
+ * of the staff panel, venue.* parts of the owner's cabinet. Owners and admins may do everything.
  */
 export const ROLE_PERMISSIONS = [
   'floor.orders',
@@ -26,13 +26,16 @@ export const ROLE_PERMISSIONS = [
   'venue.roles_manage',
   'venue.profile_edit',
   'venue.analytics',
+  /** Read the venue journal (BACKEND_TASKS №33). */
+  'venue.audit',
 ] as const;
+export type Capability = (typeof ROLE_PERMISSIONS)[number];
 
 export type RoleSeed = { key: string; color: string; inSchedule: boolean; permissions: string[] };
 
 const FLOOR = ['floor.orders', 'floor.calls', 'floor.tables'];
 const LEAD = [...FLOOR, 'floor.waitlist', 'guests.verify_18', 'venue.menu_stop', 'venue.reservations', 'venue.shifts_manage'];
-const MANAGER = [...LEAD, 'venue.menu_edit', 'venue.floor_edit', 'venue.rules_edit', 'venue.staff_manage', 'venue.roles_manage', 'venue.profile_edit', 'venue.analytics'];
+const MANAGER = [...LEAD, 'venue.menu_edit', 'venue.floor_edit', 'venue.rules_edit', 'venue.staff_manage', 'venue.roles_manage', 'venue.profile_edit', 'venue.analytics', 'venue.audit'];
 
 /** Every preset role: badge colour, whether it appears in the shift planner, default capabilities. */
 export const PRESET_ROLES: Record<string, Omit<RoleSeed, 'key'>> = {

@@ -29,33 +29,33 @@ export class StaffFloorController {
   @Post('tables/:id/status')
   @HttpCode(200)
   async tableStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: tableStatusBody }) body: z.infer<typeof tableStatusBody>) {
-    await this.access.requireStaff(user.id, await this.floor.tableVenue(id));
+    await this.access.requireStaff(user.id, await this.floor.tableVenue(id), 'floor.tables');
     return this.floor.setTableStatus(id, body.status, user.id);
   }
 
   @Get('waiter-calls')
   async calls(@CurrentUser() user: AuthUser, @Query('venue_id') venueId?: string) {
-    await this.access.requireStaff(user.id, venueId);
+    await this.access.requireStaff(user.id, venueId, 'floor.calls');
     return { waiter_calls: await this.floor.calls(venueId!) };
   }
 
   @Post('waiter-calls/:id/accept')
   @HttpCode(200)
   async accept(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    await this.access.requireStaff(user.id, (await this.floor.call(id)).venueId);
+    await this.access.requireStaff(user.id, (await this.floor.call(id)).venueId, 'floor.calls');
     return { waiter_call: await this.floor.acceptCall(id) };
   }
 
   @Post('waiter-calls/:id/complete')
   @HttpCode(200)
   async complete(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    await this.access.requireStaff(user.id, (await this.floor.call(id)).venueId);
+    await this.access.requireStaff(user.id, (await this.floor.call(id)).venueId, 'floor.calls');
     return { waiter_call: await this.floor.completeCall(id) };
   }
 
   @Get('orders')
   async orders(@CurrentUser() user: AuthUser, @Query('venue_id') venueId?: string) {
-    await this.access.requireStaff(user.id, venueId);
+    await this.access.requireStaff(user.id, venueId, 'floor.orders');
     return { orders: await this.floor.venueOrders(venueId!) };
   }
 
@@ -68,7 +68,7 @@ export class StaffFloorController {
   ) {
     const order = await this.floor.orderRecord(id);
     const venueId = body.venue_id || queryVenue || order.venueId;
-    await this.access.requireStaff(user.id, venueId);
+    await this.access.requireStaff(user.id, venueId, 'floor.orders');
     if (order.venueId !== venueId) throw forbidden();
     return { order: await this.floor.setOrderStatus(id, body.status) };
   }
@@ -82,7 +82,7 @@ export class StaffFloorController {
 
   @Get('reservations')
   async venueReservations(@CurrentUser() user: AuthUser, @Query('venue_id') venueId?: string) {
-    await this.access.requireStaff(user.id, venueId);
+    await this.access.requireStaff(user.id, venueId, 'floor.tables', 'venue.reservations');
     return { reservations: await this.reservations.forVenue(venueId!) };
   }
 

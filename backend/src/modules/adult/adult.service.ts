@@ -58,8 +58,7 @@ export class AdultService {
   async grant(staffUserId: string, reservationId: string, idChecked: boolean, idType: string) {
     const [r] = await this.db.select().from(reservations).where(eq(reservations.id, reservationId));
     if (!r) throw notFound('not_found');
-    const actor = await this.access.staffActor(staffUserId, r.venueId);
-    if (!actor) throw forbidden();
+    const actor = await this.access.requireStaff(staffUserId, r.venueId, 'guests.verify_18');
     if (!idChecked) throw badRequest('id_document_required');
     if (!ID_TYPES.includes(idType)) throw badRequest('invalid_id_document_type');
     const [guest] = await this.db.select().from(users).where(eq(users.id, r.userId));
@@ -170,7 +169,7 @@ export class AdultService {
   async ageCheck(staffUserId: string, orderId: string, idChecked: boolean, approved: boolean) {
     const o = await this.orders.byId(orderId);
     if (!o || !o.preorder) throw notFound('not_found');
-    if (!(await this.access.staffActor(staffUserId, o.venueId))) throw forbidden();
+    await this.access.requireStaff(staffUserId, o.venueId, 'guests.verify_18');
     if (approved && !idChecked) throw badRequest('id_document_required');
     if (o.status === 'CANCELLED' || o.status === 'PAID') throw conflict('conflict');
     const now = this.clock.now();

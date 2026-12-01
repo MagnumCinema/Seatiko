@@ -102,8 +102,8 @@ export class VenueAdminRepository {
   }
 
   /** Bookings at the owner's published venues (all venues for an admin), newest first. */
-  ownerReservations(ownerId: string | undefined) {
-    const owned = this.db.select({ id: applications.venueId }).from(applications).where(eq(applications.ownerUserId, ownerId ?? ''));
+  /** Bookings of these venues (undefined = every venue, for admins), newest first. */
+  ownerReservations(venueIds: string[] | undefined) {
     return this.db
       .select({
         r: reservations,
@@ -117,7 +117,7 @@ export class VenueAdminRepository {
       .leftJoin(venues, eq(venues.id, reservations.venueId))
       .leftJoin(tables, eq(tables.id, reservations.tableId))
       .leftJoin(users, eq(users.id, reservations.userId))
-      .where(ownerId ? inArray(reservations.venueId, owned) : undefined)
+      .where(venueIds ? inArray(reservations.venueId, venueIds.length ? venueIds : ['']) : undefined)
       .orderBy(desc(reservations.reservedFor));
   }
 }

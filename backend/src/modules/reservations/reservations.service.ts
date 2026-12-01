@@ -376,12 +376,11 @@ export class ReservationsService {
 
   // ---- The venue's actions on a booking (BACKEND_TASKS №22): its owner or an admin. ----
 
-  /** Locks a booking of a venue the user manages (owner of it, or admin), else 404 / 403. */
+  /** Locks a booking of a venue whose bookings the user manages (owner, admin, or a member with venue.reservations), else 404 / 403. */
   private async managed(tx: Tx, userId: string, id: string): Promise<ReservationRow> {
     const r = await this.repo.lock(tx, id);
     if (!r) throw notFound('reservation_not_found');
-    const actor = await this.access.staffActor(userId, r.venueId);
-    if (actor?.role !== 'manager' && actor?.role !== 'admin') throw forbidden();
+    await this.access.requireCapability(userId, r.venueId, 'venue.reservations');
     return r;
   }
 
