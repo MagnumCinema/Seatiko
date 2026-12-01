@@ -1217,6 +1217,109 @@ paths:
                 type: string
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/support:
+    post:
+      operationId: CreateSupportRequest
+      summary: Write to Seatiko support
+      tags: [Support]
+      description: A signed-in guest, owner or staff member writes to support (TWENTY_PLAN T4); the e-mail is the account's. A booking must be the person's own. At most 10 requests in 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportRequestInput'
+      responses:
+        '201':
+          description: Saved; the team sees it in the CRM.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [support_request]
+                properties:
+                  support_request:
+                    $ref: '#/components/schemas/SupportRequest'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/public/support:
+    post:
+      operationId: CreatePublicSupportRequest
+      summary: Write to Seatiko support without an account
+      tags: [Support]
+      security: []
+      description: A visitor leaves an e-mail to answer to. No booking link. At most 10 requests in 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/SupportRequestInput'
+                - type: object
+                  required: [email]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    name:
+                      type: string
+                      maxLength: 120
+      responses:
+        '201':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [support_request]
+                properties:
+                  support_request:
+                    $ref: '#/components/schemas/SupportRequest'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/me/support:
+    get:
+      operationId: ListMySupportRequests
+      summary: My support requests
+      tags: [Support]
+      description: The latest 50, newest first, with the status the team set.
+      responses:
+        '200':
+          description: List.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [support_requests]
+                properties:
+                  support_requests:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SupportRequest'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/support:
+    get:
+      operationId: AdminListSupportRequests
+      summary: All support requests (admin)
+      tags: [Support]
+      description: The admin fallback; the team works requests in the CRM.
+      responses:
+        '200':
+          description: List.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [support_requests]
+                properties:
+                  support_requests:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SupportRequest'
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/me/ownership-transfers:
     get:
       operationId: MyOwnershipTransfers
@@ -5223,6 +5326,54 @@ components:
         A capability of a venue role (BACKEND_TASKS №20). floor.* and guests.verify_18 open parts of the staff panel,
         venue.* parts of the owner's cabinet. Owners and admins have all of them.
       enum: [floor.orders, floor.calls, floor.tables, floor.waitlist, guests.verify_18, venue.menu_stop, venue.menu_edit, venue.floor_edit, venue.rules_edit, venue.reservations, venue.shifts_manage, venue.staff_manage, venue.roles_manage, venue.profile_edit, venue.analytics, venue.audit]
+    SupportRequestInput:
+      type: object
+      required: [topic, message]
+      properties:
+        topic:
+          type: string
+          enum: [BOOKING, COMPLAINT, VENUE, ACCOUNT, OTHER]
+        message:
+          type: string
+          minLength: 10
+          maxLength: 4000
+        venue_id:
+          type: string
+          description: The venue (or application) the request is about.
+        reservation_id:
+          type: string
+          description: Signed-in only; the person's own booking.
+        page_url:
+          type: string
+        locale:
+          type: string
+          enum: [ru, en, ro]
+    SupportRequest:
+      type: object
+      required: [id, topic, message, status, email, created_at]
+      properties:
+        id:
+          type: string
+        topic:
+          type: string
+        message:
+          type: string
+        status:
+          type: string
+          enum: [NEW, IN_PROGRESS, RESOLVED]
+          description: Set by the team in the CRM.
+        email:
+          type: string
+        venue_id:
+          type: string
+        reservation_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: string
+          format: date-time
     OwnershipTransfer:
       type: object
       properties:
