@@ -5,3 +5,4 @@ export * from './users.js';
 export * from './booking.js';
 export * from './restaurant.js';
 export * from './open-places.js';
+export * from './crm.js';
