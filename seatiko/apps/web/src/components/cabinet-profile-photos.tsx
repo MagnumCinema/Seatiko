@@ -10,17 +10,32 @@ import {
   withSupportLink,
   type SiteCopy,
 } from "@/components/cabinet-profile-fields";
-import { ApiError, mediaUrl, removeApplicationPhoto, uploadApplicationPhoto, type VenueApplication } from "@/lib/api";
+import {
+  ApiError,
+  mediaUrl,
+  removeApplicationPhoto,
+  submitProfileChangeRequest,
+  uploadApplicationPhoto,
+  uploadChangePhoto,
+  type ProfileChangeRequest,
+  type VenueApplication,
+} from "@/lib/api";
 import { photoProblem } from "@/lib/cabinet-helpers";
 import { MAX_VENUE_PHOTOS } from "@/lib/venue-profile";
 
 type Upload = { id: number; name: string };
 
-/** Venue photos: upload (several at once, drag and drop), open, delete; read-only once published. */
+/**
+ * Venue photos: upload (several at once, drag and drop), open, delete while a draft. Once approved or
+ * published, new photos and removals go to moderation as one change request (BACKEND_TASKS №49).
+ */
 export function PhotosSection({
   application,
   editable,
   published,
+  changeable = false,
+  pendingRequests = [],
+  onChangeRequest,
   error,
   onApplicationChange,
   onNotice,
@@ -30,6 +45,11 @@ export function PhotosSection({
   application: VenueApplication;
   editable: boolean;
   published: boolean;
+  /** Approved or published, and the profile form is not being edited: photo changes go through moderation. */
+  changeable?: boolean;
+  /** Pending change requests: photos they already take down are not offered again. */
+  pendingRequests?: ProfileChangeRequest[];
+  onChangeRequest?: (request: ProfileChangeRequest) => void;
   error: string | null;
   onApplicationChange: (app: VenueApplication) => void;
   onNotice: (text: string, tone?: "success" | "error") => void;
@@ -44,8 +64,17 @@ export function PhotosSection({
   const [removeBusy, setRemoveBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const uploadId = useRef(0);
-  const busy = uploads.length > 0 || removeBusy;
+  // Photo changes under moderation: new uploads and published photos marked for removal.
+  const [changing, setChanging] = useState(false);
+  const [added, setAdded] = useState<string[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [sending, setSending] = useState(false);
+  const busy = uploads.length > 0 || removeBusy || sending;
   const free = MAX_VENUE_PHOTOS - photos.length;
+  const kept = photos.length - removed.length + added.length;
+  const freeForChange = MAX_VENUE_PHOTOS - kept;
+  const takenDown = new Set(pendingRequests.flatMap((request) => request.patch?.remove_photos ?? []));
+  const canChange = changeable && Boolean(onChangeRequest);
 
   function uploadMessage(error: unknown) {
     if (error instanceof ApiError) {
@@ -91,6 +120,63 @@ export function PhotosSection({
     else if (added) onNotice(addedText);
   }
 
+  /** New photos for a change request: stored aside until a moderator approves the request. */
+  async function uploadForChange(files: File[]) {
+    if (busy || files.length === 0) return;
+    if (freeForChange <= 0) {
+      onNotice(fill(t.photoMax, { max: MAX_VENUE_PHOTOS }), "error");
+      return;
+    }
+    const bad = files.map((file) => photoProblem(file)).find(Boolean);
+    const batch = files.filter((file) => !photoProblem(file)).slice(0, freeForChange);
+    const queued = batch.map((file) => ({ id: (uploadId.current += 1), name: file.name }));
+    setUploads(queued);
+    let failure: string | null = null;
+    for (const [index, file] of batch.entries()) {
+      try {
+        const url = await uploadChangePhoto(application.id, file);
+        setAdded((current) => [...current, url]);
+      } catch (problem) {
+        failure = uploadMessage(problem);
+        if (problem instanceof ApiError && problem.status === 409) break;
+      } finally {
+        setUploads((current) => current.filter((item) => item.id !== queued[index].id));
+      }
+    }
+    setUploads([]);
+    const skipped = failure ?? (bad === "size" ? ui.photoTooLarge : bad === "type" ? ui.photoWrongType : null);
+    if (skipped) onNotice(skipped, "error");
+  }
+
+  function stopChanging() {
+    setChanging(false);
+    setAdded([]);
+    setRemoved([]);
+  }
+
+  async function sendChange() {
+    if (sending || (!added.length && !removed.length)) return;
+    if (kept < 1) {
+      onNotice(t.photoKeepOne, "error");
+      return;
+    }
+    setSending(true);
+    try {
+      const request = await submitProfileChangeRequest(application.id, {
+        ...(added.length ? { add_photos: added } : {}),
+        ...(removed.length ? { remove_photos: removed } : {}),
+      });
+      onChangeRequest?.(request);
+      onNotice(t.photoChangeSent);
+      stopChanging();
+    } catch (problem) {
+      const code = problem instanceof ApiError ? problem.code : "";
+      onNotice(code === "photo_required" ? t.photoKeepOne : code === "max_photos" ? fill(t.photoMax, { max: MAX_VENUE_PHOTOS }) : t.photoChangeFailed, "error");
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function remove(url: string) {
     setRemoveBusy(true);
     try {
@@ -106,7 +192,9 @@ export function PhotosSection({
     }
   }
 
-  const dropProps = editable
+  const dropTarget = editable || changing;
+  const addFiles = (files: File[]) => void (changing ? uploadForChange(files) : upload(files));
+  const dropProps = dropTarget
     ? {
         onDragOver: (event: DragEvent) => {
           if (!event.dataTransfer.types.includes("Files")) return;
@@ -119,7 +207,7 @@ export function PhotosSection({
         onDrop: (event: DragEvent) => {
           event.preventDefault();
           setDragging(false);
-          void upload(Array.from(event.dataTransfer.files));
+          addFiles(Array.from(event.dataTransfer.files));
         },
       }
     : {};
@@ -140,18 +228,51 @@ export function PhotosSection({
           <p className="vp-empty-value">{t.photosEmpty}</p>
         ) : (
           <div className="photo-grid owner-photo-grid">
-            {photos.map((url, index) => (
-              <div key={url} className="photo-thumb owner-photo-thumb">
-                <a href={mediaUrl(url)} target="_blank" rel="noreferrer" aria-label={fill(t.openPhoto, { n: index + 1 })}>
+            {photos.map((url, index) => {
+              const marked = removed.includes(url);
+              return (
+                <div key={url} className={`photo-thumb owner-photo-thumb${marked ? " is-marked" : ""}`}>
+                  <a href={mediaUrl(url)} target="_blank" rel="noreferrer" aria-label={fill(t.openPhoto, { n: index + 1 })}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={mediaUrl(url)} alt={ui.photoAlt.replace("{n}", String(index + 1))} loading="lazy" />
+                  </a>
+                  {marked ? <span>{t.photoMarked}</span> : index === 0 && <span>{copy.cabinet.cover}</span>}
+                  {editable && (
+                    <button type="button" className="btn btn--danger-outline btn--sm btn--icon" aria-label={`${ui.deletePhoto} ${index + 1}`} title={ui.deletePhoto} disabled={busy} onClick={() => setRemoving(url)}>
+                      ×
+                    </button>
+                  )}
+                  {changing && !takenDown.has(url) && (
+                    <button
+                      type="button"
+                      className={`btn btn--sm vp-photo-toggle ${marked ? "btn--secondary" : "btn--danger-outline"}`}
+                      aria-pressed={marked}
+                      disabled={busy}
+                      onClick={() => setRemoved((current) => (marked ? current.filter((item) => item !== url) : [...current, url]))}
+                    >
+                      {marked ? t.photoUnmark : t.photoMarkRemove}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {added.map((url, index) => (
+              <div key={url} className="photo-thumb owner-photo-thumb is-new">
+                <a href={mediaUrl(url)} target="_blank" rel="noreferrer" aria-label={fill(t.openPhoto, { n: photos.length + index + 1 })}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={mediaUrl(url)} alt={ui.photoAlt.replace("{n}", String(index + 1))} loading="lazy" />
+                  <img src={mediaUrl(url)} alt="" loading="lazy" />
                 </a>
-                {index === 0 && <span>{copy.cabinet.cover}</span>}
-                {editable && (
-                  <button type="button" className="btn btn--danger-outline btn--sm btn--icon" aria-label={`${ui.deletePhoto} ${index + 1}`} title={ui.deletePhoto} disabled={busy} onClick={() => setRemoving(url)}>
-                    ×
-                  </button>
-                )}
+                <span>{t.photoNew}</span>
+                <button
+                  type="button"
+                  className="btn btn--danger-outline btn--sm btn--icon"
+                  aria-label={ui.deletePhoto}
+                  title={ui.deletePhoto}
+                  disabled={busy}
+                  onClick={() => setAdded((current) => current.filter((item) => item !== url))}
+                >
+                  ×
+                </button>
               </div>
             ))}
             {uploads.map((item) => (
@@ -160,7 +281,7 @@ export function PhotosSection({
                 <small>{t.uploading}</small>
               </div>
             ))}
-            {editable && photos.length + uploads.length < MAX_VENUE_PHOTOS && (
+            {((editable && photos.length + uploads.length < MAX_VENUE_PHOTOS) || (changing && kept + uploads.length < MAX_VENUE_PHOTOS)) && (
               <label className={`owner-photo-upload${busy ? " disabled" : ""}`}>
                 <input
                   type="file"
@@ -168,7 +289,7 @@ export function PhotosSection({
                   accept="image/jpeg,image/png,image/webp"
                   disabled={busy}
                   onChange={(event) => {
-                    void upload(Array.from(event.target.files ?? []));
+                    addFiles(Array.from(event.target.files ?? []));
                     event.target.value = "";
                   }}
                 />
@@ -182,11 +303,37 @@ export function PhotosSection({
         )}
         {error && <FieldError id="venue-photos-error">{error}</FieldError>}
         {editable && photos.length > 1 && <p className="owner-field-hint">{t.coverHint}</p>}
-        {published && (
+        {(published || changeable) && !changing && (
           <p className="vp-note">
             <LockIcon />
             <span>{withSupportLink(t.photosPublishedNote)}</span>
           </p>
+        )}
+        {canChange && !changing && (
+          <button type="button" className="btn btn--secondary btn--md vp-photo-change" onClick={() => setChanging(true)}>
+            {t.photoChangeStart}
+          </button>
+        )}
+        {changing && (
+          <div className="vp-photo-change-bar" role="region" aria-label={t.photoChangeStart}>
+            <p>
+              <strong>{fill(t.photoChangeCount, { add: added.length, remove: removed.length })}</strong>
+              <span>{t.photosPublishedNote}</span>
+            </p>
+            <div>
+              <button type="button" className="btn btn--ghost btn--md" disabled={sending} onClick={stopChanging}>
+                {t.photoChangeCancel}
+              </button>
+              <button
+                type="button"
+                className="btn btn--primary btn--md"
+                disabled={busy || (!added.length && !removed.length) || kept < 1}
+                onClick={() => void sendChange()}
+              >
+                {sending ? ui.loading : t.photoChangeSend}
+              </button>
+            </div>
+          </div>
         )}
       </div>
       <CabinetConfirmDialog

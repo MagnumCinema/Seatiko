@@ -604,3 +604,49 @@ html[data-theme="light"] .vp-profile .vp-hours .vp-time { color-scheme: light; }
   .vp-photos .owner-photo-upload,
   .vp-upload-tile { min-height: 0; }
 }
+
+/* Withdrawn change requests (BACKEND_TASKS №19) and the withdraw action. */
+.vp-status.withdrawn { color: var(--site-muted); background: color-mix(in srgb, var(--site-fg) 8%, transparent); }
+.vp-request-actions { display: flex; justify-content: flex-end; }
+
+/* Photos a change request adds and takes down (BACKEND_TASKS №49). */
+.vp-request-photos { display: grid; gap: 8px; }
+.vp-request-photo-group { display: grid; gap: 4px; }
+.vp-request-photo-group small { color: var(--site-muted); font-size: .7rem; font-weight: 700; }
+.vp-request-photo-group > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.vp-request-photo-group img {
+  display: block;
+  width: 72px;
+  height: 54px;
+  object-fit: cover;
+  border: 1px solid var(--site-border);
+  border-radius: 8px;
+}
+.vp-request-photo-group.is-remove img { opacity: .55; filter: grayscale(1); }
+
+/* Changing photos of an approved or published venue. */
+.vp-photo-change { justify-self: start; }
+.vp-photos .owner-photo-thumb.is-marked img { opacity: .4; filter: grayscale(1); }
+.vp-photos .owner-photo-thumb.is-new { outline: 2px solid color-mix(in srgb, var(--vp-ok) 70%, transparent); outline-offset: -2px; }
+.vp-photos .owner-photo-thumb .vp-photo-toggle {
+  width: auto;
+  height: auto;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: .66rem;
+  font-weight: 750;
+}
+.vp-photo-change-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--site-border);
+  border-radius: 12px;
+  background: var(--vp-soft);
+}
+.vp-photo-change-bar p { display: grid; gap: 2px; margin: 0; font-size: .76rem; }
+.vp-photo-change-bar p span { color: var(--site-muted); }
+.vp-photo-change-bar > div { display: flex; flex-wrap: wrap; gap: 8px; }

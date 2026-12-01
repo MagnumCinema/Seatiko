@@ -19,7 +19,6 @@ import {
   LockIcon,
   ReviewDialog,
   SUPPORT_EMAIL,
-  withSupportLink,
   type SiteCopy,
 } from "@/components/cabinet-profile-fields";
 import { PhotosSection } from "@/components/cabinet-profile-photos";
@@ -36,6 +35,8 @@ import {
   submitApplication,
   submitProfileChangeRequest,
   updateApplication,
+  withdrawApplication,
+  withdrawProfileChangeRequest,
   type City,
   type LocaleCode,
   type MapConfig,
@@ -194,6 +195,8 @@ export function CabinetProfilePanel({
   const status = application.status;
   const draftStatus = status === "DRAFT" || status === "REJECTED";
   const published = status === "PUBLISHED";
+  // An approved venue takes changes through moderation too, before publication (BACKEND_TASKS №50).
+  const changeable = published || status === "APPROVED";
 
   const [initial] = useState(() => readStoredEdits(application, locale));
   const [draft, setDraft] = useState<ProfileDraft>(() => initial?.draft ?? draftFromApplication(application));
@@ -204,7 +207,9 @@ export function CabinetProfilePanel({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState<"save" | "submit" | "change" | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  const [confirm, setConfirm] = useState<"discard" | "reset" | null>(null);
+  const [confirm, setConfirm] = useState<"discard" | "reset" | "withdraw" | null>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [requestToWithdraw, setRequestToWithdraw] = useState<ProfileChangeRequest | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [cityChanged, setCityChanged] = useState(false);
   const [requests, setRequests] = useState<ProfileChangeRequest[] | null>(null);
@@ -213,7 +218,7 @@ export function CabinetProfilePanel({
   // Bumped when the form is reset, so editors with their own state (hours grid, custom cuisine) start over.
   const [formKey, setFormKey] = useState(0);
 
-  const editing = draftStatus || (published && editingPublished);
+  const editing = draftStatus || (changeable && editingPublished);
   const readOnly = !editing;
   const draftRef = useRef(draft);
   useEffect(() => {
@@ -262,10 +267,10 @@ export function CabinetProfilePanel({
   }, [application.id]);
 
   useEffect(() => {
-    if (!published) return;
+    if (!changeable) return;
     const timer = window.setTimeout(() => void loadRequests(), 0);
     return () => window.clearTimeout(timer);
-  }, [published, loadRequests]);
+  }, [changeable, loadRequests]);
 
   // Leaving the page with edits that are neither saved nor sent.
   useEffect(() => {
@@ -456,6 +461,41 @@ export function CabinetProfilePanel({
     setEditingPublished(true);
   }
 
+  /** SUBMITTED → DRAFT before a moderator starts (BACKEND_TASKS №50). */
+  async function withdrawToDraft() {
+    if (withdrawing) return;
+    setWithdrawing(true);
+    try {
+      onApplicationChange(await withdrawApplication(application.id));
+      onActivityChange();
+      onNotice(t.withdrawDone);
+    } catch (error) {
+      onNotice(error instanceof ApiError && error.status === 409 ? t.withdrawLate : t.withdrawFailed, "error");
+      if (error instanceof ApiError && error.status === 409) void getApplication(application.id).then(onApplicationChange).catch(() => {});
+    } finally {
+      setWithdrawing(false);
+      setConfirm(null);
+    }
+  }
+
+  /** The owner takes back a pending change request (BACKEND_TASKS №19). */
+  async function withdrawRequest(request: ProfileChangeRequest) {
+    if (withdrawing) return;
+    setWithdrawing(true);
+    try {
+      const updated = await withdrawProfileChangeRequest(application.id, request.id);
+      setRequests((current) => (current ?? []).map((item) => (item.id === updated.id ? updated : item)));
+      onActivityChange();
+      onNotice(t.requestWithdrawDone);
+    } catch {
+      onNotice(t.requestWithdrawFailed, "error");
+      void loadRequests();
+    } finally {
+      setWithdrawing(false);
+      setRequestToWithdraw(null);
+    }
+  }
+
   function stopEditing() {
     setFormKey((key) => key + 1);
     const fresh = draftFromApplication(application);
@@ -549,28 +589,36 @@ export function CabinetProfilePanel({
         </div>
       );
     }
-    if (status === "SUBMITTED" || status === "UNDER_REVIEW" || status === "APPROVED") {
-      const approved = status === "APPROVED";
+    if (status === "SUBMITTED" || status === "UNDER_REVIEW") {
+      // A submitted application can go back to draft until a moderator starts on it.
+      const submitted = status === "SUBMITTED";
       return (
         <div className="vp-banner" role="note">
           <span className="vp-banner-icon"><LockIcon /></span>
           <div>
-            <strong>{approved ? t.approvedTitle : t.reviewTitle}</strong>
-            <p>{approved ? t.approvedHint : t.reviewHint}</p>
-            <p className="vp-banner-support">
-              {t.urgentFix} <a href={`mailto:${SUPPORT_EMAIL}`}>{t.writeSupport}</a>
-            </p>
+            <strong>{t.reviewTitle}</strong>
+            <p>{t.reviewHint}</p>
+            {!submitted && (
+              <p className="vp-banner-support">
+                {t.urgentFix} <a href={`mailto:${SUPPORT_EMAIL}`}>{t.writeSupport}</a>
+              </p>
+            )}
           </div>
+          {submitted && (
+            <button type="button" className="btn btn--secondary btn--md vp-nowrap" disabled={withdrawing} onClick={() => setConfirm("withdraw")}>
+              {t.withdrawApplication}
+            </button>
+          )}
         </div>
       );
     }
-    if (published && !editingPublished) {
+    if (changeable && !editingPublished) {
       return (
         <div className="vp-banner ok" role="note">
           <span className="vp-banner-icon"><CheckIcon /></span>
           <div>
-            <strong>{t.publishedTitle}</strong>
-            <p>{t.publishedHint}</p>
+            <strong>{published ? t.publishedTitle : t.approvedTitle}</strong>
+            <p>{published ? t.publishedHint : t.approvedHint}</p>
           </div>
           <button type="button" className="btn btn--primary btn--md vp-nowrap vp-edit-btn" onClick={startEditing}>
             <EditIcon />
@@ -579,7 +627,7 @@ export function CabinetProfilePanel({
         </div>
       );
     }
-    if (published && editingPublished) {
+    if (changeable && editingPublished) {
       return (
         <div className={`vp-banner ${legacyUnsent ? "danger" : "accent"}`} role="note">
           <span className="vp-banner-icon">{legacyUnsent ? <AlertIcon /> : <EditIcon />}</span>
@@ -595,7 +643,7 @@ export function CabinetProfilePanel({
   })();
 
   // While editing, the banner says a request is pending; the full list returns in read mode.
-  const requestsCard = published && !editingPublished && (requestsFailed || pending.length > 0 || decided.length > 0) && (
+  const requestsCard = changeable && !editingPublished && (requestsFailed || pending.length > 0 || decided.length > 0) && (
     <section className="owner-card vp-requests" aria-labelledby="vp-requests-title">
       <div className="vp-requests-head">
         <h3 id="vp-requests-title">{t.requestsTitle}</h3>
@@ -615,15 +663,17 @@ export function CabinetProfilePanel({
               <span className="vp-status pending"><ClockIcon />{t.requestPending}</span>
               <time dateTime={request.created_at}>{fill(t.requestSent, { date: formatWhen(request.created_at, locale) })}</time>
             </header>
-            {list.length ? (
-              <ChangeList changes={list} before={savedValues} after={after} valueText={valueText} t={t} />
-            ) : (
-              <p className="vp-muted">{t.requestSame}</p>
-            )}
+            {list.length > 0 && <ChangeList changes={list} before={savedValues} after={after} valueText={valueText} t={t} />}
+            <RequestPhotos request={request} t={t} />
+            {!list.length && !hasPhotoChange(request) && <p className="vp-muted">{t.requestSame}</p>}
+            <div className="vp-request-actions">
+              <button type="button" className="btn btn--ghost btn--sm" disabled={withdrawing} onClick={() => setRequestToWithdraw(request)}>
+                {t.requestWithdraw}
+              </button>
+            </div>
           </article>
         );
       })}
-      {pending.length > 0 && <p className="vp-muted vp-requests-hint">{withSupportLink(t.requestCancelHint)}</p>}
       {decided.length > 0 && (
         <div className="vp-requests-history">
           <button type="button" className="btn btn--link vp-link-btn" aria-expanded={historyOpen} onClick={() => setHistoryOpen((open) => !open)}>
@@ -633,16 +683,24 @@ export function CabinetProfilePanel({
           {historyOpen &&
             decided.slice(0, 10).map((request) => {
               const names = t.fieldNames as Record<string, string>;
-              const fields = patchFields(request.patch ?? {}).map((field) => names[field] ?? field);
+              const fields = [
+                ...patchFields(request.patch ?? {}).map((field) => names[field] ?? field),
+                ...(hasPhotoChange(request) ? [names.photos ?? t.photosTitle] : []),
+              ];
               const approved = request.status === "APPROVED";
+              const withdrawn = request.status === "WITHDRAWN";
+              const tone = approved ? "approved" : withdrawn ? "withdrawn" : "rejected";
               return (
-                <article key={request.id} className={`vp-request ${approved ? "approved" : "rejected"}`}>
+                <article key={request.id} className={`vp-request ${tone}`}>
                   <header>
-                    <span className={`vp-status ${approved ? "approved" : "rejected"}`}>
-                      {approved ? <CheckIcon /> : <AlertIcon />}
-                      {approved ? t.requestApproved : t.requestRejected}
+                    <span className={`vp-status ${tone}`}>
+                      {approved ? <CheckIcon /> : withdrawn ? <ClockIcon /> : <AlertIcon />}
+                      {approved ? t.requestApproved : withdrawn ? t.requestWithdrawn : t.requestRejected}
                     </span>
-                    <time dateTime={request.created_at}>{fill(t.requestSent, { date: formatWhen(request.created_at, locale) })}</time>
+                    <time dateTime={request.created_at}>
+                      {fill(t.requestSent, { date: formatWhen(request.created_at, locale) })}
+                      {request.reviewed_at && !withdrawn ? ` · ${fill(t.requestDecided, { date: formatWhen(request.reviewed_at, locale) })}` : ""}
+                    </time>
                   </header>
                   {fields.length > 0 && <p className="vp-request-fields">{fields.join(", ")}</p>}
                   {request.note && (
@@ -1105,6 +1163,12 @@ export function CabinetProfilePanel({
           application={application}
           editable={draftStatus}
           published={published}
+          changeable={changeable && !editingPublished}
+          pendingRequests={pending}
+          onChangeRequest={(request) => {
+            setRequests((current) => [request, ...(current ?? [])]);
+            onActivityChange();
+          }}
           error={errorText("photos")}
           onApplicationChange={(next) => {
             onApplicationChange(next);
@@ -1139,7 +1203,7 @@ export function CabinetProfilePanel({
         <ChangeList changes={changes} before={savedValues} after={draftValues} valueText={valueText} t={t} />
       </ReviewDialog>
       <CabinetConfirmDialog
-        open={confirm !== null}
+        open={confirm === "reset" || confirm === "discard"}
         tone="warning"
         title={confirm === "reset" ? t.resetTitle : t.discardTitle}
         text={confirm === "reset" ? t.resetText : t.discardText}
@@ -1152,6 +1216,57 @@ export function CabinetProfilePanel({
         }}
         onCancel={() => setConfirm(null)}
       />
+      <CabinetConfirmDialog
+        open={confirm === "withdraw"}
+        tone="warning"
+        title={t.withdrawTitle}
+        text={t.withdrawText}
+        confirmLabel={t.withdrawApplication}
+        cancelLabel={t.requestKeep}
+        busy={withdrawing}
+        onConfirm={() => void withdrawToDraft()}
+        onCancel={() => setConfirm(null)}
+      />
+      <CabinetConfirmDialog
+        open={requestToWithdraw !== null}
+        tone="warning"
+        title={t.requestWithdrawTitle}
+        text={t.requestWithdrawText}
+        confirmLabel={t.requestWithdraw}
+        cancelLabel={t.requestKeep}
+        busy={withdrawing}
+        onConfirm={() => requestToWithdraw && void withdrawRequest(requestToWithdraw)}
+        onCancel={() => setRequestToWithdraw(null)}
+      />
     </section>
+  );
+}
+
+const hasPhotoChange = (request: ProfileChangeRequest) =>
+  Boolean(request.patch?.add_photos?.length || request.patch?.remove_photos?.length);
+
+/** Photos a change request adds and takes down (BACKEND_TASKS №49). */
+function RequestPhotos({ request, t }: { request: ProfileChangeRequest; t: SiteCopy["cabinet"]["profileTab"] }) {
+  const groups = [
+    { key: "add", label: t.photosAdd, urls: request.patch?.add_photos ?? [] },
+    { key: "remove", label: t.photosRemove, urls: request.patch?.remove_photos ?? [] },
+  ].filter((group) => group.urls.length);
+  if (!groups.length) return null;
+  return (
+    <div className="vp-request-photos">
+      {groups.map((group) => (
+        <div key={group.key} className={`vp-request-photo-group is-${group.key}`}>
+          <small>{group.label}</small>
+          <div>
+            {group.urls.map((url) => (
+              <a key={url} href={mediaUrl(url)} target="_blank" rel="noreferrer">
+                {/* eslint-disable-next-line @next/next/no-img-element -- venue photos from storage */}
+                <img src={mediaUrl(url)} alt="" loading="lazy" />
+              </a>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }

@@ -3127,3 +3127,7 @@ html[data-theme="dark"] .venue-day-cal-event.checked-in {
   }
   .cabinet-qr-actions { display: none; }
 }
+
+/* Change request diff for the moderator (BACKEND_TASKS №19, №49). */
+.admin-diff { display: grid; gap: 4px; max-width: 420px; font-size: .78rem; overflow-wrap: anywhere; }
+.admin-diff-photos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }

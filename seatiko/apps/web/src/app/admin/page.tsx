@@ -93,6 +93,8 @@ export default function AdminPage() {
   const [ok, setOk] = useState<string | null>(null);
   const [rejectFor, setRejectFor] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [rejectChangeFor, setRejectChangeFor] = useState<string | null>(null);
+  const [changeNote, setChangeNote] = useState("");
   const [query, setQuery] = useState("");
 
   const boot = useCallback(async () => {
@@ -760,7 +762,8 @@ export default function AdminPage() {
                 <table className="admin-table">
                   <thead>
                     <tr>
-                      <th>Заявка</th>
+                      <th>Заведение</th>
+                      <th>Изменения</th>
                       <th>Статус</th>
                       <th>Создано</th>
                       <th>Действия</th>
@@ -770,13 +773,22 @@ export default function AdminPage() {
                     {changes.map((c) => (
                       <tr key={c.id}>
                         <td>
-                          <code>{c.application_id.slice(0, 8)}</code>
+                          <strong>{c.application_name ? pickLocale(c.application_name, "ru") : ""}</strong>
+                          <div>
+                            <code>{c.application_id.slice(0, 8)}</code>
+                          </div>
                           {c.note && <div className="muted">{c.note}</div>}
+                        </td>
+                        <td>
+                          <ChangeDiff request={c} />
                         </td>
                         <td>
                           <StatusBadge status={c.status} />
                         </td>
-                        <td className="muted">{new Date(c.created_at).toLocaleString("ru-RU")}</td>
+                        <td className="muted">
+                          {new Date(c.created_at).toLocaleString("ru-RU")}
+                          {c.reviewed_at && <div>решение: {new Date(c.reviewed_at).toLocaleString("ru-RU")}</div>}
+                        </td>
                         <td>
                           {c.status === "PENDING" && (
                             <div className="admin-row-actions">
@@ -798,17 +810,31 @@ export default function AdminPage() {
                                 type="button"
                                 className="btn btn--danger-outline btn--sm"
                                 disabled={busy}
-                                onClick={() =>
-                                  run(
-                                    () =>
-                                      adminReviewChangeRequest(c.id, "REJECTED", "Отклонено админом").then(
-                                        () => undefined,
-                                      ),
-                                    "Изменение отклонено",
-                                  )
-                                }
+                                onClick={() => {
+                                  setRejectChangeFor(rejectChangeFor === c.id ? null : c.id);
+                                  setChangeNote("");
+                                }}
                               >
                                 Reject
+                              </button>
+                            </div>
+                          )}
+                          {c.status === "PENDING" && rejectChangeFor === c.id && (
+                            <div className="admin-reject">
+                              <textarea value={changeNote} onChange={(e) => setChangeNote(e.target.value)} placeholder="Причина отклонения (её увидит владелец)" />
+                              <button
+                                type="button"
+                                className="btn btn--danger btn--sm"
+                                disabled={busy || changeNote.trim().length < 3}
+                                onClick={() =>
+                                  run(async () => {
+                                    await adminReviewChangeRequest(c.id, "REJECTED", changeNote.trim());
+                                    setRejectChangeFor(null);
+                                    setChangeNote("");
+                                  }, "Изменение отклонено")
+                                }
+                              >
+                                Подтвердить
                               </button>
                             </div>
                           )}
@@ -885,6 +911,69 @@ export default function AdminPage() {
           </main>
         </div>
       </div>
+    </div>
+  );
+}
+
+const CHANGE_FIELDS: Record<string, string> = {
+  name: "Название",
+  description: "Описание",
+  address: "Адрес",
+  cuisine: "Кухня",
+  venue_type: "Формат",
+  phone: "Телефон",
+  email: "E-mail",
+  website: "Сайт",
+  city: "Город",
+  location: "Точка на карте",
+  price_level: "Цена",
+  average_check: "Средний чек",
+  hours: "Часы работы",
+};
+
+function changeText(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (Array.isArray(value)) return value.join(", ") || "—";
+  if (typeof value === "object") {
+    const v = value as Record<string, unknown>;
+    if ("lat" in v && "lng" in v) return `${Number(v.lat).toFixed(5)}, ${Number(v.lng).toFixed(5)}`;
+    if ("ru" in v) return String(v.ru || v.en || v.ro || "—");
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+/** What a pending change request would change: fields "current → asked", photos added and taken down (№19, №49). */
+function ChangeDiff({ request }: { request: ProfileChangeRequest }) {
+  const rows = (request.changes ?? []).filter((c) => c.field !== "photos");
+  const added = request.patch?.add_photos ?? [];
+  const removed = request.patch?.remove_photos ?? [];
+  if (!rows.length && !added.length && !removed.length) return <span className="muted">—</span>;
+  return (
+    <div className="admin-diff">
+      {rows.map((row, index) => (
+        <div key={`${row.field}-${index}`}>
+          <b>{CHANGE_FIELDS[row.field] ?? row.field}:</b> <span className="muted">{changeText(row.before)}</span> → {changeText(row.after)}
+        </div>
+      ))}
+      {[
+        { label: "Добавить фото", urls: added },
+        { label: "Убрать фото", urls: removed },
+      ]
+        .filter((group) => group.urls.length)
+        .map((group) => (
+          <div key={group.label}>
+            <b>{group.label}:</b>
+            <div className="admin-diff-photos">
+              {group.urls.map((url) => (
+                <a key={url} href={mediaUrl(url)} target="_blank" rel="noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- venue photos from storage */}
+                  <img src={mediaUrl(url)} alt="" loading="lazy" width={64} height={48} style={{ objectFit: "cover", borderRadius: 6 }} />
+                </a>
+              ))}
+            </div>
+          </div>
+        ))}
     </div>
   );
 }

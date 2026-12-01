@@ -33,8 +33,9 @@ describe("cabinet profile tab copy", () => {
   it("keeps placeholders in every language", () => {
     for (const locale of ["ru", "en", "ro"] as const) {
       const copy = getSiteCopy(locale).cabinet.profileTab;
-      expect(copy.photosPublishedNote).toContain("{email}");
-      expect(copy.requestCancelHint).toContain("{email}");
+      expect(copy.photoChangeCount).toContain("{add}");
+      expect(copy.photoChangeCount).toContain("{remove}");
+      expect(copy.requestDecided).toContain("{date}");
       expect(copy.hoursBookingNote).toContain("{range}");
       expect(copy.langFallback).toContain("{fallback}");
       for (const form of Object.values(copy.changesCount)) expect(form).toContain("{n}");
