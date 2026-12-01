@@ -2558,6 +2558,9 @@ paths:
                               after: {}
                         note: { type: string }
                         source: { type: string, enum: [venue, profile] }
+                        change_request_id:
+                          type: string
+                          description: PROFILE_CHANGE_* entries since BACKEND_TASKS №34 — the change request they belong to.
                         created_at: { type: string, format: date-time }
                   next_cursor: { type: string }
         default:
@@ -4561,12 +4564,31 @@ components:
           type: string
         actor_role:
           type: string
+        actor_name:
+          type: string
+          description: The author's name as it is now; empty for the CRM sync and the system.
         action:
           type: string
         changed_fields:
           type: array
+          description: Keys of the changed fields; an empty list when none.
           items:
             type: string
+        changes:
+          type: array
+          description: >-
+            "Was → became" (BACKEND_TASKS №34) for PROFILE_UPDATED, CRM_PROFILE_UPDATED and PROFILE_CHANGE_REQUESTED /
+            _APPROVED (localized fields as { ru, en, ro }, the map point as `location` { lat, lng }), and the photo URL
+            under `photos` for PHOTO_ADDED (after) and PHOTO_REMOVED (before). Empty for older entries.
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              before: {}
+              after: {}
+        change_request_id:
+          type: string
+          description: PROFILE_CHANGE_REQUESTED / _APPROVED / _REJECTED only — the change request it belongs to.
         note:
           type: string
         created_at:
