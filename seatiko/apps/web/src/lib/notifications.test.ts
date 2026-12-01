@@ -36,6 +36,16 @@ describe("notifications", () => {
     expect(notificationHref({ kind: "ADULT_GRANTED" }, "guest")).toBe("/account");
   });
 
+  it("sends venue offers to the account, answers to the previous owner's cabinet (№21)", () => {
+    for (const role of ["guest", "staff", "restaurant", "admin"]) {
+      expect(notificationHref({ kind: "OWNERSHIP_TRANSFER_OFFERED" }, role)).toBe("/account#ownership");
+    }
+    expect(notificationHref({ kind: "OWNERSHIP_TRANSFER_ACCEPTED" }, "restaurant")).toBe("/cabinet");
+    expect(notificationHref({ kind: "OWNERSHIP_TRANSFER_ACCEPTED" }, "staff")).toBe("/staff");
+    expect(notificationHref({ kind: "OWNERSHIP_TRANSFER_DECLINED" }, "guest")).toBe("/account");
+    expect(notificationTextKey({ kind: "OWNERSHIP_TRANSFER_OFFERED" })).toBe("notify.ownership_offered");
+  });
+
   it("puts live notifications on top without duplicates", () => {
     const list = [n("2"), n("1")];
     expect(mergeNotification(list, n("3")).map((x) => x.id)).toEqual(["3", "2", "1"]);

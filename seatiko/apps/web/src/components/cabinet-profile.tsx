@@ -21,6 +21,7 @@ import {
   SUPPORT_EMAIL,
   type SiteCopy,
 } from "@/components/cabinet-profile-fields";
+import { CabinetOwnership } from "@/components/cabinet-ownership";
 import { PhotosSection } from "@/components/cabinet-profile-photos";
 import { useLocale } from "@/components/locale-provider";
 import { SelectMenu } from "@/components/ui/select-menu";
@@ -1181,6 +1182,8 @@ export function CabinetProfilePanel({
 
         {footer}
       </form>
+
+      <CabinetOwnership application={application} onNotice={onNotice} onActivityChange={onActivityChange} />
 
       <div className="owner-danger-zone">
         <div>

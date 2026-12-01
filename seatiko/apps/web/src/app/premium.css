@@ -16403,3 +16403,20 @@ html[data-theme="light"] .venue-free-float.is-soon {
   .photo-carousel-arrow.prev { left: 10px; }
   .photo-carousel-arrow.next { right: 10px; }
 }
+
+/* Offers of a venue to the signed-in account (BACKEND_TASKS №21). */
+.ownership-offers { display: grid; gap: 12px; width: min(100%, 1120px); margin: 0 auto 18px; }
+.ownership-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--site-accent, #e9b96e) 55%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--site-accent, #e9b96e) 8%, transparent);
+}
+.ownership-offer p { margin: 4px 0 0; font-size: .86rem; }
+.ownership-offer-note { color: var(--site-muted); }
+.ownership-offer-actions { display: flex; flex-wrap: wrap; gap: 8px; }

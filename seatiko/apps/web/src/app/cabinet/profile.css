@@ -650,3 +650,27 @@ html[data-theme="light"] .vp-profile .vp-hours .vp-time { color-scheme: light; }
 .vp-photo-change-bar p { display: grid; gap: 2px; margin: 0; font-size: .76rem; }
 .vp-photo-change-bar p span { color: var(--site-muted); }
 .vp-photo-change-bar > div { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Venue ownership: handing the venue over (BACKEND_TASKS №21). */
+.vp-ownership { display: grid; gap: 14px; margin-top: 18px; padding: 18px 20px; }
+.vp-ownership h3 { margin: 0 0 4px; font-size: 1rem; }
+.vp-ownership-form { display: grid; gap: 12px; max-width: 560px; }
+.vp-ownership-keep { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.vp-ownership-keep legend { margin-bottom: 6px; font-size: .78rem; font-weight: 700; }
+.vp-ownership-keep label { display: flex; align-items: flex-start; gap: 8px; font-size: .82rem; cursor: pointer; }
+.vp-ownership-keep input { margin-top: 3px; }
+.vp-ownership-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--vp-warn) 45%, transparent);
+  border-radius: 12px;
+}
+.vp-ownership-pending p { margin: 2px 0 0; font-size: .8rem; }
+.vp-ownership-history { display: grid; gap: 6px; }
+.vp-ownership-history small { color: var(--site-muted); font-weight: 700; }
+.vp-ownership-history ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: .78rem; }
+.vp-ownership-history li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }

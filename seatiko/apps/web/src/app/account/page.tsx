@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { GuestProfile } from "@/components/guest-profile";
+import { OwnershipOffers } from "@/components/ownership-offers";
 import { useLocale } from "@/components/locale-provider";
 import { getSiteCopy } from "@/lib/site-copy";
 import {
@@ -94,6 +95,7 @@ export default function AccountPage() {
             </button>
           </div>
         )}
+        {user && <OwnershipOffers onToast={setToast} />}
         <GuestProfile
           user={user}
           onRequestSignIn={() => router.push("/login?next=/account")}
