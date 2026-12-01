@@ -8,6 +8,8 @@ export default defineCommandMenuItem({
   isPinned: true,
   availabilityType: 'RECORD_SELECTION',
   availabilityObjectUniversalIdentifier: OBJECT.reservation,
-  conditionalAvailabilityExpression: numberOfSelectedRecords === 1 && (everyEquals(selectedRecords, 'bookingStatus', 'PENDING') || everyEquals(selectedRecords, 'bookingStatus', 'CONFIRMED')),
+  conditionalAvailabilityExpression:
+    // The CLI turns this into a string with a regex: no nested parentheses.
+    numberOfSelectedRecords === 1 && everyEquals(selectedRecords, 'bookingStatus', 'PENDING') || numberOfSelectedRecords === 1 && everyEquals(selectedRecords, 'bookingStatus', 'CONFIRMED'),
   frontComponentUniversalIdentifier: ACTION_UI.seatBooking.front,
 });
