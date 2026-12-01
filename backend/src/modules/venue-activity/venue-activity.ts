@@ -180,7 +180,14 @@ export type FeedQuery = {
 const encodeCursor = (at: string, id: string) => Buffer.from(`${at}|${id}`).toString('base64url');
 function decodeCursor(raw: string): { at: string; id: string } {
   const [at, id] = Buffer.from(raw, 'base64url').toString().split('|');
-  if (!at || !id || Number.isNaN(new Date(at.replace(' ', 'T')).getTime())) throw badRequest('invalid_cursor');
+  // `at` is Postgres text ("2026-12-01 05:12:33.123456+00"); formatDbTime reads it with its microseconds.
+  let valid = false;
+  try {
+    valid = Boolean(at && id) && !Number.isNaN(new Date(formatDbTime(at)).getTime());
+  } catch {
+    valid = false;
+  }
+  if (!valid) throw badRequest('invalid_cursor');
   return { at, id };
 }
 
