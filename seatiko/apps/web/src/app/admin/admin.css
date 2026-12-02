@@ -362,6 +362,68 @@ html[data-theme="light"] .ad-dashboard {
   line-height: 1.45;
 }
 
+/*
+ * Dark theme: secondary controls and mobile tab tiles must match /cabinet and /staff
+ * (PR #36 frosted secondary — light text on a translucent surface, not light-grey blobs).
+ */
+html[data-theme="dark"] .panel-page:has(.ad-dashboard) {
+  --btn-secondary-bg: rgba(255, 255, 255, 0.08);
+  --btn-secondary-bg-hover: rgba(233, 185, 110, 0.16);
+  --btn-secondary-fg: #f8f2e7;
+  --btn-secondary-border: rgba(255, 255, 255, 0.28);
+  --btn-secondary-border-hover: rgba(233, 185, 110, 0.72);
+}
+
+html[data-theme="dark"] .panel-page:has(.ad-dashboard) .btn.btn--secondary {
+  color: var(--btn-secondary-fg);
+  background: var(--btn-secondary-bg);
+  border-color: var(--btn-secondary-border);
+}
+
+html[data-theme="dark"] .panel-page:has(.ad-dashboard) .site-nav-primary.btn.btn--primary {
+  color: #10261e;
+  background: linear-gradient(135deg, #f1c881 0%, #d89f48 100%);
+  border-color: rgba(255, 236, 198, 0.45);
+}
+
+html[data-theme="dark"] .panel-page:has(.ad-dashboard) .site-nav-primary.btn.btn--primary svg {
+  color: #10261e;
+  stroke: #10261e;
+}
+
+/* Phone tab grid: same frosted secondary surface as .btn--secondary, readable labels. */
+@media (max-width: 980px) {
+  html[data-theme="dark"] .ad-dashboard .owner-nav button {
+    color: #f3efe6;
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.22);
+  }
+  html[data-theme="dark"] .ad-dashboard .owner-nav button:hover {
+    color: #ffffff;
+    background: rgba(233, 185, 110, 0.14);
+    border-color: rgba(233, 185, 110, 0.45);
+  }
+  html[data-theme="dark"] .ad-dashboard .owner-nav button.active,
+  html[data-theme="dark"] .ad-dashboard .owner-nav button[aria-selected="true"] {
+    color: #ffffff;
+    background: color-mix(in srgb, #e9b96e 22%, transparent);
+    border-color: color-mix(in srgb, #e9b96e 48%, transparent);
+  }
+}
+
+/* Keep the account name readable on phone — avoid a gold icon-only blob. */
+@media (max-width: 540px) {
+  .panel-page:has(.ad-dashboard) .site-nav-primary > span.site-nav-user-name {
+    display: inline;
+    max-width: 5.5rem;
+  }
+  .panel-page:has(.ad-dashboard) .site-nav-primary {
+    min-inline-size: auto;
+    padding-inline: 10px 12px;
+    gap: 6px;
+  }
+}
+
 @media (max-width: 1100px) {
   .ad-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ad-crm-grid { grid-template-columns: 1fr; }
