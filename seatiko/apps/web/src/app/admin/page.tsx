@@ -1,9 +1,12 @@
 "use client";
 
-import { googleMapCoordinates } from "@/lib/google-map";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { googleMapCoordinates } from "@/lib/google-map";
+import { PanelShell } from "@/components/panel-shell";
 import { StatusBadge } from "@/components/status-badge";
+import { useLocale } from "@/components/locale-provider";
+import { SelectMenu } from "@/components/ui/select-menu";
 import {
   ApiError,
   adminCRMStatus,
@@ -21,7 +24,7 @@ import {
   fetchMe,
   formatTime,
   getToken,
-  logout,
+  listVenueActivity,
   mediaUrl,
   pickLocale,
   type AdminCompany,
@@ -30,65 +33,208 @@ import {
   type AdminOverview,
   type AdminPerson,
   type AdminReservationRow,
-  type ApplicationStatus,
   type ProfileChangeRequest,
   type User,
+  type VenueActivity,
   type VenueApplication,
 } from "@/lib/api";
+import {
+  attentionItems,
+  changeText,
+  crmHealth,
+  filterCompanies,
+  filterOrders,
+  filterPeople,
+  filterReservations,
+  formatMoney,
+  isAdminSection,
+  personName,
+  type AdminSection,
+  type AppFilter,
+  type ReservationFilter,
+  type RoleFilter,
+} from "@/lib/admin-console";
+import { intlLocale, VENUE_TIME_ZONE } from "@/lib/cabinet-bookings";
+import { getSiteCopy } from "@/lib/site-copy";
+import "./admin.css";
 
-type Section =
-  | "overview"
-  | "moderation"
-  | "companies"
-  | "people"
-  | "reservations"
-  | "orders"
-  | "changes"
-  | "crm";
+const fill = (template: string, values: Record<string, string | number>) =>
+  template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
 
-const NAV_WORKSPACE: { id: Section; label: string; hint: string }[] = [
-  { id: "overview", label: "Обзор", hint: "Сводка показателей платформы" },
-  { id: "moderation", label: "Модерация", hint: "Заявки на публикацию ресторанов" },
-  { id: "orders", label: "Оплаты", hint: "Заказы и платежи платформы" },
-  { id: "changes", label: "Изменения", hint: "Правки данных после публикации" },
-  { id: "crm", label: "CRM интеграция", hint: "Синхронизация с Twenty CRM" },
-];
+const SECTION_KEY = "fa_admin_section";
 
-const NAV_OBJECTS: { id: Section; label: string; hint: string }[] = [
-  { id: "companies", label: "Рестораны", hint: "Заведения на платформе" },
-  { id: "people", label: "Пользователи", hint: "Гости, владельцы, персонал" },
-  { id: "reservations", label: "Бронирования", hint: "Все бронирования заведений" },
-];
+function readStoredSection(): AdminSection {
+  try {
+    const raw = localStorage.getItem(SECTION_KEY) ?? "";
+    return isAdminSection(raw) ? raw : "overview";
+  } catch {
+    return "overview";
+  }
+}
 
-const ALL_NAV = [...NAV_WORKSPACE, ...NAV_OBJECTS];
+function storeSection(id: AdminSection) {
+  try {
+    localStorage.setItem(SECTION_KEY, id);
+  } catch {
+    /* private mode */
+  }
+}
 
-const FILTERS: Array<{ id: ApplicationStatus | ""; label: string }> = [
-  { id: "", label: "Все" },
-  { id: "SUBMITTED", label: "Отправлено" },
-  { id: "UNDER_REVIEW", label: "На проверке" },
-  { id: "APPROVED", label: "Одобрено" },
-  { id: "REJECTED", label: "Отклонено" },
-  { id: "PUBLISHED", label: "Опубликовано" },
-];
+function initials(user: User): string {
+  const first = user.first_name?.trim() ?? "";
+  const last = user.last_name?.trim() ?? "";
+  if (first && last) return `${first[0]}${last[0]}`.toUpperCase();
+  const name = user.display_name?.trim() || user.email;
+  return name.slice(0, 2).toUpperCase();
+}
 
-function money(value: number) {
-  return `${value.toLocaleString("ru-RU")} MDL`;
+const displayName = (user: User) =>
+  user.display_name?.trim() || `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email;
+
+function icon(path: React.ReactNode) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {path}
+    </svg>
+  );
+}
+
+const ICONS: Record<AdminSection, React.ReactNode> = {
+  overview: icon(
+    <>
+      <rect width="7" height="9" x="3" y="3" rx="1.5" />
+      <rect width="7" height="5" x="14" y="3" rx="1.5" />
+      <rect width="7" height="9" x="14" y="12" rx="1.5" />
+      <rect width="7" height="5" x="3" y="16" rx="1.5" />
+    </>,
+  ),
+  moderation: icon(
+    <>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+      <path d="m9 12 2 2 4-4" />
+    </>,
+  ),
+  changes: icon(
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </>,
+  ),
+  companies: icon(
+    <>
+      <path d="M3 21h18" />
+      <path d="M5 21V7l7-4 7 4v14" />
+      <path d="M9 21v-6h6v6" />
+    </>,
+  ),
+  people: icon(
+    <>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </>,
+  ),
+  reservations: icon(
+    <>
+      <rect width="18" height="18" x="3" y="4" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
+      <path d="m9 16 2 2 4-4" />
+    </>,
+  ),
+  orders: icon(
+    <>
+      <rect width="20" height="14" x="2" y="5" rx="2" />
+      <path d="M2 10h20" />
+    </>,
+  ),
+  activity: icon(
+    <>
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l4 2" />
+    </>,
+  ),
+  crm: icon(
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </>,
+  ),
+};
+
+type AdminCopy = ReturnType<typeof getSiteCopy>["admin"];
+
+function CheckIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+function ChangeDiff({ request, copy }: { request: ProfileChangeRequest; copy: AdminCopy["changes"] }) {
+  const rows = (request.changes ?? []).filter((c) => c.field !== "photos");
+  const added = request.patch?.add_photos ?? [];
+  const removed = request.patch?.remove_photos ?? [];
+  if (!rows.length && !added.length && !removed.length) return <span className="ad-muted">—</span>;
+  return (
+    <div className="ad-diff">
+      {rows.map((row, index) => (
+        <div key={`${row.field}-${index}`}>
+          <b>{copy.fields[row.field as keyof typeof copy.fields] ?? row.field}:</b>{" "}
+          <span className="ad-muted">{changeText(row.before)}</span> → {changeText(row.after)}
+        </div>
+      ))}
+      {[
+        { label: copy.addPhotos, urls: added },
+        { label: copy.removePhotos, urls: removed },
+      ]
+        .filter((group) => group.urls.length)
+        .map((group) => (
+          <div key={group.label}>
+            <b>{group.label}:</b>
+            <div className="ad-diff-photos">
+              {group.urls.map((url) => (
+                <a key={url} href={mediaUrl(url)} target="_blank" rel="noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- venue photos from storage */}
+                  <img src={mediaUrl(url)} alt="" loading="lazy" width={64} height={48} />
+                </a>
+              ))}
+            </div>
+          </div>
+        ))}
+    </div>
+  );
 }
 
 export default function AdminPage() {
   const router = useRouter();
+  const { locale } = useLocale();
+  const site = getSiteCopy(locale);
+  const copy = site.admin;
+  const historyActions = site.cabinet.history.actions as Record<string, string>;
+  const contentRef = useRef<HTMLElement>(null);
+  const intl = intlLocale(locale);
+
   const [user, setUser] = useState<User | null>(null);
-  const [section, setSection] = useState<Section>("overview");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [section, setSection] = useState<AdminSection>("overview");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [apps, setApps] = useState<VenueApplication[]>([]);
-  const [filter, setFilter] = useState<ApplicationStatus | "">("SUBMITTED");
+  const [filter, setFilter] = useState<AppFilter>("SUBMITTED");
   const [people, setPeople] = useState<AdminPerson[]>([]);
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("");
   const [companies, setCompanies] = useState<AdminCompany[]>([]);
   const [reservations, setReservations] = useState<AdminReservationRow[]>([]);
+  const [resFilter, setResFilter] = useState<ReservationFilter>("");
   const [orders, setOrders] = useState<AdminOrderRow[]>([]);
   const [changes, setChanges] = useState<ProfileChangeRequest[]>([]);
+  const [activity, setActivity] = useState<VenueActivity[]>([]);
+  const [activityCursor, setActivityCursor] = useState<string | undefined>();
   const [crm, setCrm] = useState<AdminCRMStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sectionLoading, setSectionLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [rejectFor, setRejectFor] = useState<string | null>(null);
@@ -96,6 +242,18 @@ export default function AdminPage() {
   const [rejectChangeFor, setRejectChangeFor] = useState<string | null>(null);
   const [changeNote, setChangeNote] = useState("");
   const [query, setQuery] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!ok || error) return;
+    const timer = window.setTimeout(() => setOk(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [ok, error]);
 
   const boot = useCallback(async () => {
     if (!getToken()) {
@@ -109,68 +267,55 @@ export default function AdminPage() {
         return;
       }
       setUser(me);
-    } catch {
-      router.replace("/login?next=/admin");
+      setLoadFailed(false);
+      setSection(readStoredSection());
+    } catch (value) {
+      if (value instanceof ApiError && (value.status === 401 || value.status === 403)) {
+        router.replace("/login?next=/admin");
+        return;
+      }
+      setLoadFailed(true);
     }
   }, [router]);
 
-  function crmStatusLabel(status: AdminCRMStatus | null) {
-    if (!status) return "Проверяем соединение";
-    if (!status.enabled) return "Не подключена";
-    if (status.running) return "Синхронизируется";
-    if (status.healthy) return "Подключена";
-    return status.last_error ? "Ошибка синхронизации" : "Ожидает первой синхронизации";
-  }
-
   const loadSection = useCallback(async () => {
+    setSectionLoading(true);
     setError(null);
     try {
       if (section === "overview") {
         const [stats, crmStatus] = await Promise.all([adminOverview(), adminCRMStatus()]);
         setOverview(stats);
         setCrm(crmStatus);
-      }
-      if (section === "moderation") {
+      } else if (section === "moderation") {
         setApps(await adminListApplications(filter));
-      }
-      if (section === "companies") {
+      } else if (section === "companies") {
         setCompanies(await adminListCompanies());
-      }
-      if (section === "people") {
+      } else if (section === "people") {
         setPeople(await adminListPeople());
-      }
-      if (section === "reservations") {
+      } else if (section === "reservations") {
         setReservations(await adminListReservations());
-      }
-      if (section === "orders") {
+      } else if (section === "orders") {
         setOrders(await adminListOrders());
-      }
-      if (section === "changes") {
+      } else if (section === "changes") {
         setChanges(await adminListChangeRequests());
-      }
-      if (section === "crm") {
+      } else if (section === "activity") {
+        const page = await listVenueActivity({ limit: 50 });
+        setActivity(page.activity);
+        setActivityCursor(page.next_cursor);
+      } else if (section === "crm") {
         setCrm(await adminCRMStatus());
       }
     } catch (e) {
-      setError(e instanceof ApiError ? e.code : "Ошибка загрузки");
+      setError(e instanceof ApiError ? e.code : copy.errors.load);
+    } finally {
+      setSectionLoading(false);
     }
-  }, [section, filter]);
+  }, [section, filter, copy.errors.load]);
 
   useEffect(() => {
-    if (!user || (section !== "overview" && section !== "crm")) return;
-    let active = true;
-    const timer = window.setInterval(() => {
-      adminCRMStatus().then((status) => { if (active) setCrm(status); }).catch(() => {});
-    }, 15000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [user, section]);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      void boot().catch(() => router.replace("/login"));
-    }, 0);
+    const t = window.setTimeout(() => void boot(), 0);
     return () => window.clearTimeout(t);
-  }, [boot, router]);
+  }, [boot]);
 
   useEffect(() => {
     if (!user) return;
@@ -178,56 +323,21 @@ export default function AdminPage() {
     return () => window.clearTimeout(t);
   }, [user, loadSection]);
 
-  const filteredPeople = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return people;
-    return people.filter((p) =>
-      [p.email, p.display_name, p.first_name, p.last_name, p.role].join(" ").toLowerCase().includes(q),
-    );
-  }, [people, query]);
-
-  const filteredCompanies = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return companies;
-    return companies.filter((c) =>
-      [pickLocale(c.name, "ru"), c.owner_email, c.email, c.status, c.phone]
-        .join(" ")
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [companies, query]);
-
-  const filteredReservations = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return reservations;
-    return reservations.filter((r) =>
-      [pickLocale(r.venue_name, "ru"), r.guest_name, r.guest_email, r.status]
-        .join(" ")
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [reservations, query]);
-
-  const filteredOrders = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return orders;
-    return orders.filter((o) =>
-      [pickLocale(o.venue_name, "ru"), o.guest_name, o.guest_email, o.status, o.id]
-        .join(" ")
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [orders, query]);
-
-  function reconcile() {
-    return run(async () => {
-      try {
-        await adminReconcileCRM();
-      } finally {
-        setCrm(await adminCRMStatus());
-      }
-    }, "Синхронизация завершена");
-  }
+  useEffect(() => {
+    if (!user || (section !== "overview" && section !== "crm")) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      adminCRMStatus()
+        .then((status) => {
+          if (active) setCrm(status);
+        })
+        .catch(() => {});
+    }, 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [user, section]);
 
   async function run(action: () => Promise<void>, success: string) {
     setBusy(true);
@@ -237,194 +347,324 @@ export default function AdminPage() {
       await action();
       setOk(success);
       await loadSection();
+      if (section !== "overview") {
+        adminOverview()
+          .then(setOverview)
+          .catch(() => {});
+      }
     } catch (e) {
-      setError(e instanceof ApiError ? e.code : "Ошибка");
+      setError(e instanceof ApiError ? e.code : copy.errors.action);
     } finally {
       setBusy(false);
     }
   }
 
-  function go(id: Section) {
+  function go(id: AdminSection) {
     setSection(id);
+    storeSection(id);
     setQuery("");
     setOk(null);
     setError(null);
+    setRejectFor(null);
+    setRejectChangeFor(null);
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 960px)").matches) {
+      window.requestAnimationFrame(() => contentRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }
   }
 
-  const current = ALL_NAV.find((n) => n.id === section);
+  async function reconcile() {
+    await run(async () => {
+      try {
+        await adminReconcileCRM();
+      } finally {
+        setCrm(await adminCRMStatus());
+      }
+    }, copy.crmCard.synced);
+  }
+
+  async function loadMoreActivity() {
+    if (!activityCursor || busy) return;
+    setBusy(true);
+    try {
+      const page = await listVenueActivity({ limit: 50, cursor: activityCursor });
+      setActivity((prev) => [...prev, ...page.activity]);
+      setActivityCursor(page.next_cursor);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.code : copy.errors.load);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const nameOf = useCallback(
+    (value: { name?: Parameters<typeof pickLocale>[0] } | { venue_name: Parameters<typeof pickLocale>[0] }) => {
+      if ("venue_name" in value) return pickLocale(value.venue_name, locale) || pickLocale(value.venue_name, "ru");
+      return pickLocale(value.name!, locale) || pickLocale(value.name!, "ru");
+    },
+    [locale],
+  );
+
+  const filteredPeople = useMemo(() => filterPeople(people, query, roleFilter), [people, query, roleFilter]);
+  const filteredCompanies = useMemo(
+    () => filterCompanies(companies, query, (c) => nameOf(c)),
+    [companies, query, nameOf],
+  );
+  const filteredReservations = useMemo(
+    () => filterReservations(reservations, query, resFilter, now, (r) => nameOf(r)),
+    [reservations, query, resFilter, now, nameOf],
+  );
+  const filteredOrders = useMemo(() => filterOrders(orders, query, (o) => nameOf(o)), [orders, query, nameOf]);
+  const attention = useMemo(() => attentionItems(overview, crm), [overview, crm]);
+  const health = crmHealth(crm);
+
+  const navBadges: Partial<Record<AdminSection, number>> = {
+    moderation: overview?.applications_pending || 0,
+    changes: overview?.change_requests_open || 0,
+  };
+
+  const appFilterOptions = [
+    { value: "", label: copy.filters.all },
+    { value: "SUBMITTED", label: copy.filters.submitted },
+    { value: "UNDER_REVIEW", label: copy.filters.underReview },
+    { value: "APPROVED", label: copy.filters.approved },
+    { value: "REJECTED", label: copy.filters.rejected },
+    { value: "PUBLISHED", label: copy.filters.published },
+  ];
+  const roleOptions = [
+    { value: "", label: copy.filters.all },
+    { value: "guest", label: copy.filters.roleGuest },
+    { value: "restaurant", label: copy.filters.roleRestaurant },
+    { value: "staff", label: copy.filters.roleStaff },
+    { value: "admin", label: copy.filters.roleAdmin },
+  ];
+  const resOptions = [
+    { value: "", label: copy.filters.all },
+    { value: "active", label: copy.filters.active },
+    { value: "upcoming", label: copy.filters.upcoming },
+    { value: "past", label: copy.filters.past },
+  ];
+
+  const roleLabel = (role: string) => copy.roles[role as keyof typeof copy.roles] ?? role;
+  const formatWhen = (iso: string) =>
+    new Date(iso).toLocaleString(intl, { timeZone: VENUE_TIME_ZONE, dateStyle: "short", timeStyle: "short" });
 
   if (!user) {
+    if (loadFailed) {
+      return (
+        <div className="panel-page owner-loading owner-load-failed" role="alert">
+          <strong>{copy.loadFailed}</strong>
+          <p>{copy.loadFailedHint}</p>
+          <button
+            type="button"
+            className="btn btn--primary btn--md"
+            onClick={() => {
+              setLoadFailed(false);
+              void boot();
+            }}
+          >
+            {copy.retry}
+          </button>
+        </div>
+      );
+    }
     return (
-      <div className="admin-console" data-surface="dark">
-        <p className="admin-loading">Загрузка консоли…</p>
+      <div className="panel-page owner-loading" role="status" aria-live="polite">
+        <span />
+        <p>{copy.loading}</p>
       </div>
     );
   }
 
+  const showSearch = section === "companies" || section === "people" || section === "reservations" || section === "orders";
+
   return (
-    <div className="admin-console" data-surface="dark">
-      <div className="admin-shell">
-        <aside className="admin-rail">
-          <div className="admin-rail-brand">
-            <span className="admin-logo" aria-hidden>
-              S
-            </span>
-            <div>
-              <strong>Seatiko</strong>
-              <span>Admin</span>
+    <PanelShell title={copy.title} subtitle={copy.subtitle} email={user.email}>
+      <div className="owner-dashboard ad-dashboard">
+        <aside className="owner-sidebar" aria-label={copy.title}>
+          <div className="owner-person">
+            <span className="owner-avatar">{initials(user)}</span>
+            <div className="owner-person-info">
+              <strong title={displayName(user)}>{displayName(user)}</strong>
+              <span className="owner-role-badge">
+                <i className="owner-role-dot" aria-hidden="true" />
+                {copy.roleAdmin}
+              </span>
             </div>
           </div>
 
-          <div className="admin-nav-group">
-            <p className="admin-nav-label">Платформа</p>
-            <nav>
-              {NAV_WORKSPACE.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={section === item.id ? "on" : ""}
-                  onClick={() => go(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </nav>
-          </div>
+          <nav className="owner-nav" role="tablist" aria-label={copy.title}>
+            {(Object.keys(ICONS) as AdminSection[]).map((id) => (
+              <button
+                key={id}
+                id={`tab-${id}`}
+                type="button"
+                role="tab"
+                aria-selected={section === id}
+                aria-controls={`tabpanel-${id}`}
+                className={section === id ? "active" : ""}
+                onClick={() => go(id)}
+              >
+                <span className="owner-nav-icon">{ICONS[id]}</span>
+                <span>{copy.nav[id]}</span>
+                {!!navBadges[id] && <b>{navBadges[id]}</b>}
+              </button>
+            ))}
+          </nav>
 
-          <div className="admin-nav-group">
-            <p className="admin-nav-label">Данные платформы</p>
-            <nav>
-              {NAV_OBJECTS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={section === item.id ? "on" : ""}
-                  onClick={() => go(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </nav>
-          </div>
-
-          <div className="admin-rail-foot">
-            <a href={crm?.crm_url || "/crm"} target="_blank" rel="noreferrer">
-              Внешняя Twenty CRM ↗
-            </a>
-            <a href="/api/docs" target="_blank" rel="noreferrer">Swagger API ↗</a>
-            <span className="admin-user">{user.email}</span>
-            <button
-              type="button"
-              className="btn btn--link admin-link-btn"
-              onClick={() => {
-                logout();
-                router.push("/login");
-              }}
-            >
-              Выйти
-            </button>
+          <div className="owner-support">
+            <span>{copy.support}</span>
+            <p>{copy.supportText}</p>
+            <a href="mailto:partners@seatiko.md">{copy.contactSupport}</a>
+            <div className="ad-stack" style={{ marginTop: 12, gap: 8 }}>
+              <a href={crm?.crm_url || "/crm"} target="_blank" rel="noreferrer">
+                {copy.crm.external}
+              </a>
+              <a href="/api/docs" target="_blank" rel="noreferrer">
+                {copy.crm.swagger}
+              </a>
+            </div>
           </div>
         </aside>
 
-        <div className="admin-content">
-          <header className="admin-page-header">
-            <div>
-              <p className="admin-page-kicker">Панель администратора Seatiko</p>
-              <h1>{current?.label}</h1>
-              <p className="admin-page-desc">{current?.hint}</p>
-            </div>
-            <div className="admin-main-actions">
-              {(section === "companies" ||
-                section === "people" ||
-                section === "reservations" ||
-                section === "orders") && (
-                <input
-                  className="admin-search"
-                  placeholder="Поиск…"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              )}
+        <main
+          ref={contentRef}
+          className="owner-content"
+          id={`tabpanel-${section}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${section}`}
+        >
+          {(error || ok) && (
+            <div className={`owner-notice ${error ? "error" : "success"}`} role={error ? "alert" : "status"} aria-live="polite">
+              <span>{error ? "!" : <CheckIcon />}</span>
+              <p>{error || ok}</p>
               <button
                 type="button"
-                className="btn btn--secondary btn--md"
-                disabled={busy}
-                onClick={() => void loadSection()}
+                className="btn btn--ghost btn--sm btn--icon"
+                aria-label={copy.close}
+                onClick={() => {
+                  setError(null);
+                  setOk(null);
+                }}
               >
-                Обновить
+                ×
               </button>
             </div>
-          </header>
+          )}
 
-          <main className="admin-main">
-            {error && <p className="admin-banner error">{error}</p>}
-            {ok && <p className="admin-banner ok">{ok}</p>}
+          <div className="owner-section-head ad-toolbar">
+            <div>
+              <p className="owner-kicker">{copy.kicker[section]}</p>
+              <h2>{copy.heading[section]}</h2>
+              <p className="ad-muted" style={{ margin: "6px 0 0", maxWidth: "56ch" }}>
+                {copy.desc[section]}
+              </p>
+            </div>
+            <div className="ad-toolbar-actions">
+              {showSearch && (
+                <input
+                  className="ad-search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={copy.search}
+                  aria-label={copy.search}
+                />
+              )}
+              <button type="button" className="btn btn--secondary btn--md" disabled={busy || sectionLoading} onClick={() => void loadSection()}>
+                {sectionLoading ? copy.refreshing : copy.refresh}
+              </button>
+            </div>
+          </div>
 
+          <div className="ad-stack">
             {section === "overview" && overview && (
-              <div className="admin-overview">
-                <div className="admin-stat-grid">
-                  <article>
-                    <span>Выручка</span>
-                    <strong>{money(overview.revenue_paid_mdl)}</strong>
-                    <small>оплаченные заказы</small>
+              <>
+                <div className="ad-stat-grid">
+                  <article className="ad-stat">
+                    <span>{copy.stats.revenue}</span>
+                    <strong>{formatMoney(overview.revenue_paid_mdl, intl)}</strong>
+                    <small>{copy.stats.revenueHint}</small>
                   </article>
-                  <article>
-                    <span>Активные брони</span>
+                  <article className="ad-stat">
+                    <span>{copy.stats.reservations}</span>
                     <strong>{overview.reservations_active}</strong>
-                    <small>из {overview.reservations_total} всего</small>
+                    <small>{fill(copy.stats.reservationsOf, { n: overview.reservations_total })}</small>
                   </article>
-                  <article>
-                    <span>Рестораны</span>
+                  <article className="ad-stat">
+                    <span>{copy.stats.venues}</span>
                     <strong>{overview.venues_published}</strong>
-                    <small>опубликовано</small>
+                    <small>{copy.stats.venuesHint}</small>
                   </article>
-                  <article>
-                    <span>Модерация</span>
+                  <article className="ad-stat">
+                    <span>{copy.stats.moderation}</span>
                     <strong>{overview.applications_pending}</strong>
-                    <small>в очереди</small>
+                    <small>{copy.stats.moderationHint}</small>
                   </article>
-                  <article>
-                    <span>Люди</span>
+                  <article className="ad-stat">
+                    <span>{copy.stats.people}</span>
                     <strong>{overview.users_total}</strong>
                     <small>
-                      {overview.guests_total} гост. · {overview.owners_total} вл.
+                      {fill(copy.stats.peopleHint, {
+                        guests: overview.guests_total,
+                        owners: overview.owners_total,
+                        staff: overview.staff_total,
+                      })}
                     </small>
                   </article>
-                  <article>
-                    <span>Заказы</span>
+                  <article className="ad-stat">
+                    <span>{copy.stats.orders}</span>
                     <strong>{overview.orders_total}</strong>
-                    <small>{overview.orders_paid} оплачено</small>
+                    <small>{fill(copy.stats.ordersHint, { n: overview.orders_paid })}</small>
                   </article>
-                  <article>
-                    <span>Официант</span>
+                  <article className="ad-stat">
+                    <span>{copy.stats.calls}</span>
                     <strong>{overview.waiter_calls_pending}</strong>
-                    <small>ожидают</small>
+                    <small>{copy.stats.callsHint}</small>
                   </article>
-                  <article>
-                    <span>Изменения</span>
+                  <article className="ad-stat">
+                    <span>{copy.stats.changes}</span>
                     <strong>{overview.change_requests_open}</strong>
-                    <small>открытых запросов</small>
+                    <small>{copy.stats.changesHint}</small>
                   </article>
                 </div>
-                <div className="admin-crm-card">
-                  <div>
-                    <h2>Интеграция с Twenty CRM</h2>
-                    <p className="muted">
-                      Статус:{" "}
-                      <b className={crm?.healthy ? "good" : "bad"}>
-                        {crmStatusLabel(crm)}
-                      </b>
+
+                <div className="ad-attention">
+                  <h3>{copy.attention.title}</h3>
+                  {attention.length === 0 ? (
+                    <p className="ad-muted" style={{ margin: 0 }}>
+                      {copy.attention.clear}
                     </p>
-                    {crm?.last_success_at && (
-                      <p className="muted">
-                        Последняя синхронизация: {new Date(crm.last_success_at).toLocaleString("ru-RU")}
-                      </p>
-                    )}
-                    {crm?.last_error && <p className="bad-text">{crm.last_error}</p>}
+                  ) : (
+                    <div className="ad-attention-list">
+                      {attention.map((item) => (
+                        <button key={item.id} type="button" data-kind={item.kind} onClick={() => go(item.section)}>
+                          <b>{item.count}</b>
+                          <span>
+                            {item.kind === "moderation"
+                              ? copy.attention.moderation
+                              : item.kind === "changes"
+                                ? copy.attention.changes
+                                : item.kind === "calls"
+                                  ? copy.attention.calls
+                                  : copy.attention.crm}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="ad-card">
+                  <div>
+                    <h3>{copy.crmCard.title}</h3>
+                    <p>
+                      {copy.crmStatus[health]}
+                      {crm?.last_success_at ? ` · ${fill(copy.crmCard.lastSuccess, { time: formatWhen(crm.last_success_at) })}` : ""}
+                    </p>
+                    {crm?.last_error && <p className="ad-bad">{crm.last_error}</p>}
                   </div>
-                  <div className="admin-crm-actions">
+                  <div className="ad-card-actions">
                     <a className="btn btn--primary btn--md" href={crm?.crm_url || "/crm"} target="_blank" rel="noreferrer">
-                      Открыть CRM
+                      {copy.crmCard.open}
                     </a>
                     <button
                       type="button"
@@ -432,61 +672,59 @@ export default function AdminPage() {
                       disabled={busy || !crm?.enabled || crm.running}
                       onClick={() => void reconcile()}
                     >
-                      Синхронизировать
+                      {copy.crmCard.sync}
                     </button>
                   </div>
                 </div>
-              </div>
+              </>
             )}
 
             {section === "moderation" && (
-              <div className="admin-section">
-                <div className="admin-chips">
-                  {FILTERS.map((f) => (
-                    <button
-                      key={f.id || "all"}
-                      type="button"
-                      className={`chip${filter === f.id ? " is-active" : ""}`}
-                      onClick={() => setFilter(f.id)}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+              <>
+                <p className="ad-queue-hint">{copy.moderation.queueHint}</p>
+                <div className="ad-toolbar">
+                  <SelectMenu
+                    value={filter}
+                    onChange={(value) => setFilter(value as AppFilter)}
+                    options={appFilterOptions}
+                    ariaLabel={copy.heading.moderation}
+                    size="compact"
+                  />
                 </div>
-                <div className="admin-table-wrap">
-                  <table className="admin-table">
+                <div className="ad-table-wrap">
+                  <table className="ad-table">
                     <thead>
                       <tr>
-                        <th>Заведение</th>
-                        <th>Статус</th>
-                        <th>Контакты</th>
-                        <th>Фото</th>
-                        <th>Действия</th>
+                        <th>{copy.moderation.venue}</th>
+                        <th>{copy.moderation.status}</th>
+                        <th>{copy.moderation.contacts}</th>
+                        <th>{copy.moderation.photos}</th>
+                        <th>{copy.moderation.actions}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {apps.map((a) => (
                         <tr key={a.id}>
                           <td>
-                            <strong>{pickLocale(a.name, "ru") || "—"}</strong>
-                            <div className="muted">{pickLocale(a.address, "ru")}</div>
+                            <strong>{nameOf(a) || "—"}</strong>
+                            <div className="ad-muted">{pickLocale(a.address, locale) || pickLocale(a.address, "ru")}</div>
                             {a.lat && a.lng ? (
                               <a href={googleMapCoordinates({ lat: a.lat, lng: a.lng })} target="_blank" rel="noreferrer">
-                                Проверить точку в Google Maps ↗
+                                {copy.moderation.mapCheck}
                               </a>
                             ) : null}
-                            {a.reject_reason && <div className="bad-text">{a.reject_reason}</div>}
+                            {a.reject_reason && <div className="ad-bad">{a.reject_reason}</div>}
                           </td>
                           <td>
                             <StatusBadge status={a.status} />
                           </td>
-                          <td className="muted">
+                          <td className="ad-muted">
                             {a.phone}
                             <br />
                             {a.email}
                           </td>
                           <td>
-                            <div className="admin-photos">
+                            <div className="ad-photos">
                               {a.photo_urls?.slice(0, 3).map((url) => (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img key={url} src={mediaUrl(url)} alt="" />
@@ -494,23 +732,20 @@ export default function AdminPage() {
                             </div>
                           </td>
                           <td>
-                            <div className="admin-row-actions">
+                            <div className="ad-row-actions">
                               {a.status === "SUBMITTED" && (
                                 <button
                                   type="button"
                                   className="btn btn--secondary btn--sm"
                                   disabled={busy}
                                   onClick={() =>
-                                    run(
-                                      () =>
-                                        adminReviewApplication(a.id, { status: "UNDER_REVIEW" }).then(
-                                          () => undefined,
-                                        ),
-                                      "Взято в работу",
+                                    void run(
+                                      () => adminReviewApplication(a.id, { status: "UNDER_REVIEW" }).then(() => undefined),
+                                      copy.moderation.taken,
                                     )
                                   }
                                 >
-                                  В работу
+                                  {copy.moderation.take}
                                 </button>
                               )}
                               {(a.status === "SUBMITTED" || a.status === "UNDER_REVIEW") && (
@@ -520,19 +755,21 @@ export default function AdminPage() {
                                     className="btn btn--primary btn--sm"
                                     disabled={busy}
                                     onClick={() =>
-                                      run(
-                                        () =>
-                                          adminReviewApplication(a.id, { status: "APPROVED" }).then(
-                                            () => undefined,
-                                          ),
-                                        "Одобрено",
+                                      void run(
+                                        () => adminReviewApplication(a.id, { status: "APPROVED" }).then(() => undefined),
+                                        copy.moderation.approved,
                                       )
                                     }
                                   >
-                                    Одобрить
+                                    {copy.moderation.approve}
                                   </button>
-                                  <button type="button" className="btn btn--danger-outline btn--sm" disabled={busy} onClick={() => setRejectFor(a.id)}>
-                                    Отклонить
+                                  <button
+                                    type="button"
+                                    className="btn btn--danger-outline btn--sm"
+                                    disabled={busy}
+                                    onClick={() => setRejectFor(a.id)}
+                                  >
+                                    {copy.moderation.reject}
                                   </button>
                                 </>
                               )}
@@ -542,39 +779,36 @@ export default function AdminPage() {
                                   className="btn btn--primary btn--sm"
                                   disabled={busy}
                                   onClick={() =>
-                                    run(
-                                      () => adminPublishApplication(a.id).then(() => undefined),
-                                      "Ресторан опубликован",
-                                    )
+                                    void run(() => adminPublishApplication(a.id).then(() => undefined), copy.moderation.published)
                                   }
                                 >
-                                  Опубликовать
+                                  {copy.moderation.publish}
                                 </button>
                               )}
                             </div>
                             {rejectFor === a.id && (
-                              <div className="admin-reject">
+                              <div className="ad-reject">
                                 <textarea
                                   value={rejectReason}
                                   onChange={(e) => setRejectReason(e.target.value)}
-                                  placeholder="Причина отклонения"
+                                  placeholder={copy.moderation.rejectReason}
                                 />
                                 <button
                                   type="button"
                                   className="btn btn--danger btn--sm"
                                   disabled={busy || rejectReason.trim().length < 3}
                                   onClick={() =>
-                                    run(async () => {
+                                    void run(async () => {
                                       await adminReviewApplication(a.id, {
                                         status: "REJECTED",
                                         reject_reason: rejectReason.trim(),
                                       });
                                       setRejectFor(null);
                                       setRejectReason("");
-                                    }, "Отклонено")
+                                    }, copy.moderation.rejected)
                                   }
                                 >
-                                  Подтвердить
+                                  {copy.moderation.confirmReject}
                                 </button>
                               </div>
                             )}
@@ -583,150 +817,186 @@ export default function AdminPage() {
                       ))}
                     </tbody>
                   </table>
-                  {apps.length === 0 && <p className="admin-empty">Нет заявок по фильтру.</p>}
+                  {apps.length === 0 && (
+                    <div className="ad-empty">
+                      <strong>{copy.moderation.emptyTitle}</strong>
+                      {copy.moderation.emptyHint}
+                    </div>
+                  )}
                 </div>
-              </div>
+              </>
             )}
 
             {section === "companies" && (
-              <div className="admin-table-wrap">
-                <p className="admin-sync-note">
-                  Рестораны платформы · <b>Заведения</b>
-                </p>
-                <table className="admin-table">
+              <div className="ad-table-wrap">
+                <p className="ad-note">{copy.companies.note}</p>
+                <table className="ad-table">
                   <thead>
                     <tr>
-                      <th>Название</th>
-                      <th>Статус</th>
-                      <th>Владелец</th>
-                      <th>Средний чек</th>
-                      <th>CRM</th>
+                      <th>{copy.companies.name}</th>
+                      <th>{copy.companies.status}</th>
+                      <th>{copy.companies.owner}</th>
+                      <th>{copy.companies.check}</th>
+                      <th>{copy.companies.crm}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredCompanies.map((c) => (
                       <tr key={c.application_id}>
                         <td>
-                          <strong>{pickLocale(c.name, "ru")}</strong>
-                          <div className="muted">{c.cuisine?.join(", ")}</div>
+                          <strong>{nameOf(c)}</strong>
+                          <div className="ad-muted">{c.cuisine?.join(", ")}</div>
                         </td>
                         <td>
                           <StatusBadge status={c.status} />
                         </td>
-                        <td className="muted">
+                        <td className="ad-muted">
                           {c.owner_name}
                           <br />
                           {c.owner_email}
                         </td>
-                        <td>{c.average_check ? money(c.average_check) : "—"}</td>
+                        <td>{c.average_check ? formatMoney(c.average_check, intl) : "—"}</td>
                         <td>
-                          <span className="crm-pill">{c.crm_object}</span>
+                          <span className="ad-pill">{c.crm_object}</span>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                {filteredCompanies.length === 0 && <p className="admin-empty">Пока нет компаний.</p>}
+                {filteredCompanies.length === 0 && (
+                  <div className="ad-empty">
+                    <strong>{copy.companies.emptyTitle}</strong>
+                    {copy.companies.emptyHint}
+                  </div>
+                )}
               </div>
             )}
 
             {section === "people" && (
-              <div className="admin-table-wrap">
-                <p className="admin-sync-note">
-                  Пользователи платформы · <b>Учётные записи</b>
-                </p>
-                <table className="admin-table">
-                  <thead>
-                    <tr>
-                      <th>Имя</th>
-                      <th>Email</th>
-                      <th>Роль</th>
-                      <th>Телефон</th>
-                      <th>CRM</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredPeople.map((p) => (
-                      <tr key={p.id}>
-                        <td>
-                          <strong>{p.display_name || `${p.first_name} ${p.last_name}`}</strong>
-                        </td>
-                        <td>{p.email}</td>
-                        <td>
-                          <span className="role-pill">{p.role}</span>
-                        </td>
-                        <td className="muted">{p.phone || "—"}</td>
-                        <td>
-                          <span className="crm-pill">{p.crm_object}</span>
-                        </td>
+              <>
+                <div className="ad-toolbar">
+                  <SelectMenu
+                    value={roleFilter}
+                    onChange={(value) => setRoleFilter(value as RoleFilter)}
+                    options={roleOptions}
+                    ariaLabel={copy.people.role}
+                    size="compact"
+                  />
+                </div>
+                <div className="ad-table-wrap">
+                  <p className="ad-note">{copy.people.note}</p>
+                  <table className="ad-table">
+                    <thead>
+                      <tr>
+                        <th>{copy.people.name}</th>
+                        <th>{copy.people.email}</th>
+                        <th>{copy.people.role}</th>
+                        <th>{copy.people.phone}</th>
+                        <th>{copy.people.crm}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {filteredPeople.length === 0 && <p className="admin-empty">Пока нет людей.</p>}
-              </div>
+                    </thead>
+                    <tbody>
+                      {filteredPeople.map((p) => (
+                        <tr key={p.id}>
+                          <td>
+                            <strong>{personName(p)}</strong>
+                          </td>
+                          <td>{p.email}</td>
+                          <td>
+                            <span className={`ad-pill${p.role === "admin" ? " is-role-admin" : ""}`}>{roleLabel(p.role)}</span>
+                          </td>
+                          <td className="ad-muted">{p.phone || "—"}</td>
+                          <td>
+                            <span className="ad-pill">{p.crm_object}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {filteredPeople.length === 0 && (
+                    <div className="ad-empty">
+                      <strong>{copy.people.emptyTitle}</strong>
+                      {copy.people.emptyHint}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             {section === "reservations" && (
-              <div className="admin-table-wrap">
-                <p className="admin-sync-note">
-                  Бронирования платформы · <b>Все заведения</b>
-                </p>
-                <table className="admin-table">
-                  <thead>
-                    <tr>
-                      <th>Когда</th>
-                      <th>Ресторан / стол</th>
-                      <th>Гость</th>
-                      <th>Статус</th>
-                      <th>CRM</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredReservations.map((r) => (
-                      <tr key={r.id}>
-                        <td>
-                          <strong>{new Date(r.reserved_for).toLocaleString("ru-RU")}</strong>
-                          <div className="muted">
-                            {r.source || "WEB"} · {formatTime(r.created_at)}
-                          </div>
-                        </td>
-                        <td>
-                          {pickLocale(r.venue_name, "ru")}
-                          <div className="muted">
-                            Стол №{r.table_number || "—"} · {r.guests} гост.
-                          </div>
-                        </td>
-                        <td className="muted">
-                          {r.guest_name}
-                          <br />
-                          {r.guest_email}
-                        </td>
-                        <td>
-                          <StatusBadge status={r.status} />
-                        </td>
-                        <td>
-                          <span className="crm-pill">{r.crm_object}</span>
-                        </td>
+              <>
+                <div className="ad-toolbar">
+                  <SelectMenu
+                    value={resFilter}
+                    onChange={(value) => setResFilter(value as ReservationFilter)}
+                    options={resOptions}
+                    ariaLabel={copy.heading.reservations}
+                    size="compact"
+                  />
+                </div>
+                <div className="ad-table-wrap">
+                  <p className="ad-note">{copy.reservations.note}</p>
+                  <table className="ad-table">
+                    <thead>
+                      <tr>
+                        <th>{copy.reservations.when}</th>
+                        <th>{copy.reservations.venue}</th>
+                        <th>{copy.reservations.guest}</th>
+                        <th>{copy.reservations.status}</th>
+                        <th>{copy.reservations.crm}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {filteredReservations.length === 0 && <p className="admin-empty">Броней пока нет.</p>}
-              </div>
+                    </thead>
+                    <tbody>
+                      {filteredReservations.map((r) => (
+                        <tr key={r.id}>
+                          <td>
+                            <strong>{formatWhen(r.reserved_for)}</strong>
+                            <div className="ad-muted">
+                              {r.source || "WEB"} · {formatTime(r.created_at)}
+                            </div>
+                          </td>
+                          <td>
+                            {nameOf(r)}
+                            <div className="ad-muted">
+                              {fill(copy.reservations.tableGuests, { n: r.table_number || "—", guests: r.guests })}
+                            </div>
+                          </td>
+                          <td className="ad-muted">
+                            {r.guest_name}
+                            <br />
+                            {r.guest_email}
+                          </td>
+                          <td>
+                            <StatusBadge status={r.status} />
+                          </td>
+                          <td>
+                            <span className="ad-pill">{r.crm_object}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {filteredReservations.length === 0 && (
+                    <div className="ad-empty">
+                      <strong>{copy.reservations.emptyTitle}</strong>
+                      {copy.reservations.emptyHint}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             {section === "orders" && (
-              <div className="admin-table-wrap">
-                <p className="admin-sync-note">Заказы и оплаты · оплаченное входит в выручку обзора</p>
-                <table className="admin-table">
+              <div className="ad-table-wrap">
+                <p className="ad-note">{copy.orders.note}</p>
+                <table className="ad-table">
                   <thead>
                     <tr>
-                      <th>Заказ</th>
-                      <th>Ресторан</th>
-                      <th>Гость</th>
-                      <th>Сумма</th>
-                      <th>Статус</th>
+                      <th>{copy.orders.order}</th>
+                      <th>{copy.orders.venue}</th>
+                      <th>{copy.orders.guest}</th>
+                      <th>{copy.orders.total}</th>
+                      <th>{copy.orders.status}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -734,17 +1004,17 @@ export default function AdminPage() {
                       <tr key={o.id}>
                         <td>
                           <strong>#{o.id.slice(0, 8)}</strong>
-                          <div className="muted">{new Date(o.created_at).toLocaleString("ru-RU")}</div>
+                          <div className="ad-muted">{formatWhen(o.created_at)}</div>
                         </td>
-                        <td>{pickLocale(o.venue_name, "ru")}</td>
-                        <td className="muted">
+                        <td>{nameOf(o)}</td>
+                        <td className="ad-muted">
                           {o.guest_name}
                           <br />
                           {o.guest_email}
                         </td>
                         <td>
-                          <strong>{money(o.total)}</strong>
-                          {o.paid && <div className="good-text">оплачено</div>}
+                          <strong>{formatMoney(o.total, intl)}</strong>
+                          {o.paid && <div className="ad-good">{copy.orders.paid}</div>}
                         </td>
                         <td>
                           <StatusBadge status={o.status} />
@@ -753,58 +1023,62 @@ export default function AdminPage() {
                     ))}
                   </tbody>
                 </table>
-                {filteredOrders.length === 0 && <p className="admin-empty">Заказов пока нет.</p>}
+                {filteredOrders.length === 0 && (
+                  <div className="ad-empty">
+                    <strong>{copy.orders.emptyTitle}</strong>
+                    {copy.orders.emptyHint}
+                  </div>
+                )}
               </div>
             )}
 
             {section === "changes" && (
-              <div className="admin-table-wrap">
-                <table className="admin-table">
+              <div className="ad-table-wrap">
+                <table className="ad-table">
                   <thead>
                     <tr>
-                      <th>Заведение</th>
-                      <th>Изменения</th>
-                      <th>Статус</th>
-                      <th>Создано</th>
-                      <th>Действия</th>
+                      <th>{copy.changes.venue}</th>
+                      <th>{copy.changes.diff}</th>
+                      <th>{copy.changes.status}</th>
+                      <th>{copy.changes.created}</th>
+                      <th>{copy.changes.actions}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {changes.map((c) => (
                       <tr key={c.id}>
                         <td>
-                          <strong>{c.application_name ? pickLocale(c.application_name, "ru") : ""}</strong>
+                          <strong>{c.application_name ? nameOf({ name: c.application_name }) : ""}</strong>
                           <div>
                             <code>{c.application_id.slice(0, 8)}</code>
                           </div>
-                          {c.note && <div className="muted">{c.note}</div>}
+                          {c.note && <div className="ad-muted">{c.note}</div>}
                         </td>
                         <td>
-                          <ChangeDiff request={c} />
+                          <ChangeDiff request={c} copy={copy.changes} />
                         </td>
                         <td>
                           <StatusBadge status={c.status} />
                         </td>
-                        <td className="muted">
-                          {new Date(c.created_at).toLocaleString("ru-RU")}
-                          {c.reviewed_at && <div>решение: {new Date(c.reviewed_at).toLocaleString("ru-RU")}</div>}
+                        <td className="ad-muted">
+                          {formatWhen(c.created_at)}
+                          {c.reviewed_at && <div>{fill(copy.changes.reviewed, { time: formatWhen(c.reviewed_at) })}</div>}
                         </td>
                         <td>
                           {c.status === "PENDING" && (
-                            <div className="admin-row-actions">
+                            <div className="ad-row-actions">
                               <button
                                 type="button"
                                 className="btn btn--primary btn--sm"
                                 disabled={busy}
                                 onClick={() =>
-                                  run(
-                                    () =>
-                                      adminReviewChangeRequest(c.id, "APPROVED").then(() => undefined),
-                                    "Изменение одобрено",
+                                  void run(
+                                    () => adminReviewChangeRequest(c.id, "APPROVED").then(() => undefined),
+                                    copy.changes.approved,
                                   )
                                 }
                               >
-                                Approve
+                                {copy.changes.approve}
                               </button>
                               <button
                                 type="button"
@@ -815,26 +1089,30 @@ export default function AdminPage() {
                                   setChangeNote("");
                                 }}
                               >
-                                Reject
+                                {copy.changes.reject}
                               </button>
                             </div>
                           )}
                           {c.status === "PENDING" && rejectChangeFor === c.id && (
-                            <div className="admin-reject">
-                              <textarea value={changeNote} onChange={(e) => setChangeNote(e.target.value)} placeholder="Причина отклонения (её увидит владелец)" />
+                            <div className="ad-reject">
+                              <textarea
+                                value={changeNote}
+                                onChange={(e) => setChangeNote(e.target.value)}
+                                placeholder={copy.changes.rejectReason}
+                              />
                               <button
                                 type="button"
                                 className="btn btn--danger btn--sm"
                                 disabled={busy || changeNote.trim().length < 3}
                                 onClick={() =>
-                                  run(async () => {
+                                  void run(async () => {
                                     await adminReviewChangeRequest(c.id, "REJECTED", changeNote.trim());
                                     setRejectChangeFor(null);
                                     setChangeNote("");
-                                  }, "Изменение отклонено")
+                                  }, copy.changes.rejected)
                                 }
                               >
-                                Подтвердить
+                                {copy.changes.confirmReject}
                               </button>
                             </div>
                           )}
@@ -843,58 +1121,102 @@ export default function AdminPage() {
                     ))}
                   </tbody>
                 </table>
-                {changes.length === 0 && <p className="admin-empty">Нет запросов на изменение.</p>}
+                {changes.length === 0 && (
+                  <div className="ad-empty">
+                    <strong>{copy.changes.emptyTitle}</strong>
+                    {copy.changes.emptyHint}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {section === "activity" && (
+              <div className="ad-table-wrap" style={{ padding: "8px 16px 16px" }}>
+                {activity.length === 0 ? (
+                  <div className="ad-empty">
+                    <strong>{copy.activity.emptyTitle}</strong>
+                    {copy.activity.emptyHint}
+                  </div>
+                ) : (
+                  <div className="ad-activity">
+                    {activity.map((entry) => {
+                      const actorKey = entry.actor.role === "admin" ? "admin" : entry.actor.role;
+                      const actorRole =
+                        copy.activity.actor[actorKey as keyof typeof copy.activity.actor] ?? entry.actor.role;
+                      return (
+                        <div key={entry.id} className="ad-activity-row">
+                          <div className="ad-activity-when">{formatWhen(entry.created_at)}</div>
+                          <div className="ad-activity-body">
+                            <strong>{historyActions[entry.action] ?? entry.action}</strong>
+                            <div className="ad-activity-meta">
+                              <span>
+                                {fill(copy.activity.by, {
+                                  name: entry.actor.name || "—",
+                                  role: actorRole,
+                                })}
+                              </span>
+                              {entry.target_label && (
+                                <span>
+                                  {copy.activity.venue}: {entry.target_label}
+                                </span>
+                              )}
+                              {entry.note && <span>{entry.note}</span>}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {activityCursor && (
+                  <div style={{ marginTop: 12 }}>
+                    <button type="button" className="btn btn--secondary btn--md" disabled={busy} onClick={() => void loadMoreActivity()}>
+                      {copy.activity.loadMore}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
             {section === "crm" && (
-              <div className="admin-crm-panel">
+              <div className="ad-crm-grid">
                 <article>
-                  <h2>Карта синхронизации</h2>
+                  <h3>{copy.crm.mapTitle}</h3>
                   <ul>
-                    <li>
-                      <b>People</b> ← гости / владельцы / staff
-                    </li>
-                    <li>
-                      <b>Companies</b> ← заявки и опубликованные рестораны
-                    </li>
-                    <li>
-                      <b>Reservations</b> ← бронирования
-                    </li>
+                    <li>{copy.crm.people}</li>
+                    <li>{copy.crm.companies}</li>
+                    <li>{copy.crm.reservations}</li>
                   </ul>
-                  <p className="muted">
-                    Админка показывает те же объекты, что уходят в Twenty. Reconcile и webhook держат стороны синхронно.
-                  </p>
+                  <p className="ad-muted">{copy.crm.mapHint}</p>
                 </article>
                 <article>
-                  <h2>Соединение</h2>
-                  <dl className="admin-kv">
+                  <h3>{copy.crm.connection}</h3>
+                  <dl className="ad-kv">
                     <div>
-                      <dt>Синхронизация</dt>
-                      <dd className={crm?.healthy ? "good" : "muted"}>{crmStatusLabel(crm)}</dd>
+                      <dt>{copy.crm.syncLabel}</dt>
+                      <dd className={crm?.healthy ? "ad-good" : undefined}>{copy.crmStatus[health]}</dd>
                     </div>
                     <div>
-                      <dt>Подписанные события Twenty</dt>
-                      <dd>{crm?.last_webhook_at
-                        ? new Date(crm.last_webhook_at).toLocaleString("ru-RU")
-                        : crm?.webhook_configured ? "Ожидаем первое событие" : "Webhook не настроен"}</dd>
+                      <dt>{copy.crm.webhookLabel}</dt>
+                      <dd>
+                        {crm?.last_webhook_at
+                          ? formatWhen(crm.last_webhook_at)
+                          : crm?.webhook_configured
+                            ? copy.crm.webhookWaiting
+                            : copy.crm.webhookOff}
+                      </dd>
                     </div>
                     {crm?.last_success_at && (
                       <div>
-                        <dt>Последний успех</dt>
-                        <dd>{new Date(crm.last_success_at).toLocaleString("ru-RU")}</dd>
+                        <dt>{copy.crm.lastSuccess}</dt>
+                        <dd>{formatWhen(crm.last_success_at)}</dd>
                       </div>
                     )}
                   </dl>
-                  {crm?.last_error && <p className="bad-text">{crm.last_error}</p>}
-                  <div className="admin-crm-actions">
-                    <a
-                      className="btn btn--primary btn--md"
-                      href={crm?.crm_url || "/crm"}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Twenty CRM
+                  {crm?.last_error && <p className="ad-bad">{crm.last_error}</p>}
+                  <div className="ad-card-actions">
+                    <a className="btn btn--primary btn--md" href={crm?.crm_url || "/crm"} target="_blank" rel="noreferrer">
+                      {copy.crm.open}
                     </a>
                     <button
                       type="button"
@@ -902,78 +1224,15 @@ export default function AdminPage() {
                       disabled={busy || !crm?.enabled || crm.running}
                       onClick={() => void reconcile()}
                     >
-                      Синхронизировать
+                      {copy.crm.sync}
                     </button>
                   </div>
                 </article>
               </div>
             )}
-          </main>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const CHANGE_FIELDS: Record<string, string> = {
-  name: "Название",
-  description: "Описание",
-  address: "Адрес",
-  cuisine: "Кухня",
-  venue_type: "Формат",
-  phone: "Телефон",
-  email: "E-mail",
-  website: "Сайт",
-  city: "Город",
-  location: "Точка на карте",
-  price_level: "Цена",
-  average_check: "Средний чек",
-  hours: "Часы работы",
-};
-
-function changeText(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
-  if (Array.isArray(value)) return value.join(", ") || "—";
-  if (typeof value === "object") {
-    const v = value as Record<string, unknown>;
-    if ("lat" in v && "lng" in v) return `${Number(v.lat).toFixed(5)}, ${Number(v.lng).toFixed(5)}`;
-    if ("ru" in v) return String(v.ru || v.en || v.ro || "—");
-    return JSON.stringify(value);
-  }
-  return String(value);
-}
-
-/** What a pending change request would change: fields "current → asked", photos added and taken down (№19, №49). */
-function ChangeDiff({ request }: { request: ProfileChangeRequest }) {
-  const rows = (request.changes ?? []).filter((c) => c.field !== "photos");
-  const added = request.patch?.add_photos ?? [];
-  const removed = request.patch?.remove_photos ?? [];
-  if (!rows.length && !added.length && !removed.length) return <span className="muted">—</span>;
-  return (
-    <div className="admin-diff">
-      {rows.map((row, index) => (
-        <div key={`${row.field}-${index}`}>
-          <b>{CHANGE_FIELDS[row.field] ?? row.field}:</b> <span className="muted">{changeText(row.before)}</span> → {changeText(row.after)}
-        </div>
-      ))}
-      {[
-        { label: "Добавить фото", urls: added },
-        { label: "Убрать фото", urls: removed },
-      ]
-        .filter((group) => group.urls.length)
-        .map((group) => (
-          <div key={group.label}>
-            <b>{group.label}:</b>
-            <div className="admin-diff-photos">
-              {group.urls.map((url) => (
-                <a key={url} href={mediaUrl(url)} target="_blank" rel="noreferrer">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- venue photos from storage */}
-                  <img src={mediaUrl(url)} alt="" loading="lazy" width={64} height={48} style={{ objectFit: "cover", borderRadius: 6 }} />
-                </a>
-              ))}
-            </div>
           </div>
-        ))}
-    </div>
+        </main>
+      </div>
+    </PanelShell>
   );
 }
