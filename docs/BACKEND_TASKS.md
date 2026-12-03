@@ -1129,7 +1129,7 @@
 
 ### `/login` — Вход — PR [#44](https://github.com/MagnumCinema/Seatiko/pull/44)
 
-- **89.** ~~Флаг демо-аккаунтов~~ — **Сделано:** `GET /api/v1/auth/providers` → `demo_login` (`DEMO_LOGIN=auto|true|false`; `auto` — вне production, если в базе есть демо-аккаунты сида). `/login` прячет демо-кнопки, когда `demo_login: false`.
+- **89.** ~~Флаг демо-аккаунтов~~ — **Сделано:** `GET /api/v1/auth/providers` → `demo_login` (`DEMO_LOGIN=auto|true|false`; `auto` — если в базе есть демо-аккаунты сида, в любом `APP_ENV`, в том числе на живом сайте). `/login` прячет демо-кнопки, когда `demo_login: false`.
 - **90.** ~~Лимит попыток входа~~ — **Сделано:** 5 неверных паролей к адресу с одного IP (или 20 со всех) за 15 минут → `429 too_many_attempts`, заголовок `Retry-After` и `retry_after` (секунды) в теле; верный пароль очищает счётчик. Общий лимит по IP (`rate_limited`) тоже отдаёт `retry_after`. `/login` пишет «Попробуйте через N мин.».
 
 ### `/discover` — Подбор ресторана — PR [#45](https://github.com/MagnumCinema/Seatiko/pull/45)

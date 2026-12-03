@@ -108,8 +108,8 @@ export const envSchema = z.object({
   PUBLIC_SITE_URL: z.url().default('http://localhost'),
 
   /**
-   * Demo sign-in buttons on the site (GET /auth/providers → demo_login). auto: outside
-   * production, when the seed's demo accounts exist in the database.
+   * Demo sign-in buttons on the site (GET /auth/providers → demo_login). auto: when the seed's
+   * demo accounts exist in the database, in any APP_ENV (the owner keeps them on the live site).
    */
   DEMO_LOGIN: z.enum(['auto', 'true', 'false']).default('auto'),
   /**

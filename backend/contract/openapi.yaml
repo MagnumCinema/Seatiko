@@ -824,8 +824,8 @@ paths:
                         type: string
                   demo_login:
                     type: boolean
-                    description: Show the demo sign-in buttons. DEMO_LOGIN=true/false, or auto - outside production,
-                      when the seed's demo accounts exist in this database.
+                    description: Show the demo sign-in buttons. DEMO_LOGIN=true/false, or auto - when the seed's demo
+                      accounts exist in this database, in any APP_ENV.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/auth/forgot-password:

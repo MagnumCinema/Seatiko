@@ -294,7 +294,7 @@ describe('admin: role and block (№74)', () => {
 });
 
 describe('auth/providers demo_login', () => {
-  it('auto: only outside production, where the demo accounts exist', async () => {
+  it('auto: wherever the demo accounts exist, production included', async () => {
     const dev = setup();
     expect((await dev.service.providers()).demo_login).toBe(true);
     // Cached for a minute.
@@ -303,7 +303,10 @@ describe('auth/providers demo_login', () => {
     const empty = setup();
     empty.repo.demoAccountsPresent.mockResolvedValue(false);
     expect((await empty.service.providers()).demo_login).toBe(false);
-    expect((await setup({ APP_ENV: 'production' }).service.providers()).demo_login).toBe(false);
+    expect((await setup({ APP_ENV: 'production' }).service.providers()).demo_login).toBe(true);
+    const liveEmpty = setup({ APP_ENV: 'production' });
+    liveEmpty.repo.demoAccountsPresent.mockResolvedValue(false);
+    expect((await liveEmpty.service.providers()).demo_login).toBe(false);
     expect((await setup({ DEMO_LOGIN: 'false' }).service.providers()).demo_login).toBe(false);
     expect((await setup({ DEMO_LOGIN: 'true', APP_ENV: 'production' }).service.providers()).demo_login).toBe(true);
   });

@@ -166,12 +166,12 @@ export class AccountsService {
 
   /**
    * Whether the site shows the demo sign-in buttons: DEMO_LOGIN=true/false, or auto (default):
-   * outside production, when the seed's demo accounts exist in this database. Cached a minute.
+   * shown when the seed's demo accounts exist in this database, whatever APP_ENV is (the owner keeps
+   * them on the live site). Cached a minute.
    */
   private async demoLogin(): Promise<boolean> {
     const setting = this.config.get('DEMO_LOGIN', { infer: true });
     if (setting !== 'auto') return setting === 'true';
-    if (this.config.get('APP_ENV', { infer: true }) === 'production') return false;
     const now = Date.now();
     if (!this.demoCache || now - this.demoCache.at > 60_000) this.demoCache = { at: now, value: await this.repo.demoAccountsPresent(DEMO_EMAILS) };
     return this.demoCache.value;
