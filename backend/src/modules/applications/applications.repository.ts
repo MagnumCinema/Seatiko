@@ -210,6 +210,35 @@ export class ApplicationsRepository {
       .orderBy(desc(applicationActivities.createdAt));
   }
 
+  /** Image URLs of the dishes of these venues (removed with the venue). */
+  async menuImages(db: Db, venueIds: string[]): Promise<string[]> {
+    if (!venueIds.length) return [];
+    const rows = await db.select({ url: menuItems.imageUrl }).from(menuItems).where(inArray(menuItems.venueId, venueIds));
+    return rows.map((r) => r.url).filter(Boolean);
+  }
+
+  /**
+   * What storage under venues/ may keep (BACKEND_TASKS №51): ids of applications and venues, and every
+   * file URL still in use — venue and application photos, pending change-request uploads, dish photos.
+   */
+  async mediaInUse(): Promise<{ ids: Set<string>; urls: Set<string> }> {
+    const [apps, venueRows, changes, dishes] = await Promise.all([
+      this.db.select({ id: applications.id, venueId: applications.venueId, photos: applications.photoUrls }).from(applications),
+      this.db.select({ id: venues.id, photos: venues.photoUrls, image: venues.imageUrl }).from(venues),
+      this.db.select({ patch: profileChangeRequests.patch }).from(profileChangeRequests).where(eq(profileChangeRequests.status, 'PENDING')),
+      this.db.select({ url: menuItems.imageUrl }).from(menuItems),
+    ]);
+    const ids = new Set<string>([...apps.flatMap((a) => [a.id, ...(a.venueId ? [a.venueId] : [])]), ...venueRows.map((v) => v.id)]);
+    const urls = new Set<string>([
+      ...apps.flatMap((a) => a.photos),
+      ...venueRows.flatMap((v) => [...v.photos, v.image]),
+      ...changes.flatMap((c) => c.patch.add_photos ?? []),
+      ...dishes.map((d) => d.url),
+    ]);
+    urls.delete('');
+    return { ids, urls };
+  }
+
   /** Deletes the application and its published venue with everything at it. */
   async remove(tx: Tx, app: ApplicationRow): Promise<void> {
     const venueIds = [app.id, ...(app.venueId ? [app.venueId] : [])];

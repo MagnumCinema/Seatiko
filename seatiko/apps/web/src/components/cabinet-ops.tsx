@@ -8,9 +8,10 @@ import {
   draftToApi,
   layoutOf,
   planSignature,
+  serializeLayout,
   type FloorPlanState,
 } from "@/lib/floor-layout";
-import { readFloorLayout, writeFloorLayout } from "@/lib/floor-layout-store";
+import { dropLocalFloorLayout, readFloorLayout, readLocalFloorLayout, serverHasNoLayout } from "@/lib/floor-layout-store";
 import { normalizeZone } from "@/lib/floor-zones";
 import { useUndoHistory } from "@/lib/use-undo-history";
 import { BookingRulesForm } from "@/components/booking-rules-form";
@@ -19,6 +20,7 @@ import { CabinetMenuPanel } from "@/components/cabinet-menu";
 import { CabinetConfirmDialog } from "@/components/cabinet-confirm-dialog";
 import { getSiteCopy } from "@/lib/site-copy";
 import {
+  downloadVenueQrSheet,
   listVenueQR,
   regenerateVenueQR,
   replaceVenueTables,
@@ -93,7 +95,7 @@ function writeFloorDraft(venueId: string, base: FloorPlanState, plan: FloorPlanS
   }
 }
 
-/** Editor state from the API tables plus the layout kept for this venue (bar, kitchen, entrance, rotation). */
+/** Editor state from the API tables plus the venue's layout (bar, kitchen, entrance, rotation). */
 function planFromTables(tables: Table[], layoutVenueId: string): FloorPlanState {
   const layout = readFloorLayout(layoutVenueId);
   const rotated = new Set(layout.rotated);
@@ -127,13 +129,23 @@ export function CabinetFloorPanel({ venueId }: Props) {
   useAutoHideNotice(notice, clearNotice);
   const dirty = useMemo(() => planSignature(plan.present) !== planSignature(baseline), [plan.present, baseline]);
 
-  /** The layout is stored under the real venue id (an unpublished application has none yet). */
-  const layoutKey = (list: Table[]) => list[0]?.venue_id || venueId;
+  const [printing, setPrinting] = useState(false);
 
   const reload = useCallback(
     async (restoreDraft = false) => {
-      const qr = await listVenueQR(venueId);
-      const next = planFromTables(qr, qr[0]?.venue_id || venueId);
+      let { tables: qr } = await listVenueQR(venueId);
+      const layoutId = qr[0]?.venue_id || venueId;
+      // A layout this browser saved before the server kept layouts moves to the server once.
+      const local = readLocalFloorLayout(layoutId);
+      if (serverHasNoLayout(layoutId) && (Object.keys(local.zones).length > 0 || local.rotated.length > 0) && qr.length > 0) {
+        try {
+          qr = (await replaceVenueTables(venueId, qr.map((t) => ({ number: t.number, seats: t.seats, x: t.x, y: t.y, zone: t.zone })), serializeLayout(local))).tables;
+          dropLocalFloorLayout(layoutId);
+        } catch {
+          // No right to edit the plan (or offline): the local copy still shows here.
+        }
+      }
+      const next = planFromTables(qr, layoutId);
       setTables(qr);
       setBaseline(next);
       resetPlan(next);
@@ -207,9 +219,9 @@ export function CabinetFloorPanel({ venueId }: Props) {
     setSaving(true);
     try {
       await run(async () => {
-        await replaceVenueTables(venueId, state.tables.map(draftToApi));
-        // Bar, kitchen, entrance and rotation are not part of the tables API yet (BACKEND_TASKS №28).
-        if (!writeFloorLayout(layoutKey(tables), layoutOf(state))) return copy.floorEditor.layoutSaveFailed;
+        // Bar, kitchen, entrance and rotation are saved with the tables (BACKEND_TASKS №28).
+        await replaceVenueTables(venueId, state.tables.map(draftToApi), serializeLayout(layoutOf(state)));
+        dropLocalFloorLayout(tables[0]?.venue_id || venueId);
       }, ui.floorSaved);
     } finally {
       setSaving(false);
@@ -302,6 +314,29 @@ export function CabinetFloorPanel({ venueId }: Props) {
                 onClick={() => window.print()}
               >
                 {copy.opsQrPrint}
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--md"
+                disabled={printing}
+                onClick={async () => {
+                  setPrinting(true);
+                  try {
+                    const blob = await downloadVenueQrSheet(venueId, locale);
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `seatiko-qr-${locale}.pdf`;
+                    a.click();
+                    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+                  } catch {
+                    setNotice({ kind: "error", text: ui.opFailed });
+                  } finally {
+                    setPrinting(false);
+                  }
+                }}
+              >
+                PDF
               </button>
               <button
                 type="button"

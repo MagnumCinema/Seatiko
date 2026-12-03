@@ -1,4 +1,5 @@
-export type BusyRange = { starts_at: string; ends_at: string };
+/** ends_at null: seated guests whose leaving time is unknown — busy for one visit from now. */
+export type BusyRange = { starts_at: string; ends_at: string | null };
 
 export type BookingSlot = {
   /** Local start time as a Date; send `start.toISOString()` to the API. */
@@ -83,7 +84,10 @@ export function buildBookingSlots({
   const base = startOfLocalDay(day);
   const earliest = now.getTime() + MIN_LEAD_MIN * 60_000;
   const ranges = busy
-    .map((range) => [new Date(range.starts_at).getTime(), new Date(range.ends_at).getTime()])
+    .map((range) => [
+      new Date(range.starts_at).getTime(),
+      range.ends_at === null ? now.getTime() + durationMin * 60_000 : new Date(range.ends_at).getTime(),
+    ])
     .filter(([s, e]) => Number.isFinite(s) && Number.isFinite(e));
 
   const slots: BookingSlot[] = [];

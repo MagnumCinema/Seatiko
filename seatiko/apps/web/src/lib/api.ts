@@ -1,4 +1,5 @@
 import { AUTH_CHANGE_EVENT, PROFILE_CHANGE_EVENT } from "@/lib/header-auth";
+import { rememberFloorLayout } from "@/lib/floor-layout-cache";
 
 // Empty string → same origin through nginx (:80) → /api/v1/...
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
@@ -168,7 +169,28 @@ export type Table = {
   y: number;
   zone?: string;
   qr_token?: string;
+  /** Turned 90° on the floor plan (BACKEND_TASKS №28). */
+  rotation?: 0 | 90;
+  /** OCCUPIED: when the guests should leave (BACKEND_TASKS №62); null when that cannot be told. */
+  estimated_free_at?: string | null;
 };
+
+/** Bar, kitchen, entrance per zone and turned tables, as the server keeps them (parse with parseLayout). */
+export type ApiFloorLayout = {
+  v: 1;
+  zones: Record<string, unknown>;
+  rot?: Record<string, 90>;
+};
+
+/** A venue's tables with its floor layout (null = none saved yet). */
+export type VenueFloor = { tables: Table[]; floor_layout: ApiFloorLayout | null };
+
+function keepFloor(venueId: string, floor: Partial<VenueFloor>): VenueFloor {
+  const tables = floor.tables ?? [];
+  const out = { tables, floor_layout: floor.floor_layout ?? null };
+  rememberFloorLayout([venueId, tables[0]?.venue_id], out.floor_layout);
+  return out;
+}
 
 export type User = {
   id: string;
@@ -717,11 +739,13 @@ export async function fetchVenuePlaces(id: string): Promise<VenuePlaces> {
 }
 
 export async function fetchTables(venueId: string): Promise<Table[]> {
-  const data = await apiFetch<{ tables: Table[] }>(
-    `/api/v1/venues/${venueId}/tables`,
-    { auth: false },
-  );
-  return data.tables ?? [];
+  return (await fetchVenueFloor(venueId)).tables;
+}
+
+/** Public tables with the floor layout; the layout is remembered for the floor plan. */
+export async function fetchVenueFloor(venueId: string): Promise<VenueFloor> {
+  const data = await apiFetch<Partial<VenueFloor>>(`/api/v1/venues/${venueId}/tables`, { auth: false });
+  return keepFloor(venueId, data);
 }
 
 export type VenueScheduleSlot = {
@@ -729,8 +753,10 @@ export type VenueScheduleSlot = {
   table_id: string;
   table_number: number;
   starts_at: string;
-  ends_at: string;
+  /** null: guests are seated and when they leave cannot be told (BACKEND_TASKS №62). */
+  ends_at: string | null;
   kind: "RESERVATION" | "OCCUPIED" | string;
+  estimated_free_at?: string | null;
 };
 
 export async function fetchVenueSchedule(
@@ -1582,15 +1608,17 @@ export type WorkShift = {
   updated_at: string;
 };
 
+/** Saves the plan; `layout` (bar, kitchen, entrance, rotation) is saved with it, omitted = kept. */
 export async function replaceVenueTables(
   venueId: string,
   tables: { number: number; seats: number; x: number; y: number; zone?: string }[],
-): Promise<Table[]> {
-  const data = await apiFetch<{ tables: Table[] }>(
+  layout?: ApiFloorLayout,
+): Promise<VenueFloor> {
+  const data = await apiFetch<Partial<VenueFloor>>(
     `/api/v1/restaurant/venues/${venueId}/tables`,
-    { method: "PUT", body: { tables } },
+    { method: "PUT", body: layout ? { tables, layout } : { tables } },
   );
-  return data.tables ?? [];
+  return keepFloor(venueId, data);
 }
 
 export async function listOwnerMenu(venueId: string): Promise<MenuItem[]> {
@@ -1725,19 +1753,30 @@ export async function uploadOwnerMenuPhoto(venueId: string, itemId: string, file
   return ((await res.json()) as { item: MenuItem }).item;
 }
 
-export async function listVenueQR(venueId: string): Promise<Table[]> {
-  const data = await apiFetch<{ tables: Table[] }>(
-    `/api/v1/restaurant/venues/${venueId}/qr`,
-  );
-  return data.tables ?? [];
+/** The owner's tables with QR tokens and the floor layout (an unpublished application's draft plan too). */
+export async function listVenueQR(venueId: string): Promise<VenueFloor> {
+  const data = await apiFetch<Partial<VenueFloor>>(`/api/v1/restaurant/venues/${venueId}/qr`);
+  return keepFloor(venueId, data);
 }
 
-export async function regenerateVenueQR(venueId: string): Promise<Table[]> {
-  const data = await apiFetch<{ tables: Table[] }>(
-    `/api/v1/restaurant/venues/${venueId}/qr/regenerate`,
-    { method: "POST", body: {} },
-  );
-  return data.tables ?? [];
+export async function regenerateVenueQR(venueId: string): Promise<VenueFloor> {
+  const data = await apiFetch<Partial<VenueFloor>>(`/api/v1/restaurant/venues/${venueId}/qr/regenerate`, {
+    method: "POST",
+    body: {},
+  });
+  return keepFloor(venueId, data);
+}
+
+/** The QR codes to print as an A4 PDF, with the floor plan first (BACKEND_TASKS №27). */
+export async function downloadVenueQrSheet(venueId: string, lang: string): Promise<Blob> {
+  const url = new URL(`${API_URL}/api/v1/restaurant/venues/${venueId}/qr/print`, window.location.origin);
+  url.searchParams.set("format", "pdf");
+  url.searchParams.set("plan", "1");
+  url.searchParams.set("lang", ["ru", "en", "ro"].includes(lang) ? lang : "ru");
+  const token = getToken();
+  const res = await fetch(url.toString(), { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+  if (!res.ok) throw new ApiError(res.status, `http_${res.status}`);
+  return res.blob();
 }
 
 export async function updateBookingRules(
@@ -1896,8 +1935,13 @@ export type VenueRole = {
   is_system: boolean;
   /** Stored for phase 2 (venue-scoped access); not shown or enforced yet. */
   permissions: string[];
+  /** Fewest people of this role on shift, by weekday and hours (BACKEND_TASKS №31). */
+  min_staffing?: StaffingRule[];
   created_at: string;
 };
+
+/** days: 1 = Monday … 7 = Sunday; from / to "HH:MM" both or neither (all day). */
+export type StaffingRule = { id?: string; days: number[]; from?: string; to?: string; min: number };
 
 export type VenueRolesResponse = {
   venue_type: string;
@@ -1911,6 +1955,7 @@ export type VenueRoleInput = {
   color?: string;
   in_schedule?: boolean;
   position?: number;
+  min_staffing?: StaffingRule[];
 };
 
 export async function listVenueRoles(venueId: string): Promise<VenueRolesResponse> {

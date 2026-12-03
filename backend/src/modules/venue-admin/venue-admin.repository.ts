@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, gt, gte, inArray, lt, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { type ApplicationBookingRules, applications, orders, reservations, tables, users, venues, waiterCalls } from '../../database/schema/index.js';
+import { type ApplicationBookingRules, type DraftFloorTable, type FloorLayout, applications, orders, reservations, tables, users, venues, waiterCalls } from '../../database/schema/index.js';
 
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 export type TableRow = typeof tables.$inferSelect;
@@ -38,6 +38,26 @@ export class VenueAdminRepository {
   async application(id: string): Promise<typeof applications.$inferSelect | undefined> {
     const [row] = await this.db.select().from(applications).where(eq(applications.id, id));
     return row;
+  }
+
+  /** The application row locked for an update of its draft floor plan. */
+  async lockApplication(tx: Tx, id: string): Promise<typeof applications.$inferSelect | undefined> {
+    const [row] = await tx.select().from(applications).where(eq(applications.id, id)).for('update');
+    return row;
+  }
+
+  async setApplicationFloor(tx: Tx, id: string, floor: { floorTables: DraftFloorTable[]; floorLayout: FloorLayout | null }, at: string): Promise<void> {
+    await tx.update(applications).set({ ...floor, updatedAt: at }).where(eq(applications.id, id));
+  }
+
+  /** The venue row locked while its floor plan is replaced (tables and layout in one go). */
+  async lockVenue(tx: Tx, id: string): Promise<VenueRow | undefined> {
+    const [row] = await tx.select().from(venues).where(eq(venues.id, id)).for('update');
+    return row;
+  }
+
+  async setFloorLayout(tx: Tx, id: string, floorLayout: FloorLayout | null): Promise<void> {
+    await tx.update(venues).set({ floorLayout }).where(eq(venues.id, id));
   }
 
   async setApplicationRules(id: string, rules: ApplicationBookingRules, at: string): Promise<void> {

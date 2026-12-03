@@ -501,6 +501,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Table'
+                  floor_layout:
+                    allOf:
+                      - $ref: '#/components/schemas/FloorLayout'
+                    nullable: true
+                    description: Bar, kitchen, entrance and table rotation (BACKEND_TASKS №28); null = the default placement.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/venues/{id}/availability/days:
@@ -3946,6 +3951,83 @@ paths:
                     $ref: '#/components/schemas/VenueApplication'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/applications/{id}/photos/order:
+    patch:
+      operationId: ReorderApplicationPhotos
+      summary: Reorder Application Photos
+      description: >-
+        BACKEND_TASKS №25: every current photo exactly once (else 400 invalid_photos). Applies at once in any status,
+        to the live venue too (the photos were moderated already). Journal: PHOTOS_REORDERED.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [photos]
+              properties:
+                photos:
+                  type: array
+                  maxItems: 8
+                  items: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  application:
+                    $ref: '#/components/schemas/VenueApplication'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/applications/{id}/cover:
+    patch:
+      operationId: SetApplicationCover
+      summary: Set Application Cover
+      description: BACKEND_TASKS №25 — one of the venue's photos, shown first (venue image_url); 400 invalid_photos otherwise. Journal COVER_CHANGED.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  application:
+                    $ref: '#/components/schemas/VenueApplication'
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/restaurant/applications/{id}/submit:
     post:
       operationId: SubmitRestaurantApplication
@@ -4213,8 +4295,15 @@ paths:
               properties:
                 tables:
                   type: array
+                  maxItems: 300
+                  description: >-
+                    Table numbers are unique (400 duplicate_table_number). For an unpublished application (its id as
+                    venueId) the plan is kept in the application and becomes the venue's tables on publication, ids and
+                    QR tokens included.
                   items:
                     $ref: '#/components/schemas/TableLayoutInput'
+                layout:
+                  $ref: '#/components/schemas/FloorLayout'
       responses:
         '200':
           description: OK
@@ -4227,6 +4316,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Table'
+                  floor_layout:
+                    allOf:
+                      - $ref: '#/components/schemas/FloorLayout'
+                    nullable: true
+                    description: Bar, kitchen, entrance and table rotation (BACKEND_TASKS №28); null = the default placement.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/menu:
@@ -4597,6 +4691,58 @@ paths:
                   item: { $ref: '#/components/schemas/MenuItemOwner' }
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/qr/print:
+    get:
+      operationId: PrintVenueQR
+      summary: Print Table QR Codes
+      description: >-
+        BACKEND_TASKS №27: the tables' QR codes on A4, six cards per page (venue, table number, zone, seats, a hint),
+        with the floor plan (tables, bar, kitchen, entrance) first when plan=1. PDF (DejaVu Sans, vector codes) or an
+        HTML page to print. Works for an application before publication too: its codes name the application and open
+        the venue once it is published. Same access as GET qr (venue.floor_edit or floor.tables).
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pdf, html]
+            default: pdf
+        - name: lang
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ru, en, ro]
+            default: ru
+        - name: plan
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['0', '1', 'true', 'false']
+      responses:
+        '200':
+          description: The sheet (attachment for PDF, inline for HTML).
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/html:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/qr/regenerate:
     post:
       operationId: RegenerateVenueQR
@@ -4623,6 +4769,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Table'
+                  floor_layout:
+                    allOf:
+                      - $ref: '#/components/schemas/FloorLayout'
+                    nullable: true
+                    description: Bar, kitchen, entrance and table rotation (BACKEND_TASKS №28); null = the default placement.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/qr:
@@ -4651,6 +4802,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Table'
+                  floor_layout:
+                    allOf:
+                      - $ref: '#/components/schemas/FloorLayout'
+                    nullable: true
+                    description: Bar, kitchen, entrance and table rotation (BACKEND_TASKS №28); null = the default placement.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/booking-rules:
@@ -5147,6 +5303,14 @@ paths:
                   type: array
                   items:
                     type: string
+                min_staffing:
+                  type: array
+                  maxItems: 6
+                  description: >-
+                    BACKEND_TASKS №31; 400 invalid_min_staffing. On PATCH, a body with only min_staffing needs
+                    venue.roles_manage or venue.shifts_manage.
+                  items:
+                    $ref: '#/components/schemas/StaffingRule'
       responses:
         '201':
           description: OK
@@ -5238,6 +5402,14 @@ paths:
                   type: array
                   items:
                     type: string
+                min_staffing:
+                  type: array
+                  maxItems: 6
+                  description: >-
+                    BACKEND_TASKS №31; 400 invalid_min_staffing. On PATCH, a body with only min_staffing needs
+                    venue.roles_manage or venue.shifts_manage.
+                  items:
+                    $ref: '#/components/schemas/StaffingRule'
       responses:
         '200':
           description: OK
@@ -5610,6 +5782,201 @@ paths:
                     type: integer
                   skipped_count:
                     type: integer
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/shift-patterns:
+    get:
+      operationId: ListShiftPatterns
+      summary: List Shift Series
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  patterns:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ShiftPattern'
+        default:
+          $ref: '#/components/responses/APIError'
+    post:
+      operationId: CreateShiftPattern
+      summary: Create Shift Series
+      description: >-
+        BACKEND_TASKS №32: 2/2, 3/3 or any on/off cycle (kind=cycle, on_days, off_days, each person's phase) or weekdays
+        (kind=weekdays, 1 = Monday), from start_date to end_date (at most 92 days). Every shift is checked like a single one
+        (overlap, short rest, day over); those that do not fit are in `skipped`, 409 when none fit. 400: invalid_kind,
+        invalid_cycle, invalid_weekdays, invalid_date, invalid_range, invalid_time, invalid_phase, no_staff, unknown_staff.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, start_date, end_date, start_time, end_time, staff]
+              properties:
+                kind: { type: string, enum: [cycle, weekdays] }
+                on_days: { type: integer, minimum: 1, maximum: 14 }
+                off_days: { type: integer, minimum: 1, maximum: 14 }
+                weekdays:
+                  type: array
+                  items: { type: integer, minimum: 1, maximum: 7 }
+                start_date: { type: string, format: date }
+                end_date: { type: string, format: date }
+                start_time: { type: string }
+                end_time: { type: string }
+                staff:
+                  type: array
+                  maxItems: 30
+                  items:
+                    type: object
+                    required: [staff_id]
+                    properties:
+                      staff_id: { type: string }
+                      phase: { type: integer, minimum: 0 }
+                note: { type: string }
+                allow_short_rest: { type: boolean }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pattern:
+                    $ref: '#/components/schemas/ShiftPattern'
+                  shifts:
+                    type: array
+                    items: { type: object }
+                  created_count: { type: integer }
+                  skipped:
+                    type: array
+                    items: { type: object }
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/shift-patterns/{patternId}:
+    patch:
+      operationId: UpdateShiftPattern
+      summary: Change A Shift Series From A Day
+      description: >-
+        From from_date (today at the earliest): hours, people (with phase), end, note. Shifts that stay the same keep their
+        status; changed and dropped ones are replaced. Days before from_date stay as they are.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: patternId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                from_date: { type: string, format: date }
+                end_date: { type: string, format: date }
+                start_time: { type: string }
+                end_time: { type: string }
+                staff:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      staff_id: { type: string }
+                      phase: { type: integer }
+                note: { type: string }
+                allow_short_rest: { type: boolean }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pattern:
+                    $ref: '#/components/schemas/ShiftPattern'
+                  shifts:
+                    type: array
+                    items: { type: object }
+                  kept_count: { type: integer }
+                  deleted_count: { type: integer }
+                  created_count: { type: integer }
+                  skipped:
+                    type: array
+                    items: { type: object }
+        default:
+          $ref: '#/components/responses/APIError'
+    delete:
+      operationId: DeleteShiftPattern
+      summary: Delete A Shift Series From A Day
+      description: Shifts from ?from= (default and earliest today) go; from the series' first day the series too, else it ends the day before.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: patternId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  deleted_count: { type: integer }
+                  pattern_deleted: { type: boolean }
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/shifts/{shiftId}/swap:
@@ -6745,6 +7112,44 @@ paths:
                     type: string
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/admin/maintenance/orphan-media:
+    post:
+      operationId: CleanupOrphanMedia
+      summary: Clean Up Orphan Media
+      description: >-
+        BACKEND_TASKS №51: files under venues/<id>/ whose application or venue is gone, and uploads nothing uses (older
+        than a day). Lists them by default; ?dry_run=false deletes.
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: dry_run
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dry_run: { type: boolean }
+                  deleted: { type: integer }
+                  bytes: { type: integer }
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string }
+                        size: { type: integer }
+        default:
+          $ref: '#/components/responses/APIError'
 components:
   securitySchemes:
     BearerAuth:
@@ -7266,6 +7671,14 @@ components:
           type: integer
         hours_text:
           type: string
+        opening_hours:
+          $ref: '#/components/schemas/OpeningHours'
+        event_phone:
+          type: string
+          description: Banquet phone (BACKEND_TASKS №62); '' clears it.
+        event_telegram:
+          type: string
+          description: Banquet Telegram login; "@login" and t.me links are stored as the bare login.
         add_photos:
           type: array
           maxItems: 8
@@ -8128,6 +8541,11 @@ components:
             create, change, assign or remove only roles whose permissions they have themselves.
           items:
             $ref: '#/components/schemas/VenuePermission'
+        min_staffing:
+          type: array
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/StaffingRule'
         created_at:
           type: string
           format: date-time
@@ -8182,6 +8600,133 @@ components:
           type: string
         qr_token:
           type: string
+          description: Owner views only.
+        rotation:
+          type: integer
+          enum: [0, 90]
+          description: How the table is turned on the plan (BACKEND_TASKS №28).
+        estimated_free_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            OCCUPIED tables in GET /venues/{id}/tables (BACKEND_TASKS №62): occupied_since + visit, cut at the
+            table's next booking; null when it cannot be told (no seating time, guests stayed longer, session over 12 h).
+    FloorLayout:
+      type: object
+      description: >-
+        Bar, kitchen and entrance per zone and the tables turned by 90° (BACKEND_TASKS №28), in the web editor's format.
+        Numbers are fractions 0..1 of the 16:10 hall; a zone without an entry uses the default placement, null = no bar / kitchen.
+      required: [v, zones]
+      properties:
+        v:
+          type: integer
+          enum: [1]
+        zones:
+          type: object
+          maxProperties: 12
+          additionalProperties:
+            type: object
+            required: [bar, kitchen, entrance]
+            properties:
+              bar:
+                $ref: '#/components/schemas/FloorRect'
+              kitchen:
+                $ref: '#/components/schemas/FloorRect'
+              entrance:
+                type: object
+                required: [side, at]
+                properties:
+                  side:
+                    type: string
+                    enum: [top, right, bottom, left]
+                  at:
+                    type: number
+                    minimum: 0
+                    maximum: 1
+        rot:
+          type: object
+          description: Table numbers turned by 90°; rotation of tables that do not exist is dropped.
+          additionalProperties:
+            type: integer
+            enum: [90]
+    FloorRect:
+      type: object
+      nullable: true
+      required: [x, y, w, h]
+      properties:
+        x: { type: number, minimum: 0, maximum: 1 }
+        y: { type: number, minimum: 0, maximum: 1 }
+        w: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        h: { type: number, exclusiveMinimum: 0, maximum: 1 }
+    OpeningHours:
+      type: object
+      description: >-
+        Opening hours by weekday (BACKEND_TASKS №32): `week` has 7 days, Monday first, null = closed; close ≤ open runs
+        past midnight, equal = round the clock. `exceptions` override single dates. hours_text is built from it.
+      required: [week]
+      properties:
+        week:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items:
+            type: object
+            nullable: true
+            required: [open, close]
+            properties:
+              open: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$' }
+              close: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$' }
+        exceptions:
+          type: array
+          maxItems: 60
+          items:
+            type: object
+            required: [date, closed]
+            properties:
+              date: { type: string, format: date }
+              closed: { type: boolean }
+              open: { type: string }
+              close: { type: string }
+              note: { type: string, maxLength: 80 }
+    StaffingRule:
+      type: object
+      description: '"On these weekdays (1 = Monday … 7 = Sunday), all day or from–to, at least min people" (BACKEND_TASKS №31).'
+      required: [days, min]
+      properties:
+        id: { type: string, maxLength: 40 }
+        days:
+          type: array
+          items: { type: integer, minimum: 1, maximum: 7 }
+        from: { type: string, description: 'HH:MM; with `to`, or neither (all day)' }
+        to: { type: string, description: 'HH:MM; before `from` = past midnight' }
+        min: { type: integer, minimum: 1, maximum: 20 }
+    ShiftPattern:
+      type: object
+      description: A shift series (BACKEND_TASKS №32); its shifts are ordinary shifts with pattern_id.
+      properties:
+        id: { type: string }
+        venue_id: { type: string }
+        kind: { type: string, enum: [cycle, weekdays] }
+        on_days: { type: integer, description: 'cycle: days on (2/2 → 2)' }
+        off_days: { type: integer, description: 'cycle: days off' }
+        weekdays:
+          type: array
+          items: { type: integer, minimum: 1, maximum: 7 }
+        start_date: { type: string, format: date, description: The first day of the cycle. }
+        end_date: { type: string, format: date }
+        start_time: { type: string }
+        end_time: { type: string }
+        staff:
+          type: array
+          items:
+            type: object
+            properties:
+              staff_id: { type: string }
+              phase: { type: integer, description: 'The cycle day the person''s turn starts on (2/2: 0 or 2).' }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     TableLayoutInput:
       type: object
       properties:
@@ -8396,6 +8941,14 @@ components:
         hours_text:
           type: string
           description: Opening hours line in venue local time, e.g. "Пн–Вс 10:00–22:00".
+        opening_hours:
+          $ref: '#/components/schemas/OpeningHours'
+        event_phone:
+          type: string
+          description: Banquet phone (BACKEND_TASKS №62); left out when not given.
+        event_telegram:
+          type: string
+          description: Banquet Telegram login without '@'; left out when not given.
     VenueAnalytics:
       type: object
       properties:
@@ -8452,9 +9005,19 @@ components:
           type: integer
         photo_urls:
           type: array
+          description: In the owner's order (BACKEND_TASKS №25).
           items:
             type: string
+        cover_url:
+          type: string
+          description: The photo shown first (the chosen cover, else the first photo).
         hours_text:
+          type: string
+        opening_hours:
+          $ref: '#/components/schemas/OpeningHours'
+        event_phone:
+          type: string
+        event_telegram:
           type: string
         reject_reason:
           type: string
@@ -8679,8 +9242,15 @@ components:
         ends_at:
           type: string
           format: date-time
+          nullable: true
+          description: null for an OCCUPIED slot whose end cannot be told (BACKEND_TASKS №62).
         kind:
           type: string
+        estimated_free_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: OCCUPIED slots only, as Table.estimated_free_at.
     WaiterCall:
       type: object
       properties:

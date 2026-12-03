@@ -17,7 +17,7 @@ import { useDialogFocus } from "@/lib/use-dialog-focus";
 import { SelectMenu } from "@/components/ui/select-menu";
 import { StaffingRulesEditor, staffingSummary } from "@/components/staffing-rules-editor";
 import type { StaffingRule } from "@/lib/shift-schedule";
-import { readStaffing, STAFFING_EVENT, writeRoleStaffing } from "@/lib/staffing-store";
+import { dropLocalStaffing, readLocalStaffing, readStaffing, rememberRoleStaffing, STAFFING_EVENT } from "@/lib/staffing-store";
 import {
   deleteState,
   nextRoleColor,
@@ -69,7 +69,7 @@ export function CabinetRolesCard({ venueId, roles, staff, venueType, suggested, 
   const [reassignTo, setReassignTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-  // Minimum staffing per role: kept in this browser until the API stores it (BACKEND_TASKS №31).
+  // Minimum staffing per role, stored with the role (BACKEND_TASKS №31).
   const [minRules, setMinRules] = useState<StaffingRule[]>([]);
   const [staffing, setStaffing] = useState<Record<string, StaffingRule[]>>({});
   useEffect(() => {
@@ -78,6 +78,27 @@ export function CabinetRolesCard({ venueId, roles, staff, venueType, suggested, 
     window.addEventListener(STAFFING_EVENT, sync);
     return () => window.removeEventListener(STAFFING_EVENT, sync);
   }, [venueId]);
+  useEffect(() => {
+    if (roles.length) rememberRoleStaffing(venueId, roles);
+  }, [venueId, roles]);
+
+  // Rules this browser kept before the server did move to their roles once.
+  const migrated = useRef("");
+  useEffect(() => {
+    if (!roles.length || migrated.current === venueId) return;
+    migrated.current = venueId;
+    const local = readLocalStaffing(venueId);
+    const moves = roles.filter((r) => local[r.key]?.length && !r.min_staffing?.length);
+    if (!Object.keys(local).length) return;
+    void Promise.all(moves.map((r) => updateVenueRole(venueId, r.id, { min_staffing: local[r.key] })))
+      .then(async () => {
+        dropLocalStaffing(venueId);
+        if (moves.length) await onChanged();
+      })
+      .catch(() => {
+        // No right to manage roles (or offline): the browser copy stays for now.
+      });
+  }, [venueId, roles, onChanged]);
 
   const editorRef = useRef<HTMLElement>(null);
   const deleteRef = useRef<HTMLElement>(null);
@@ -116,11 +137,6 @@ export function CabinetRolesCard({ venueId, roles, staff, venueType, suggested, 
     setMinRules(readStaffing(venueId)[role.key] ?? []);
   }
 
-  /** Saves the dialog's minimums for a role key; says so when the browser keeps nothing. */
-  function saveMinimums(key: string) {
-    if (!writeRoleStaffing(venueId, key, minRules)) setMessage({ kind: "error", text: site.cabinet.shiftPlan.minSaveFailed });
-  }
-
   async function run(action: () => Promise<unknown>, ok: string) {
     setBusy(true);
     setMessage(null);
@@ -142,22 +158,18 @@ export function CabinetRolesCard({ venueId, roles, staff, venueType, suggested, 
     if (!editor || nameBlocking) return;
     const trimmed = name.trim().replace(/\s+/g, " ");
     if (editor.mode === "create") {
-      let key = "";
-      const ok = await run(async () => {
-        key = (await createVenueRole(venueId, { name: trimmed, color, in_schedule: inSchedule })).key;
-      }, copy.created);
-      if (ok) {
-        if (key && minRules.length) saveMinimums(key);
-        setEditor(null);
-      }
+      const ok = await run(
+        () => createVenueRole(venueId, { name: trimmed, color, in_schedule: inSchedule, ...(minRules.length ? { min_staffing: minRules } : {}) }),
+        copy.created,
+      );
+      if (ok) setEditor(null);
       return;
     }
     const role = editor.role;
     // Keep a preset role on its translated name unless the owner typed another one.
     const presetName = presetNames[role.key];
     const nextName = role.is_system && presetName && (trimmed === presetName || !trimmed) ? "" : trimmed;
-    if (await run(() => updateVenueRole(venueId, role.id, { name: nextName, color, in_schedule: inSchedule }), copy.saved)) {
-      saveMinimums(role.key);
+    if (await run(() => updateVenueRole(venueId, role.id, { name: nextName, color, in_schedule: inSchedule, min_staffing: minRules }), copy.saved)) {
       setEditor(null);
     }
   }
@@ -454,7 +466,6 @@ export function CabinetRolesCard({ venueId, roles, staff, venueType, suggested, 
                         copy.deleted,
                       ).then((ok) => {
                         if (!ok) return;
-                        writeRoleStaffing(venueId, target.key, []);
                         setDeleting(null);
                       });
                     }}

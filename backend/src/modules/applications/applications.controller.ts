@@ -38,6 +38,19 @@ const patchBody = z.object({
   price_level: z.number().int().optional(),
   average_check: z.number().int().optional(),
   hours_text: z.string().optional(),
+  /** BACKEND_TASKS №32: hours by weekday (Monday first, null = closed) and dated exceptions; hours_text follows. */
+  opening_hours: z
+    .object({
+      week: z.array(z.object({ open: z.string(), close: z.string() }).nullable()).length(7),
+      exceptions: z
+        .array(z.object({ date: z.string(), closed: z.boolean().default(false), open: z.string().optional(), close: z.string().optional(), note: z.string().max(80).optional() }))
+        .max(60)
+        .default([]),
+    })
+    .optional(),
+  /** BACKEND_TASKS №62: banquet phone and Telegram login ('' clears). */
+  event_phone: z.string().max(32).optional(),
+  event_telegram: z.string().max(64).optional(),
 });
 /** A change request: profile fields, plus photos to add (uploaded with change-photos) and to take down (№49). */
 const changeBody = patchBody.extend({
@@ -45,6 +58,7 @@ const changeBody = patchBody.extend({
   remove_photos: z.array(z.string().min(1)).max(8).optional(),
 });
 const photoBody = z.object({ url: z.string().min(1) });
+const photoOrderBody = z.object({ photos: z.array(z.string().min(1)).min(1).max(8) });
 const reviewBody = z.object({ status: z.string().min(1), reject_reason: z.string().optional() });
 const changeReviewBody = z.object({ status: z.string().min(1), note: z.string().optional() });
 
@@ -98,6 +112,18 @@ export class ApplicationsController {
   @Delete('applications/:id/photos')
   async removePhoto(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: photoBody }) body: z.infer<typeof photoBody>) {
     return { application: await this.apps.removePhoto(user.id, id, body.url) };
+  }
+
+  /** New order of the photos (all of them, each once); applies at once, to the live venue too (BACKEND_TASKS №25). */
+  @Patch('applications/:id/photos/order')
+  async reorderPhotos(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: photoOrderBody }) body: z.infer<typeof photoOrderBody>) {
+    return { application: await this.apps.reorderPhotos(user.id, id, body.photos) };
+  }
+
+  /** The cover: one of the venue's photos, shown first (BACKEND_TASKS №25). */
+  @Patch('applications/:id/cover')
+  async setCover(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: photoBody }) body: z.infer<typeof photoBody>) {
+    return { application: await this.apps.setCover(user.id, id, body.url) };
   }
 
   @Post('applications/:id/submit')
@@ -229,6 +255,13 @@ export class AdminApplicationsController {
   @Patch('change-requests/:id/assignee')
   async assignChange(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: assignBody }) body: z.infer<typeof assignBody>) {
     return { change_request: await this.apps.assignChange(user.id, id, body.assignee_user_id) };
+  }
+
+  /** Storage clean-up (BACKEND_TASKS №51): ?dry_run=false deletes; by default only lists what would go. */
+  @Post('maintenance/orphan-media')
+  @HttpCode(200)
+  cleanupOrphanMedia(@Query('dry_run') dryRun?: string) {
+    return this.apps.cleanupOrphanMedia(dryRun !== 'false');
   }
 
   @Post('change-requests/:id/review')

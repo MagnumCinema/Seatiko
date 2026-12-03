@@ -2,6 +2,7 @@
 // (seatiko/apps/web/src/lib/venue-hours.ts and booking-slots.ts): what the booking window
 // offers on a date is what the API accepts, so keep the two in step.
 import { venueLocalParts } from '../../../core/time/time.js';
+import type { DayHours as SpecDay, OpeningHoursSpec } from '../../../database/schema/catalog.js';
 
 /** Minutes from the local midnight of the day; a close after midnight goes past 24:00 (1440). */
 export type OpeningHours = { openMin: number; closeMin: number };
@@ -198,4 +199,100 @@ export function localDayNumber(local: { year: number; month: number; day: number
 /** The venue-local hours of the day an instant falls on. */
 export function hoursOnDayOf(text: string | null | undefined, instant: Date): OpeningHours | null {
   return hoursOnWeekday(text, weekdayOf(venueLocalParts(instant)));
+}
+
+// —— Structured hours (BACKEND_TASKS №32): by weekday with exceptions by date ——
+
+/** Where a venue's hours come from: `opening_hours` when set, else its `hours_text` line. */
+export type HoursSource = { hoursText: string; openingHours?: OpeningHoursSpec | null };
+
+const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const ISO_DATE = /^(\d{4})-(\d\d)-(\d\d)$/;
+/** At most this many dated exceptions (holidays, short days) are kept. */
+export const MAX_HOURS_EXCEPTIONS = 60;
+
+const clockMin = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+function validIsoDate(raw: string): boolean {
+  const m = ISO_DATE.exec(raw);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+/**
+ * Why structured hours are refused, or null: seven days (Monday first), times 00:00–23:59, at least one
+ * working day; exceptions on real, distinct dates, either closed or with valid times.
+ */
+export function openingHoursProblem(spec: OpeningHoursSpec): 'invalid_hours' | 'no_working_day' | null {
+  if (!Array.isArray(spec.week) || spec.week.length !== DAY_COUNT) return 'invalid_hours';
+  if (spec.week.some((d) => d !== null && (!HHMM.test(d.open) || !HHMM.test(d.close)))) return 'invalid_hours';
+  if (!spec.week.some((d) => d !== null)) return 'no_working_day';
+  const exceptions = spec.exceptions ?? [];
+  if (exceptions.length > MAX_HOURS_EXCEPTIONS) return 'invalid_hours';
+  if (new Set(exceptions.map((e) => e.date)).size !== exceptions.length) return 'invalid_hours';
+  for (const e of exceptions) {
+    if (!validIsoDate(e.date) || (e.note ?? '').length > 80) return 'invalid_hours';
+    if (!e.closed && (!e.open || !e.close || !HHMM.test(e.open) || !HHMM.test(e.close))) return 'invalid_hours';
+  }
+  return null;
+}
+
+/** Exceptions sorted by date, closed ones without times, notes trimmed (empty dropped). */
+export function normalizeOpeningHours(spec: OpeningHoursSpec): OpeningHoursSpec {
+  return {
+    week: spec.week.map((d) => (d ? { open: d.open, close: d.close } : null)),
+    exceptions: [...(spec.exceptions ?? [])]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((e) => ({ date: e.date, closed: Boolean(e.closed), ...(e.closed ? {} : { open: e.open, close: e.close }), ...(e.note?.trim() ? { note: e.note.trim() } : {}) })),
+  };
+}
+
+const RU_DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+
+/**
+ * The `hours_text` line for older clients, in the cabinet's format: "Пн выходной, Вт–Чт 10:00–23:00,
+ * Пт 10:00–01:00, Сб–Вс 10:00–23:00"; neighbouring days with the same hours are joined, a day round the
+ * clock reads 00:00–24:00 and every day round the clock "круглосуточно".
+ */
+export function hoursTextOf(spec: OpeningHoursSpec): string {
+  const label = (d: SpecDay | null) => (d === null ? 'выходной' : d.open === d.close ? '00:00–24:00' : `${d.open}–${d.close}`);
+  if (spec.week.every((d) => d !== null && d.open === d.close)) return 'круглосуточно';
+  const parts: string[] = [];
+  for (let i = 0; i < DAY_COUNT; ) {
+    let j = i;
+    while (j + 1 < DAY_COUNT && label(spec.week[j + 1]) === label(spec.week[i])) j += 1;
+    parts.push(`${i === j ? RU_DAYS[i] : `${RU_DAYS[i]}–${RU_DAYS[j]}`} ${label(spec.week[i])}`);
+    i = j + 1;
+  }
+  return parts.join(', ');
+}
+
+function fromClock(open: string, close: string): OpeningHours {
+  const o = clockMin(open);
+  const c = clockMin(close);
+  if (o === c) return { openMin: o, closeMin: o + DAY_MIN };
+  return { openMin: o, closeMin: c > o ? c : c + DAY_MIN };
+}
+
+/**
+ * The hours of a venue-local date: its dated exception, else its weekday in `opening_hours`, else what
+ * `hours_text` says for the weekday. null = closed that day.
+ */
+export function hoursOnDate(v: HoursSource, local: { year: number; month: number; day: number }): OpeningHours | null {
+  const spec = v.openingHours;
+  if (spec?.week?.length === DAY_COUNT) {
+    const iso = `${String(local.year).padStart(4, '0')}-${String(local.month).padStart(2, '0')}-${String(local.day).padStart(2, '0')}`;
+    const exception = spec.exceptions?.find((e) => e.date === iso);
+    if (exception) return exception.closed || !exception.open || !exception.close ? null : fromClock(exception.open, exception.close);
+    const day = spec.week[weekdayOf(local)];
+    return day ? fromClock(day.open, day.close) : null;
+  }
+  return hoursOnWeekday(v.hoursText, weekdayOf(local));
+}
+
+/** The calendar day before a venue-local date. */
+export function previousDay(local: { year: number; month: number; day: number }): { year: number; month: number; day: number } {
+  const d = new Date(Date.UTC(local.year, local.month - 1, local.day) - DAY_MIN * 60_000);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
 }

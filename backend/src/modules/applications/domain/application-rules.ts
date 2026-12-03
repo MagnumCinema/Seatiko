@@ -1,7 +1,9 @@
 // Restaurant application rules, ported from store/memory.go (UpdateApplication,
 // applicationComplete) and ops.go (profile change requests).
 import type { LocalizedString } from '../../../database/schema/columns.js';
+import type { OpeningHoursSpec } from '../../../database/schema/catalog.js';
 import type { ApplicationPatch } from '../../../database/schema/restaurant.js';
+import { hoursTextOf, normalizeOpeningHours, openingHoursProblem } from '../../catalog/domain/opening-hours.js';
 import { isVenueType } from '../../venue-roles/domain/role-presets.js';
 
 export const MAX_APPLICATION_PHOTOS = 8;
@@ -25,7 +27,37 @@ export type Profile = {
   averageCheck: number;
   hoursText: string;
   photoUrls: string[];
+  /** BACKEND_TASKS №32: structured hours; hours_text is built from them. */
+  openingHours: OpeningHoursSpec | null;
+  /** BACKEND_TASKS №62: banquet contacts. */
+  eventPhone: string;
+  eventTelegram: string;
 };
+
+/** A phone as people type it: digits, spaces, +, -, parentheses; 6–20 digits. */
+export function validPhone(phone: string): boolean {
+  return /^[+\d\s()-]{6,32}$/.test(phone) && (phone.match(/\d/g)?.length ?? 0) >= 6 && (phone.match(/\d/g)?.length ?? 0) <= 20;
+}
+
+/** A Telegram login without '@' (5–32 letters, digits, underscores). */
+export function validTelegram(login: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(login);
+}
+
+/** "@seatiko" or "https://t.me/seatiko" → "seatiko"; anything else as typed (trimmed). */
+export function telegramLogin(raw: string): string {
+  return raw.trim().replace(/^(https?:\/\/)?(t\.me|telegram\.me)\//i, '').replace(/^@/, '');
+}
+
+/** The photo shown first: the chosen cover while it is still one of the photos, else the first photo (BACKEND_TASKS №25). */
+export function coverOf(a: { coverUrl: string; photoUrls: string[] }): string {
+  return a.coverUrl && a.photoUrls.includes(a.coverUrl) ? a.coverUrl : (a.photoUrls[0] ?? '');
+}
+
+/** A new order of the same photos (every photo exactly once), else false. */
+export function validPhotoOrder(current: string[], order: string[]): boolean {
+  return order.length === current.length && new Set(order).size === order.length && order.every((url) => current.includes(url));
+}
 
 const sameText = (a: LocalizedString, b: LocalizedString) => a.ru === b.ru && a.en === b.en && a.ro === b.ro;
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -55,6 +87,9 @@ export function validPatch(p: ApplicationPatch, current: Pick<Profile, 'cityId'>
   if (p.lng !== undefined && (p.lng < -180 || p.lng > 180)) return false;
   if (p.price_level !== undefined && (p.price_level < 1 || p.price_level > 3)) return false;
   if (p.average_check !== undefined && p.average_check < 0) return false;
+  if (p.event_phone && !validPhone(p.event_phone)) return false;
+  if (p.event_telegram && !validTelegram(telegramLogin(p.event_telegram))) return false;
+  if (p.opening_hours && openingHoursProblem(p.opening_hours)) return false;
   return true;
 }
 
@@ -89,7 +124,19 @@ export function applyPatch(cur: Profile, p: ApplicationPatch): { next: Profile; 
   set('lng', p.lng, 'longitude', eq);
   set('priceLevel', p.price_level, 'price_level', eq);
   set('averageCheck', p.average_check, 'average_check', eq);
-  set('hoursText', p.hours_text, 'hours', eq);
+  if (p.opening_hours === undefined && p.hours_text !== undefined && p.hours_text !== cur.hoursText && cur.openingHours) {
+    // A new free-text line replaces the structured hours it no longer matches (older clients).
+    set('openingHours', null, 'opening_hours', (a, b) => a === b);
+  }
+  set('hoursText', p.opening_hours ? undefined : p.hours_text, 'hours', eq);
+  if (p.opening_hours) {
+    const hours = normalizeOpeningHours(p.opening_hours);
+    set('openingHours', hours, 'opening_hours', (a, b) => JSON.stringify(a) === JSON.stringify(b));
+    // Older clients read hours_text: it follows the structured hours.
+    set('hoursText', hoursTextOf(hours), 'hours', eq);
+  }
+  set('eventPhone', p.event_phone?.trim(), 'event_phone', eq);
+  set('eventTelegram', p.event_telegram !== undefined ? telegramLogin(p.event_telegram) : undefined, 'event_telegram', eq);
   if (next.lat !== cur.lat || next.lng !== cur.lng) {
     // Keep the journal in the order of the form: the point sits after the city.
     const at = changes.findIndex((c) => ['price_level', 'average_check', 'hours'].includes(c.field));
@@ -186,6 +233,9 @@ const VENUE_FIELD: Record<string, keyof VenueProfile> = {
   price_level: 'priceLevel',
   average_check: 'averageCheck',
   hours: 'hoursText',
+  opening_hours: 'openingHours',
+  event_phone: 'eventPhone',
+  event_telegram: 'eventTelegram',
 };
 
 /** Only what a change request changed, for the live venue: other venue fields keep their values. */

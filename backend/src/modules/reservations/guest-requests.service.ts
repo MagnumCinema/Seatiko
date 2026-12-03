@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { badRequest, notFound } from '../../core/errors/domain-error.js';
 import { Clock, formatDbTime, venueLocalParts } from '../../core/time/time.js';
-import { hoursOnWeekday, weekdayOf } from '../catalog/domain/opening-hours.js';
+import { hoursOnDate } from '../catalog/domain/opening-hours.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { ReservationsRepository } from './reservations.repository.js';
 
@@ -68,7 +68,7 @@ export class GuestRequestsService {
     // The event must start while the venue is open that day and end by closing (its length, when given).
     const local = venueLocalParts(input.preferred_date);
     const minute = local.hour * 60 + local.minute;
-    const hours = hoursOnWeekday(venue.hoursText, weekdayOf(local));
+    const hours = hoursOnDate(venue, local);
     const span = input.duration_min ?? 0;
     if (!hours || minute < hours.openMin || minute + span > hours.closeMin) throw badRequest('invalid_time', { reason: 'closed' });
     const now = this.clock.now().toISOString();

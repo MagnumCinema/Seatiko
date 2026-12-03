@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { badRequest, conflict, notFound } from '../../core/errors/domain-error.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
+import type { StaffingRule } from '../../database/schema/restaurant.js';
 import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import { assertGrantable, permissionsOrFallback, VenueAccessService, type VenueStanding } from '../venue-access/venue-access.service.js';
 import {
@@ -9,6 +10,7 @@ import {
   CO_OWNER_ROLE,
   cleanPermissions,
   cleanRoleName,
+  cleanStaffing,
   customRoleKey,
   deleteBlocker,
   initialRoles,
@@ -23,7 +25,8 @@ import {
 } from './domain/role-presets.js';
 import { type Db, type RoleRow, VenueRolesRepository } from './venue-roles.repository.js';
 
-export type RoleInput = { name?: string; color?: string; in_schedule?: boolean; position?: number; permissions?: string[] };
+export type StaffingInput = Array<{ id?: string; days: number[]; from?: string | null; to?: string | null; min: number }>;
+export type RoleInput = { name?: string; color?: string; in_schedule?: boolean; position?: number; permissions?: string[]; min_staffing?: StaffingInput };
 
 export const presentRole = (r: RoleRow) => ({
   id: r.id,
@@ -35,8 +38,12 @@ export const presentRole = (r: RoleRow) => ({
   position: r.position,
   is_system: r.isSystem,
   permissions: r.permissions,
+  min_staffing: r.minStaffing,
   created_at: formatDbTime(r.createdAt),
 });
+
+/** Minimum staffing as one journal line: "1,2,3 09:00–15:00 ≥2; 5,6 ≥4". */
+const staffingLine = (rules: StaffingRule[]) => rules.map((r) => `${r.days.join(',')}${r.from ? ` ${r.from}–${r.to}` : ''} ≥${r.min}`).join('; ');
 
 /** How a role shows on a shift or a team member: custom name (or '' for the preset label) and colour. */
 export type RoleLabel = { name: string; color: string };
@@ -64,6 +71,7 @@ export class VenueRolesService {
       position: startPosition + i,
       isSystem: isSystem(s),
       permissions: s.permissions,
+      minStaffing: [],
       createdAt: now,
     }));
   }
@@ -109,6 +117,8 @@ export class VenueRolesService {
     if (roles.some((r) => r.name.toLowerCase() === name.toLowerCase())) throw conflict('role_exists');
     const color = (input.color ?? '').trim() || ROLE_COLORS[roles.length % ROLE_COLORS.length];
     if (!validColor(color)) throw badRequest('invalid_color');
+    const minStaffing = cleanStaffing(input.min_staffing ?? []);
+    if (!minStaffing) throw badRequest('invalid_min_staffing');
     const roleId = randomUUID();
     await this.repo.insertRoles([
       {
@@ -121,6 +131,7 @@ export class VenueRolesService {
         position: Math.max(-1, ...roles.map((r) => r.position)) + 1,
         isSystem: false,
         permissions,
+        minStaffing,
         createdAt: this.clock.now().toISOString(),
       },
     ]);
@@ -137,6 +148,14 @@ export class VenueRolesService {
     return { role, standing };
   }
 
+  /** A role of the venue whose schedule minimum the user may set (roles or shifts managers). */
+  private async staffingRole(ownerId: string, id: string, roleId: string): Promise<{ role: RoleRow; standing: VenueStanding }> {
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.roles_manage', 'venue.shifts_manage');
+    const role = await this.repo.role(roleId);
+    if (!role || role.venueId !== standing.venueId) throw notFound('not_found');
+    return { role, standing };
+  }
+
   /** 403 permission_required when a member would hand out (or take away) a role that may do more than they may. */
   async checkGrant(standing: VenueStanding, key: string): Promise<void> {
     if (standing.role !== 'staff') return;
@@ -147,8 +166,15 @@ export class VenueRolesService {
 
   /** Rename (empty name on a preset role restores its translated name), recolour, planner flag, order. */
   async update(ownerId: string, id: string, roleId: string, input: RoleInput) {
-    const { role, standing } = await this.venueRole(ownerId, id, roleId);
+    const onlyStaffing = input.min_staffing !== undefined && Object.entries(input).every(([k, v]) => k === 'min_staffing' || v === undefined);
+    // The schedule's minimum alone may be set by whoever plans shifts (BACKEND_TASKS №31): it grants nothing.
+    const { role, standing } = onlyStaffing ? await this.staffingRole(ownerId, id, roleId) : await this.venueRole(ownerId, id, roleId);
     const patch: Partial<RoleRow> = {};
+    if (input.min_staffing !== undefined) {
+      const minStaffing = cleanStaffing(input.min_staffing);
+      if (!minStaffing) throw badRequest('invalid_min_staffing');
+      patch.minStaffing = minStaffing;
+    }
     if (input.name !== undefined) {
       const name = cleanRoleName(input.name);
       if (!name && !(role.isSystem && isPresetKey(role.key) && !input.name.trim())) throw badRequest('invalid_name');
@@ -170,7 +196,7 @@ export class VenueRolesService {
     }
     if (!Object.keys(patch).length) return presentRole(role);
     const updated = await this.repo.updateRole(role.id, patch);
-    const pick = (r: RoleRow) => ({ name: r.name, color: r.color, in_schedule: r.inSchedule, position: r.position, permissions: r.permissions });
+    const pick = (r: RoleRow) => ({ name: r.name, color: r.color, in_schedule: r.inSchedule, position: r.position, permissions: r.permissions, min_staffing: staffingLine(r.minStaffing) });
     const changes = changesOf(pick(role), pick(updated));
     if (changes.length) await this.journal.log({ venueId: role.venueId, actorId: ownerId, action: 'ROLE_UPDATED', target: { type: 'role', id: role.id, label: updated.name || role.key }, changes });
     return presentRole(updated);

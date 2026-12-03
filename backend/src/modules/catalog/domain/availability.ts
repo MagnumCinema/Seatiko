@@ -3,7 +3,7 @@
 import { formatTime, venueLocalParts, venueLocalTime } from '../../../core/time/time.js';
 import { type BookingRules, DEFAULT_BOOKING_INTERVAL_MIN, horizonDays, minNotice, partyLimits, turnoverBuffer, venueBookingDuration, visitMinutes } from './booking-rules.js';
 import { withinBookingDays } from './booking-time.js';
-import { hoursOnWeekday, weekdayOf } from './opening-hours.js';
+import { type HoursSource, hoursOnDate } from './opening-hours.js';
 
 export { MIN_BOOKING_LEAD_MIN } from './booking-time.js';
 export { DEFAULT_OPENING_HOURS, type OpeningHours, parseOpeningHours } from './opening-hours.js';
@@ -11,10 +11,9 @@ export { DEFAULT_OPENING_HOURS, type OpeningHours, parseOpeningHours } from './o
 export const DEFAULT_AVAILABILITY_WINDOW_MIN = 90;
 const MIN = 60_000;
 
-export type AvailabilityVenue = BookingRules & {
+export type AvailabilityVenue = BookingRules & HoursSource & {
   id: string;
   rating: number;
-  hoursText: string;
   // Venue settings (BACKEND_TASKS №39, №40); missing = the defaults.
   bookingHorizonDays?: number | null;
   minNoticeMin?: number | null;
@@ -66,6 +65,24 @@ export function occupiedUntil(t: Pick<AvailabilityTable, 'occupiedSince'>, now: 
   return new Date(until);
 }
 
+/** A seated session older than this is a forgotten one: no estimate is given for it. */
+export const STALE_SESSION_MS = 12 * 3600_000;
+
+/**
+ * When a seated table should be free, for guests (BACKEND_TASKS №62): `occupied_since + visit`, cut at
+ * the start of the table's next booking; null when it cannot be told honestly — no seating time, the
+ * guests stayed longer than the visit, or the session is older than 12 hours.
+ */
+export function estimatedFreeAt(occupiedSince: Date | null, now: Date, visitMs: number, nextBookingAt?: Date | null): Date | null {
+  if (!occupiedSince) return null;
+  const since = occupiedSince.getTime();
+  if (now.getTime() - since > STALE_SESSION_MS) return null;
+  let at = since + visitMs;
+  if (at <= now.getTime()) return null;
+  if (nextBookingAt && nextBookingAt.getTime() > now.getTime() && nextBookingAt.getTime() < at) at = nextBookingAt.getTime();
+  return new Date(at);
+}
+
 /** Would a booking [start, start+span) overlap the table's bookings or its live state? */
 export function tableBusyAt(t: AvailabilityTable, blocks: Block[], start: Date, spanMs: number, now: Date, visitMs: number): boolean {
   const s = start.getTime();
@@ -86,7 +103,7 @@ type FreeStart = { at: Date; slot: Slot };
 /** Starts on the day's grid within its opening hours (by weekday; none on a day off or outside the 7 bookable days). */
 function freeStarts(v: AvailabilityVenue, candidates: AvailabilityTable[], blocks: Block[], q: AvailabilityQuery, durationMin: number): FreeStart[] {
   const local = venueLocalParts(q.day);
-  const hours = hoursOnWeekday(v.hoursText, weekdayOf(local));
+  const hours = hoursOnDate(v, local);
   if (!hours || !withinBookingDays(q.day, q.now, horizonDays(v))) return [];
   const step = v.bookingIntervalMin > 0 ? v.bookingIntervalMin : DEFAULT_BOOKING_INTERVAL_MIN;
   // The table stays blocked for the buffer after the booking ends (clearing, setting).

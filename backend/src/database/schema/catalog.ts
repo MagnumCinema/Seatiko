@@ -11,6 +11,24 @@ export const cities = pgTable('cities', {
   bounds: jsonb().$type<{ south: number; west: number; north: number; east: number }>().notNull(),
 });
 
+/** A bar or kitchen on the floor plan, in fractions 0..1 of the 16:10 hall (BACKEND_TASKS №28). */
+export type FloorRect = { x: number; y: number; w: number; h: number };
+export type FloorWall = 'top' | 'right' | 'bottom' | 'left';
+/** One zone of the floor plan: null = no bar / kitchen there. */
+export type FloorZoneLayout = { bar: FloorRect | null; kitchen: FloorRect | null; entrance: { side: FloorWall; at: number } };
+/**
+ * Bar, kitchen and entrance per zone and the tables turned by 90° (by number), exactly as the web
+ * editor stores it (`lib/floor-layout.ts`). A zone without an entry uses the default placement.
+ */
+export type FloorLayout = { v: 1; zones: Record<string, FloorZoneLayout>; rot?: Record<string, 90> };
+
+/** One day of the week: open from `open` to `close` (HH:MM; close ≤ open = after midnight, equal = round the clock). */
+export type DayHours = { open: string; close: string };
+/** A date that differs from its weekday: closed, or other hours (BACKEND_TASKS №32). */
+export type HoursException = { date: string; closed: boolean; open?: string; close?: string; note?: string };
+/** Opening hours by weekday (Monday first, null = closed) and exceptions by date. */
+export type OpeningHoursSpec = { week: Array<DayHours | null>; exceptions: HoursException[] };
+
 export type VenueReview = { author: string; rating: number; text: string; relative_time?: string; source?: string; profile_url?: string };
 
 export const venues = pgTable(
@@ -78,6 +96,14 @@ export const venues = pgTable(
     /** Minutes before the booking the kitchen gets a preorder; null = the default (30), 0 = at the booking time. */
     preorderLeadMin: integer(),
     hoursText: text().notNull().default(''),
+    /** Structured hours (BACKEND_TASKS №32); hours_text is built from it. null = only hours_text is known. */
+    openingHours: jsonb().$type<OpeningHoursSpec>(),
+    /** Bar, kitchen, entrance and table rotation (BACKEND_TASKS №28); null = the default placement. */
+    floorLayout: jsonb().$type<FloorLayout>(),
+    /** Banquet contacts shown after an event inquiry (BACKEND_TASKS №62); '' = not given. */
+    eventPhone: text().notNull().default(''),
+    /** Telegram login without '@'. */
+    eventTelegram: text().notNull().default(''),
   },
   (t) => [index().on(t.cityId)],
 );

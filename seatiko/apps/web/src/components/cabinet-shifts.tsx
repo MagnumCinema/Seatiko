@@ -67,7 +67,7 @@ import {
   type StaffingByRole,
 } from "@/lib/shift-schedule";
 import { getSiteCopy } from "@/lib/site-copy";
-import { readStaffing, STAFFING_EVENT } from "@/lib/staffing-store";
+import { readStaffing, rememberRoleStaffing, STAFFING_EVENT } from "@/lib/staffing-store";
 import { groupStaffByRole, plannerRoles, roleLabel, roleNameByKey, shiftRoleLabel, type RoleGroup } from "@/lib/venue-roles";
 import "@/app/cabinet/shifts.css";
 
@@ -123,7 +123,7 @@ export function CabinetShiftsPlanner({ venueId, hoursText, onAlertCountChange }:
     return () => window.clearInterval(timer);
   }, []);
 
-  // Minimum staffing lives in this browser for now (BACKEND_TASKS №31); follow edits from the roles card.
+  // Minimum staffing comes with the roles (BACKEND_TASKS №31); follow edits from the roles card.
   useEffect(() => {
     const sync = () => setStaffing(readStaffing(venueId));
     queueMicrotask(sync);
@@ -140,6 +140,7 @@ export function CabinetShiftsPlanner({ venueId, hoursText, onAlertCountChange }:
     setStaff(staffList);
     setShifts(shiftList);
     setRoles(roleData.roles);
+    rememberRoleStaffing(venueId, roleData.roles);
   }, [venueId]);
 
   const load = useCallback(() => {

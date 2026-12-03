@@ -7,7 +7,44 @@ import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import type { ActivityChange } from '../../database/schema/index.js';
 import { type RoleLabel, VenueRolesService } from '../venue-roles/venue-roles.service.js';
 import { addDays, dayDiff, SHIFT_RESPONSES, type ShiftProblem, shiftProblems, validDate } from './domain/shift-rules.js';
-import { type MemberRow, type ShiftRow, StaffTeamRepository, type Tx } from './staff-team.repository.js';
+import { patternProblem, workDays } from './domain/shift-patterns.js';
+import { type MemberRow, type PatternRow, type ShiftRow, StaffTeamRepository, type Tx } from './staff-team.repository.js';
+
+export type PatternStaff = Array<{ staff_id: string; phase?: number }>;
+export type PatternInput = {
+  kind?: string;
+  on_days?: number;
+  off_days?: number;
+  weekdays?: number[];
+  start_date?: string;
+  end_date?: string;
+  start_time?: string;
+  end_time?: string;
+  staff?: PatternStaff;
+  note?: string;
+  allow_short_rest?: boolean;
+};
+export type PatternPatch = Omit<PatternInput, 'kind' | 'on_days' | 'off_days' | 'weekdays' | 'start_date'> & { from_date?: string };
+
+/** A shift series as the API shows it (BACKEND_TASKS №32). */
+const presentPattern = (p: PatternRow) => ({
+  id: p.id,
+  venue_id: p.venueId,
+  kind: p.kind,
+  ...(p.kind === 'cycle' ? { on_days: p.onDays, off_days: p.offDays } : { weekdays: p.weekdays }),
+  start_date: p.startDate,
+  end_date: p.endDate,
+  start_time: p.startTime,
+  end_time: p.endTime,
+  staff: p.members.map((m) => ({ staff_id: m.staffId, phase: m.phase })),
+  ...(p.note ? { note: p.note } : {}),
+  created_at: formatDbTime(p.createdAt),
+  updated_at: formatDbTime(p.updatedAt),
+});
+
+/** "2/2 · 09:00–21:00 · 2026-12-01 → 2026-12-31" for the journal. */
+const patternLabel = (p: Pick<PatternRow, 'kind' | 'onDays' | 'offDays' | 'weekdays' | 'startTime' | 'endTime' | 'startDate' | 'endDate'>) =>
+  `${p.kind === 'cycle' ? `${p.onDays}/${p.offDays}` : p.weekdays.join(',')} · ${p.startTime}–${p.endTime} · ${p.startDate} → ${p.endDate}`;
 
 export type ShiftInput = { staff_id?: string; date?: string; start_time?: string; end_time?: string; note?: string; allow_short_rest?: boolean };
 export type ShiftPatch = { date?: string; start_time?: string; end_time?: string; note?: string; allow_short_rest?: boolean };
@@ -48,6 +85,7 @@ const presentShift = (s: ShiftRow, labels?: Labels) => {
   start_time: s.startTime,
   end_time: s.endTime,
   status: s.status,
+  ...(s.patternId ? { pattern_id: s.patternId } : {}),
   ...(s.note ? { note: s.note } : {}),
   ...(s.reason ? { reason: s.reason } : {}),
   created_at: formatDbTime(s.createdAt),
@@ -249,9 +287,10 @@ export class StaffTeamService {
     throw conflict('conflict', { reason: 'overlap' });
   }
 
-  private shiftRow(venueId: string, m: MemberRow, date: string, start: string, end: string, note: string) {
+  private shiftRow(venueId: string, m: MemberRow, date: string, start: string, end: string, note: string, patternId: string | null = null) {
     const now = this.now();
     return {
+      patternId,
       id: randomUUID(),
       venueId,
       staffId: m.id,
@@ -373,6 +412,158 @@ export class StaffTeamService {
     const venueId = standing.venueId;
     const filter = role && role !== 'all' ? role.trim() : undefined;
     return this.presentShifts(await this.repo.shiftsOf(venueId, filter));
+  }
+
+  // —— Shift series (BACKEND_TASKS №32) ——
+
+  /** The venue's series, for whoever sees its schedule. */
+  async patterns(userId: string, id: string) {
+    const standing = await this.access.standing(userId, id);
+    if (!standing) throw forbidden();
+    return (await this.repo.patternsOf(standing.venueId)).map(presentPattern);
+  }
+
+  /** Members of the venue a series is for; 400 unknown_staff for a stranger, 409 staff_inactive for a deactivated one. */
+  private async patternMembers(venueId: string, staff: PatternStaff): Promise<MemberRow[]> {
+    const out: MemberRow[] = [];
+    for (const s of staff) {
+      const m = await this.repo.member(s.staff_id.trim());
+      if (!m || m.venueId !== venueId) throw badRequest('unknown_staff');
+      if (m.status === 'REVOKED') throw conflict('staff_inactive');
+      out.push(m);
+    }
+    return out;
+  }
+
+  /**
+   * Makes the series' shifts from `from` on: each one checked like a single shift (overlaps, rest, days
+   * already over); `keep` lists person|date pairs that already have their shift.
+   */
+  private async fillPattern(venueId: string, p: PatternRow, members: MemberRow[], from: string, allowShortRest: boolean, keep = new Set<string>()) {
+    const created: ShiftRow[] = [];
+    const skipped: SkippedShift[] = [];
+    for (const m of members) {
+      const phase = p.members.find((x) => x.staffId === m.id)?.phase ?? 0;
+      for (const date of workDays(p, phase, from)) {
+        if (keep.has(`${m.id}|${date}`)) continue;
+        const placed = await this.place(m, { date, start: p.startTime, end: p.endTime }, { allowShortRest }, (tx) =>
+          this.repo.insertShift(this.shiftRow(venueId, m, date, p.startTime, p.endTime, p.note, p.id), tx),
+        );
+        if (placed.shift) created.push(placed.shift);
+        else skipped.push({ staff_id: m.id, date, reason: placed.problem });
+      }
+    }
+    return { created, skipped };
+  }
+
+  /**
+   * A series: "2/2", "3/3" or any on/off cycle from its first day, or chosen weekdays, for some people
+   * with the same hours, until `end_date` (at most 92 days). Its shifts are ordinary shifts with
+   * `pattern_id`; a day that does not fit (overlap, short rest, over already) is skipped and reported.
+   */
+  async createPattern(ownerId: string, id: string, input: PatternInput) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
+    const staff = input.staff ?? [];
+    const shape = {
+      kind: (input.kind ?? '') as 'cycle' | 'weekdays',
+      onDays: input.on_days ?? 0,
+      offDays: input.off_days ?? 0,
+      weekdays: [...new Set(input.weekdays ?? [])].sort((a, b) => a - b),
+      startDate: (input.start_date ?? '').trim(),
+      endDate: (input.end_date ?? '').trim(),
+      startTime: (input.start_time ?? '').trim(),
+      endTime: (input.end_time ?? '').trim(),
+      members: staff.map((s) => ({ staffId: s.staff_id.trim(), phase: s.phase ?? 0 })),
+    };
+    const problem = patternProblem(shape);
+    if (problem) throw badRequest(problem);
+    const members = await this.patternMembers(venueId, staff);
+    const now = this.now();
+    const pattern = await this.repo.insertPattern({ id: randomUUID(), venueId, ...shape, note: (input.note ?? '').trim(), createdBy: ownerId, createdAt: now, updatedAt: now });
+    const today = this.venueToday();
+    const { created, skipped } = await this.fillPattern(venueId, pattern, members, dayDiff(shape.startDate, today) > 0 ? today : shape.startDate, Boolean(input.allow_short_rest));
+    if (!created.length) {
+      await this.repo.deletePattern(pattern.id);
+      throw conflict('conflict', { skipped });
+    }
+    await this.log(venueId, ownerId, 'SHIFT_PATTERN_CREATED', { type: 'shift', id: pattern.id, label: patternLabel(pattern) }, { note: `${created.length}${skipped.length ? ` · skipped ${skipped.length}` : ''}` });
+    return { pattern: presentPattern(pattern), shifts: await this.presentShifts(created), created_count: created.length, skipped };
+  }
+
+  private async venuePattern(venueId: string, patternId: string): Promise<PatternRow> {
+    const p = await this.repo.pattern(patternId);
+    if (!p || p.venueId !== venueId) throw notFound('not_found');
+    return p;
+  }
+
+  /**
+   * Changes a series from a day on (today at the earliest): hours, people (with their phase), its end or
+   * note. Shifts that stay the same keep their confirmation; changed or dropped ones are replaced, each
+   * new one checked like a single shift. Days before `from_date` are left as they are.
+   */
+  async updatePattern(ownerId: string, id: string, patternId: string, patch: PatternPatch) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
+    const p = await this.venuePattern(venueId, patternId);
+    const today = this.venueToday();
+    const asked = (patch.from_date ?? today).trim();
+    if (!validDate(asked)) throw badRequest('invalid_date');
+    const from = dayDiff(asked, today) > 0 ? today : asked;
+    const next = {
+      ...p,
+      startTime: (patch.start_time ?? p.startTime).trim(),
+      endTime: (patch.end_time ?? p.endTime).trim(),
+      endDate: (patch.end_date ?? p.endDate).trim(),
+      note: (patch.note ?? p.note).trim(),
+      members: patch.staff ? patch.staff.map((s) => ({ staffId: s.staff_id.trim(), phase: s.phase ?? p.members.find((m) => m.staffId === s.staff_id.trim())?.phase ?? 0 })) : p.members,
+    };
+    const problem = patternProblem({ ...next, kind: next.kind as 'cycle' | 'weekdays' }, from);
+    if (problem) throw badRequest(problem);
+    const members = await this.patternMembers(venueId, next.members.map((m) => ({ staff_id: m.staffId })));
+    // What the series should hold from `from` on, by person and day.
+    const wanted = new Set(members.flatMap((m) => workDays(next, next.members.find((x) => x.staffId === m.id)!.phase, from).map((d) => `${m.id}|${d}`)));
+    const keep = new Set<string>();
+    const drop: string[] = [];
+    for (const s of await this.repo.patternShifts(p.id, from)) {
+      const key = `${s.staffId}|${s.date}`;
+      if (wanted.has(key) && s.startTime === next.startTime && s.endTime === next.endTime && !keep.has(key)) {
+        keep.add(key);
+        if (s.note !== next.note) await this.repo.updateShift(s.id, { note: next.note, updatedAt: this.now() });
+      } else drop.push(s.id);
+    }
+    await this.repo.deleteShifts(drop);
+    const saved = await this.repo.updatePattern(p.id, { startTime: next.startTime, endTime: next.endTime, endDate: next.endDate, note: next.note, members: next.members, updatedAt: this.now() });
+    const { created, skipped } = await this.fillPattern(venueId, saved, members, from, Boolean(patch.allow_short_rest), keep);
+    const changes = [
+      ['start_time', p.startTime, saved.startTime],
+      ['end_time', p.endTime, saved.endTime],
+      ['end_date', p.endDate, saved.endDate],
+      ['note', p.note, saved.note],
+      ['staff', p.members.map((m) => `${m.staffId}:${m.phase}`).join(','), saved.members.map((m) => `${m.staffId}:${m.phase}`).join(',')],
+    ]
+      .filter(([, a, b]) => a !== b)
+      .map(([field, before, after]) => ({ field, before, after }));
+    await this.log(venueId, ownerId, 'SHIFT_PATTERN_UPDATED', { type: 'shift', id: p.id, label: patternLabel(saved) }, { changes, note: `from ${from}` });
+    return { pattern: presentPattern(saved), shifts: await this.presentShifts(created), kept_count: keep.size, deleted_count: drop.length, created_count: created.length, skipped };
+  }
+
+  /**
+   * Deletes a series' shifts from a day on (today at the earliest; past days stay for history and pay).
+   * From its first day the series itself goes; else it now ends the day before.
+   */
+  async deletePattern(ownerId: string, id: string, patternId: string, fromRaw?: string) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
+    const p = await this.venuePattern(venueId, patternId);
+    const today = this.venueToday();
+    const asked = (fromRaw ?? today).trim() || today;
+    if (!validDate(asked)) throw badRequest('invalid_date');
+    const from = dayDiff(asked, today) > 0 ? today : asked;
+    const gone = await this.repo.patternShifts(p.id, from);
+    await this.repo.deleteShifts(gone.map((s) => s.id));
+    const whole = dayDiff(from, p.startDate) >= 0 || !(await this.repo.patternShifts(p.id)).length;
+    if (whole) await this.repo.deletePattern(p.id);
+    else await this.repo.updatePattern(p.id, { endDate: addDays(from, -1), updatedAt: this.now() });
+    await this.log(venueId, ownerId, 'SHIFT_PATTERN_DELETED', { type: 'shift', id: p.id, label: patternLabel(p) }, { note: `from ${from} · ${gone.length}` });
+    return { ok: true, deleted_count: gone.length, pattern_deleted: whole };
   }
 
   async deleteShift(ownerId: string, id: string, shiftId: string) {

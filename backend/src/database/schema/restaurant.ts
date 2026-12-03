@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { boolean, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
+import { type FloorLayout, type OpeningHoursSpec } from './catalog.js';
 import { localized, textList, ts, type LocalizedString } from './columns.js';
 import { users } from './users.js';
 
@@ -52,6 +53,16 @@ export const applications = pgTable(
     publishedAt: ts('published_at'),
     /** The admin who works the application (BACKEND_TASKS №77); null = nobody yet. Never shown to the owner. */
     assigneeUserId: text(),
+    /** The photo shown first (BACKEND_TASKS №25), one of photo_urls; '' = the first photo. */
+    coverUrl: text().notNull().default(''),
+    /** Structured hours by weekday (BACKEND_TASKS №32), copied to the venue on publication. */
+    openingHours: jsonb().$type<OpeningHoursSpec>(),
+    /** Banquet contacts (BACKEND_TASKS №62). */
+    eventPhone: text().notNull().default(''),
+    eventTelegram: text().notNull().default(''),
+    /** The floor plan prepared before publication; publication turns it into tables (QR tokens kept). */
+    floorTables: jsonb().$type<DraftFloorTable[]>().notNull().default([]),
+    floorLayout: jsonb().$type<FloorLayout>(),
   },
   (t) => [index().on(t.ownerUserId), index().on(t.status)],
 );
@@ -74,6 +85,9 @@ export const applicationNotes = pgTable(
   },
   (t) => [index().on(t.applicationId, t.createdAt)],
 );
+
+/** A table of a not yet published venue: its id and QR token become the real table's on publication. */
+export type DraftFloorTable = { id: string; number: number; seats: number; x: number; y: number; zone: string; qrToken: string };
 
 /** A draft's booking rules, by the venue column they become on publication. */
 export type ApplicationBookingRules = Partial<{
@@ -135,6 +149,11 @@ export type ApplicationPatch = Partial<{
   price_level: number;
   average_check: number;
   hours_text: string;
+  /** Structured hours (BACKEND_TASKS №32); hours_text follows from them. */
+  opening_hours: OpeningHoursSpec;
+  /** Banquet contacts (BACKEND_TASKS №62). */
+  event_phone: string;
+  event_telegram: string;
   /** Change requests only (BACKEND_TASKS №49): photos uploaded for the request, added on approval. */
   add_photos: string[];
   /** Change requests only: published photos to take down on approval. */
@@ -212,10 +231,15 @@ export const venueRoles = pgTable(
     /** Preset roles can be renamed or recoloured but not deleted. */
     isSystem: boolean().notNull().default(false),
     permissions: textList('permissions'),
+    /** At least this many people of the role at these days / hours (BACKEND_TASKS №31). */
+    minStaffing: jsonb().$type<StaffingRule[]>().notNull().default([]),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [uniqueIndex().on(t.venueId, t.key)],
 );
+
+/** "On these weekdays (1 = Monday … 7 = Sunday), between from and to (all day without them), at least min people." */
+export type StaffingRule = { id?: string; days: number[]; from?: string; to?: string; min: number };
 
 /** Venue team: invited or active members, each with a venue role key. */
 export const staffMembers = pgTable(
@@ -260,10 +284,46 @@ export const workShifts = pgTable(
     workedEnd: text(),
     workedAt: ts('worked_at'),
     workedBy: text().notNull().default(''),
+    /** The series (shift_patterns) the shift was made by; null = a single shift (BACKEND_TASKS №32). */
+    patternId: text(),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
-  (t) => [index().on(t.venueId, t.date), index().on(t.staffId)],
+  (t) => [index().on(t.venueId, t.date), index().on(t.staffId), index().on(t.patternId)],
+);
+
+/** A person of a series and their place in it: the day of the cycle their turn starts on (2/2: 0 or 2). */
+export type PatternMember = { staffId: string; phase: number };
+
+/**
+ * A shift series (BACKEND_TASKS №32): "2/2", "3/3" or any on/off cycle from `startDate`, or chosen
+ * weekdays, for some people, with the same hours, generated as ordinary work_shifts up to `endDate`.
+ */
+export const shiftPatterns = pgTable(
+  'shift_patterns',
+  {
+    id: text().primaryKey(),
+    venueId: text().notNull(),
+    /** cycle | weekdays */
+    kind: text().notNull(),
+    /** cycle: days on, then days off. */
+    onDays: integer().notNull().default(0),
+    offDays: integer().notNull().default(0),
+    /** weekdays: 1 = Monday … 7 = Sunday. */
+    weekdays: integer().array().notNull().default([]),
+    /** The first day of the cycle (YYYY-MM-DD, venue-local). */
+    startDate: text().notNull(),
+    /** The last day shifts are made for. */
+    endDate: text().notNull(),
+    startTime: text().notNull(),
+    endTime: text().notNull(),
+    members: jsonb().$type<PatternMember[]>().notNull().default([]),
+    note: text().notNull().default(''),
+    createdBy: text().notNull().default(''),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [index().on(t.venueId)],
 );
 
 /** One change of a field in the venue journal ("было → стало"); values as the API shows them. */

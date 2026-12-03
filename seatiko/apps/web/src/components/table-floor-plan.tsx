@@ -355,6 +355,10 @@ export function TableFloorPlan({
                   <small className="fa-table-time" aria-hidden>
                     {formatClock(table.reserved_for)}
                   </small>
+                ) : table.status === "OCCUPIED" && table.estimated_free_at ? (
+                  <small className="fa-table-time" aria-hidden>
+                    ~{formatClock(table.estimated_free_at)}
+                  </small>
                 ) : null}
               </button>
             );

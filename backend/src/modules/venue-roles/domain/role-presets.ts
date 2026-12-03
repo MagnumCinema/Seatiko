@@ -1,3 +1,4 @@
+import type { StaffingRule } from '../../../database/schema/restaurant.js';
 // Venue formats and the team roles suggested for each of them.
 // Type ids match RestaurantTypeId in the web app (lib/discover-preferences.ts).
 
@@ -151,3 +152,31 @@ export function deleteBlocker(role: { isSystem: boolean; key: string }, membersW
 
 /** Key of a new custom role. */
 export const customRoleKey = (id: string) => `custom-${id.replace(/-/g, '').slice(0, 12)}`;
+
+/** Rules of a role's minimum staffing (BACKEND_TASKS №31). */
+export const MAX_STAFFING_RULES = 6;
+export const MAX_STAFFING_MIN = 20;
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * Minimum staffing of a role as stored, or null when it is malformed: up to 6 rules, each with weekdays
+ * 1–7 (Monday first), a minimum 1–20 and either no hours (all day) or both `from` and `to` (HH:MM, not
+ * equal; `to` before `from` runs past midnight). Days are sorted and deduplicated.
+ */
+export function cleanStaffing(raw: Array<{ id?: string; days: number[]; from?: string | null; to?: string | null; min: number }>): StaffingRule[] | null {
+  if (raw.length > MAX_STAFFING_RULES) return null;
+  const out: StaffingRule[] = [];
+  for (const r of raw) {
+    const days = [...new Set(r.days)].sort((a, b) => a - b);
+    if (!days.length || days.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) return null;
+    if (!Number.isInteger(r.min) || r.min < 1 || r.min > MAX_STAFFING_MIN) return null;
+    const from = r.from || undefined;
+    const to = r.to || undefined;
+    if (Boolean(from) !== Boolean(to)) return null;
+    if (from && to && (!HHMM.test(from) || !HHMM.test(to) || from === to)) return null;
+    const id = r.id?.trim();
+    if (id !== undefined && !/^[A-Za-z0-9_-]{1,40}$/.test(id)) return null;
+    out.push({ ...(id ? { id } : {}), days, ...(from && to ? { from, to } : {}), min: r.min });
+  }
+  return out;
+}

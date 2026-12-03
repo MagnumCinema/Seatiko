@@ -63,7 +63,8 @@ function fromPublicSlots(slots: VenueScheduleSlot[]): ScheduleEvent[] {
     id: slot.id,
     tableId: slot.table_id,
     startsAt: slot.starts_at,
-    endsAt: slot.ends_at,
+    // Seated guests with no known leaving time show for an hour from now.
+    endsAt: slot.ends_at ?? new Date(Math.max(Date.now(), Date.parse(slot.starts_at)) + 60 * 60_000).toISOString(),
     tableNumber: slot.table_number,
     status: slot.kind === "OCCUPIED" ? "CHECKED_IN" : "CONFIRMED",
     kind: slot.kind,
