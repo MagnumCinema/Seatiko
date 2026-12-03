@@ -18,6 +18,7 @@ import {
 import { StaffOrdersTab } from "@/components/staff-orders";
 import { StaffShiftsPanel } from "@/components/staff-shifts";
 import { StaffWaitlistTab, type NewWalkIn } from "@/components/staff-waitlist";
+import { SelectMenu } from "@/components/ui/select-menu";
 import {
   ApiError,
   fetchMe,
@@ -35,6 +36,7 @@ import {
   staffCompleteWaiterCall,
   staffNotifyWaitlist,
   staffSeatWaitlist,
+  staffSetTableStatus,
   staffUpdateOrder,
   type LocaleCode,
   type LocalizedString,
@@ -80,6 +82,8 @@ const PANEL_ROLES: PanelRole[] = ["staff", "restaurant", "admin"];
 const NO_RIGHTS: VenueRights = new Set<string>();
 const VENUE_KEY = "fa_staff_venue";
 const NOTICE_MS = 4_000;
+/** More venues than this (an admin sees every venue) → one dropdown instead of a long list above the tabs. */
+const VENUE_LIST_MAX = 4;
 
 function readStoredVenue(): string {
   try {
@@ -409,8 +413,11 @@ function StaffDashboard({
   };
 
   const hasVenue = Boolean(venueId);
-  // Only the tabs the person's role allows at this venue (BACKEND_TASKS №20); their own shifts always.
-  const tabs: StaffTab[] = hasVenue ? allowedTabs(rights) : ["shifts"];
+  // Only the tabs the person's role allows at this venue (BACKEND_TASKS №20). "My shifts" is for
+  // staff, and for an owner or admin only when they have shifts of their own.
+  const withShifts = role === "staff" || shifts.length > 0;
+  const venueTabs = allowedTabs(rights).filter((id) => id !== "shifts" || withShifts);
+  const tabs: StaffTab[] = hasVenue && venueTabs.length ? venueTabs : ["shifts"];
   const activeTab: StaffTab = tabs.includes(tab) ? tab : tabs[0];
   useEffect(() => {
     if (activeTab !== tab) onTab(activeTab);
@@ -544,6 +551,13 @@ function StaffDashboard({
         onClose={async (entry, status) => {
           await act(() => staffCloseWaitlist(entry.id, status));
         }}
+        onTableStatus={
+          canDo(rights, "floor.tables")
+            ? async (table, status) => {
+                await act(() => staffSetTableStatus(table.id, status));
+              }
+            : undefined
+        }
       />
     );
   } else {
@@ -576,7 +590,19 @@ function StaffDashboard({
           </button>
         )}
 
-        {venues.length > 0 && (
+        {venues.length > VENUE_LIST_MAX && (
+          <div className="sf-venue-picker">
+            <span id="sf-venues-label">{copy.venues}</span>
+            <SelectMenu
+              value={venueId}
+              ariaLabelledBy="sf-venues-label"
+              onChange={onVenue}
+              options={venues.map((v) => ({ value: v.id, label: pickLocale(v.name, locale) || v.id }))}
+            />
+          </div>
+        )}
+
+        {venues.length > 0 && venues.length <= VENUE_LIST_MAX && (
           <div className={`owner-venue-switcher ${venues.length === 1 ? "sf-single-venue" : ""}`}>
             <span id="sf-venues-label">{copy.venues}</span>
             <div role="group" aria-labelledby="sf-venues-label">

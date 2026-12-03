@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { CabinetConfirmDialog } from "@/components/cabinet-confirm-dialog";
 import { SelectMenu } from "@/components/ui/select-menu";
 import { agoText, fill, StaffEmpty, waitText, type StaffCopy } from "@/components/staff-live";
 import type { LocaleCode, Table, WaitlistEntry } from "@/lib/api";
@@ -50,6 +51,7 @@ export function StaffWaitlistTab({
   onNotify,
   onSeat,
   onClose,
+  onTableStatus,
 }: {
   copy: StaffCopy;
   locale: LocaleCode;
@@ -61,6 +63,8 @@ export function StaffWaitlistTab({
   onNotify: (entry: WaitlistEntry, tableId: string) => Promise<void>;
   onSeat: (entry: WaitlistEntry, tableId?: string) => Promise<void>;
   onClose: (entry: WaitlistEntry, status: "LEFT" | "EXPIRED") => Promise<void>;
+  /** Free a table or send it to cleaning; absent without the floor.tables right. */
+  onTableStatus?: (table: Table, status: "FREE" | "CLEANING") => Promise<void>;
 }) {
   const w = copy.waitlist;
   const board = queueBoard(entries);
@@ -68,6 +72,14 @@ export function StaffWaitlistTab({
   const [busy, setBusy] = useState<string | null>(null);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [showClosed, setShowClosed] = useState(false);
+  // Closing an entry can't be undone: "Left" / "No-show" ask first.
+  const [closing, setClosing] = useState<{ entry: WaitlistEntry; status: "LEFT" | "EXPIRED" } | null>(null);
+  const [showBusy, setShowBusy] = useState(false);
+  const [freeing, setFreeing] = useState<Table | null>(null);
+  // A guest who left without closing the session keeps the table "occupied": the host frees it here.
+  const busyTables = tables
+    .filter((t) => t.status === "OCCUPIED" || t.status === "CLEANING")
+    .sort((a, b) => a.number - b.number);
 
   const run = async (id: string, action: () => Promise<void>) => {
     setBusy(id);
@@ -149,7 +161,7 @@ export function StaffWaitlistTab({
             type="button"
             className="btn btn--ghost btn--sm sf-btn-quiet"
             disabled={busy !== null}
-            onClick={() => void run(entry.id, () => onClose(entry, "EXPIRED"))}
+            onClick={() => setClosing({ entry, status: "EXPIRED" })}
           >
             {w.noShow}
           </button>
@@ -212,7 +224,7 @@ export function StaffWaitlistTab({
             type="button"
             className="btn btn--ghost btn--sm sf-btn-quiet"
             disabled={busy !== null}
-            onClick={() => void run(entry.id, () => onClose(entry, "LEFT"))}
+            onClick={() => setClosing({ entry, status: "LEFT" })}
           >
             {w.left}
           </button>
@@ -228,9 +240,6 @@ export function StaffWaitlistTab({
       <AddWalkIn copy={copy} onAdd={onAdd} />
 
       <div className="sf-summary" role="status">
-        <span>
-          <b>{fill(w.summary, { n: open })}</b>
-        </span>
         <span>{fill(w.freeTables, { free: floor.free, total: floor.total })}</span>
       </div>
 
@@ -260,6 +269,58 @@ export function StaffWaitlistTab({
         </>
       )}
 
+      {onTableStatus && busyTables.length > 0 && (
+        <section className="owner-card sf-card sf-card-quiet">
+          <button type="button" className="btn btn--ghost btn--sm sf-toggle" aria-expanded={showBusy} onClick={() => setShowBusy((v) => !v)}>
+            <span>{fill(w.busyTables, { n: busyTables.length })}</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+          {showBusy && (
+            <ul className="sf-tables">
+              {busyTables.map((table) => (
+                <li key={table.id}>
+                  <span className="sf-tables-name">
+                    <strong>{fill(copy.tableN, { n: table.number })}</strong>
+                    <small>{`${table.seats} ${pluralize(table.seats, seatsForms, locale)}`}</small>
+                  </span>
+                  <span className={`sf-chip ${table.status === "CLEANING" ? "stage-preparing" : "stage-new"}`}>
+                    {table.status === "CLEANING"
+                      ? w.tableCleaning
+                      : table.occupied_since
+                        ? fill(w.tableBusySince, { time: formatClock(Date.parse(table.occupied_since)) })
+                        : w.tableBusy}
+                  </span>
+                  <span className="sf-tables-actions">
+                    {table.status === "OCCUPIED" && (
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm"
+                        disabled={busy !== null}
+                        onClick={() => void run(table.id, () => onTableStatus(table, "CLEANING"))}
+                      >
+                        {w.toCleaning}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--sm"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        table.status === "OCCUPIED" ? setFreeing(table) : void run(table.id, () => onTableStatus(table, "FREE"))
+                      }
+                    >
+                      {w.freeTable}
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {board.closed.length > 0 && (
         <section className="owner-card sf-card sf-card-quiet">
           <button type="button" className="btn btn--ghost btn--sm sf-toggle" aria-expanded={showClosed} onClick={() => setShowClosed((v) => !v)}>
@@ -286,6 +347,44 @@ export function StaffWaitlistTab({
           )}
         </section>
       )}
+
+      <CabinetConfirmDialog
+        open={Boolean(freeing)}
+        tone="warning"
+        title={freeing ? fill(w.freeTitle, { n: freeing.number }) : ""}
+        text={w.freeBody}
+        confirmLabel={w.freeTable}
+        cancelLabel={w.keep}
+        busy={busy !== null}
+        onCancel={() => setFreeing(null)}
+        onConfirm={() => {
+          if (!freeing || !onTableStatus) return;
+          const table = freeing;
+          void run(table.id, async () => {
+            await onTableStatus(table, "FREE");
+            setFreeing(null);
+          });
+        }}
+      />
+
+      <CabinetConfirmDialog
+        open={Boolean(closing)}
+        tone="danger"
+        title={w.closeTitle}
+        text={closing ? fill(w.closeBody, { name: closing.entry.guest_name, status: closing.status === "LEFT" ? w.left : w.noShow }) : ""}
+        confirmLabel={w.closeConfirm}
+        cancelLabel={w.keep}
+        busy={busy !== null}
+        onCancel={() => setClosing(null)}
+        onConfirm={() => {
+          if (!closing) return;
+          const { entry, status } = closing;
+          void run(entry.id, async () => {
+            await onClose(entry, status);
+            setClosing(null);
+          });
+        }}
+      />
     </div>
   );
 }
