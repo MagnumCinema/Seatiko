@@ -57,7 +57,19 @@ export type NotificationKind =
   | 'VENUE_RESTORED'
   /** An admin paused or resumed online booking of the venue (BACKEND_TASKS №82); `note` = the reason. */
   | 'BOOKING_PAUSED_BY_ADMIN'
-  | 'BOOKING_RESUMED_BY_ADMIN';
+  | 'BOOKING_RESUMED_BY_ADMIN'
+  /** To the guest: the venue cancelled their order (the reason is on the order, BACKEND_TASKS №52). */
+  | 'ORDER_CANCELLED'
+  /** To those who plan shifts: a person declined a shift (`shift_id`, `staff_name`, `at` = its start). */
+  | 'SHIFT_DECLINED'
+  /** To those who plan shifts: a person asks someone to take their shift. */
+  | 'SHIFT_SWAP_REQUESTED'
+  /** To those who plan shifts: the person took their decline or swap request back. */
+  | 'SHIFT_REQUEST_WITHDRAWN'
+  /** To those who manage the team: someone scanned the shift QR and asks to join (`staff_name`, BACKEND_TASKS №15). */
+  | 'STAFF_JOIN_REQUESTED'
+  /** To the invited account: a venue invites them to its team (BACKEND_TASKS №15). */
+  | 'STAFF_INVITED';
 
 export type NotificationRef = {
   venueId?: string;
@@ -65,6 +77,9 @@ export type NotificationRef = {
   orderId?: string;
   applicationId?: string;
   note?: string;
+  /** The shift a SHIFT_* notification is about, and its person's name (BACKEND_TASKS №55). */
+  shiftId?: string;
+  staffName?: string;
   at?: Date | string | null;
 };
 
@@ -83,6 +98,8 @@ export function presentNotification(n: NotificationRow) {
     ...(n.orderId ? { order_id: n.orderId } : {}),
     ...(n.applicationId ? { application_id: n.applicationId } : {}),
     ...(n.note ? { note: n.note } : {}),
+    ...(n.shiftId ? { shift_id: n.shiftId } : {}),
+    ...(n.staffName ? { staff_name: n.staffName } : {}),
     ...(n.at ? { at: formatDbTime(n.at) } : {}),
     created_at: formatDbTime(n.createdAt),
     ...(n.readAt ? { read_at: formatDbTime(n.readAt) } : {}),
@@ -120,6 +137,8 @@ export class NotificationsService {
       orderId: ref.orderId ?? '',
       applicationId: ref.applicationId ?? '',
       note: ref.note ?? '',
+      shiftId: ref.shiftId ?? '',
+      staffName: ref.staffName ?? '',
       at,
       createdAt: now,
       readAt: null,

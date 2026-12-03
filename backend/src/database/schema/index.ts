@@ -9,3 +9,4 @@ export * from './crm.js';
 export * from './support.js';
 export * from './payroll.js';
 export * from './messaging.js';
+export * from './staff-live.js';

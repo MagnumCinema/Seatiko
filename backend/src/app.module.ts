@@ -24,6 +24,7 @@ import { OwnershipModule } from './modules/ownership/ownership.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
 import { ReservationsModule } from './modules/reservations/reservations.module.js';
 import { FloorModule } from './modules/floor/floor.module.js';
+import { StaffLiveModule } from './modules/staff-live/staff-live.module.js';
 import { StaffTeamModule } from './modules/staff-team/staff-team.module.js';
 import { VenueRolesModule } from './modules/venue-roles/venue-roles.module.js';
 import { VenueAdminModule } from './modules/venue-admin/venue-admin.module.js';
@@ -83,6 +84,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     MenuModule,
     VenueOverviewModule,
     StaffTeamModule,
+    StaffLiveModule,
     VenueRolesModule,
     OwnershipModule,
     AdminModule,

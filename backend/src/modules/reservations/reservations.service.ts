@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { badRequest, conflict, forbidden, notFound, pgCode } from '../../core/errors/domain-error.js';
-import { Clock, dbDate, formatTime } from '../../core/time/time.js';
+import { Clock, dbDate, formatDbTime, formatTime } from '../../core/time/time.js';
+import { guestPhone } from '../venue-admin/domain/reservation-list.js';
+import type { Capability } from '../venue-access/venue-access.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import type { VenueRecord } from '../catalog/catalog.repository.js';
 import { tableBusyAt } from '../catalog/domain/availability.js';
@@ -319,7 +321,7 @@ export class ReservationsService {
         // The preorder this cancellation stopped goes back to the kitchen queue.
         const o = await this.orders.cancelledWith(r.id, r.updatedAt, tx);
         if (o) {
-          await this.orders.update(tx, o.id, { status: 'SUBMITTED', updatedAt: now.toISOString() });
+          await this.orders.update(tx, o.id, { status: 'SUBMITTED', cancelledAt: null, updatedAt: now.toISOString() });
           const staff = await this.notifications.venueStaffRecipients(o.venueId, tx);
           publish.push(await this.notifications.notify('PREORDER_UPDATED', staff, { venueId: o.venueId, reservationId: r.id, orderId: o.id, at: r.reservedFor }, tx));
         }
@@ -336,7 +338,7 @@ export class ReservationsService {
   async cancelPreorder(tx: Tx, r: ReservationRow, now: string): Promise<Array<() => void>> {
     const o = await this.orders.activePreorder(r.id, tx);
     if (!o || (o.status !== 'SUBMITTED' && o.status !== 'DRAFT')) return [];
-    await this.orders.update(tx, o.id, { status: 'CANCELLED', updatedAt: now });
+    await this.orders.update(tx, o.id, { status: 'CANCELLED', cancelledAt: now, updatedAt: now });
     const staff = await this.notifications.venueStaffRecipients(o.venueId, tx);
     return [await this.notifications.notify('PREORDER_CANCELLED', staff, { venueId: o.venueId, reservationId: r.id, orderId: o.id, at: r.reservedFor }, tx)];
   }
@@ -378,11 +380,14 @@ export class ReservationsService {
 
   // ---- The venue's actions on a booking (BACKEND_TASKS №22): its owner or an admin. ----
 
-  /** Locks a booking of a venue whose bookings the user manages (owner, admin, or a member with venue.reservations), else 404 / 403. */
-  private async managed(tx: Tx, userId: string, id: string): Promise<ReservationRow> {
+  /**
+   * Locks a booking of a venue whose bookings the user manages (owner, admin, or a member with
+   * venue.reservations — or, for arrival and no-show at the staff panel, floor.tables), else 404 / 403.
+   */
+  private async managed(tx: Tx, userId: string, id: string, capabilities: Capability[] = ['venue.reservations']): Promise<ReservationRow> {
     const r = await this.repo.lock(tx, id);
     if (!r) throw notFound('reservation_not_found');
-    await this.access.requireCapability(userId, r.venueId, 'venue.reservations');
+    await this.access.requireCapability(userId, r.venueId, ...capabilities);
     return r;
   }
 
@@ -466,9 +471,9 @@ export class ReservationsService {
   }
 
   /** The guest came without scanning the QR: the staff seat them at the booking's tables. */
-  async seatByVenue(userId: string, id: string) {
+  async seatByVenue(userId: string, id: string, capabilities?: Capability[]) {
     await this.repo.transaction(async (tx) => {
-      const r = await this.managed(tx, userId, id);
+      const r = await this.managed(tx, userId, id, capabilities);
       await this.expected(tx, r);
       const now = this.clock.now();
       const start = dbDate(r.reservedFor).getTime();
@@ -488,10 +493,10 @@ export class ReservationsService {
   }
 
   /** The guest did not come: from the booking time on, the venue marks a no-show and frees the tables. */
-  async noShowByVenue(userId: string, id: string) {
+  async noShowByVenue(userId: string, id: string, capabilities?: Capability[]) {
     const publish: Array<() => void> = [];
     await this.repo.transaction(async (tx) => {
-      const r = await this.managed(tx, userId, id);
+      const r = await this.managed(tx, userId, id, capabilities);
       await this.expected(tx, r);
       const now = this.clock.now();
       if (now < dbDate(r.reservedFor)) throw conflict('too_early');
@@ -547,16 +552,28 @@ export class ReservationsService {
     });
   }
 
-  /** Staff view of a venue's bookings, with their preorders. */
-  async forVenue(venueId: string) {
-    if (!(await this.catalog.publishedVenue(venueId))) throw notFound('not_found');
-    const rows = await this.repo.byVenue(venueId);
-    const ids = rows.map((r) => r.id);
+  /**
+   * Staff view of a venue's bookings (BACKEND_TASKS №53): starting on one venue day when asked, with
+   * preorders, the guest's name, when they sat down, and — to those who handle bookings (№23) — the phone.
+   */
+  async forVenue(venueId: string, q: { from?: Date; to?: Date; updatedSince?: Date; withPhone?: boolean } = {}) {
+    const venue = await this.catalog.publishedVenue(venueId);
+    if (!venue) throw notFound('not_found');
+    const rows = await this.repo.forStaff(venueId, q);
+    const ids = rows.map((x) => x.r.id);
     const [held, preorders] = await Promise.all([this.repo.heldTables(ids), this.orders.activePreorders(ids)]);
     const now = this.clock.now();
-    return rows.map((r) => {
+    return rows.map(({ r, guest }) => {
       const po = preorders.find((o) => o.reservationId === r.id);
-      return presentReservation(r, held, { preorder: po ? presentOrder(po, now) : undefined });
+      const ends = dbDate(r.reservedFor).getTime() + this.durationOf(r, venue) * 60_000;
+      const phone = q.withPhone ? guestPhone(guest, ends, now.getTime()) : '';
+      const name = guest && !guest.deletedAt ? guest.displayName.trim() || `${guest.firstName} ${guest.lastName}`.trim() : '';
+      return {
+        ...presentReservation(r, held, { preorder: po ? presentOrder(po, now) : undefined }),
+        guest_name: name,
+        ...(phone ? { guest_phone: phone } : {}),
+        ...(r.seatedAt ? { seated_at: formatDbTime(r.seatedAt) } : {}),
+      };
     });
   }
 

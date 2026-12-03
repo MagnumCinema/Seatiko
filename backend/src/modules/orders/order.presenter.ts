@@ -1,5 +1,5 @@
 import { formatDbTime } from '../../core/time/time.js';
-import type { OrderRecord } from './orders.repository.js';
+import type { OrderRecord, OrderTables } from './orders.repository.js';
 
 const EMPTY = { ru: '', en: '', ro: '' };
 
@@ -34,6 +34,12 @@ export function presentOrder(o: OrderRecord, now: Date) {
     ...(o.checkNumber ? { check_number: o.checkNumber } : {}),
     ...(o.paymentMethod ? { payment_method: o.paymentMethod } : {}),
     ...(o.paidAt ? { paid_at: formatDbTime(o.paidAt) } : {}),
+    // When each stage began (BACKEND_TASKS №52).
+    ...(o.preparingAt ? { preparing_at: formatDbTime(o.preparingAt) } : {}),
+    ...(o.readyAt ? { ready_at: formatDbTime(o.readyAt) } : {}),
+    ...(o.servedAt ? { served_at: formatDbTime(o.servedAt) } : {}),
+    ...(o.cancelledAt ? { cancelled_at: formatDbTime(o.cancelledAt) } : {}),
+    ...(o.cancelReason ? { cancel_reason: o.cancelReason } : {}),
     created_at: formatDbTime(o.createdAt),
     updated_at: formatDbTime(o.updatedAt),
     // Go's omitempty keeps an empty struct.
@@ -42,6 +48,16 @@ export function presentOrder(o: OrderRecord, now: Date) {
 }
 
 export type OrderJson = ReturnType<typeof presentOrder>;
+
+/** An order for the staff panel: with the table it goes to (BACKEND_TASKS №52). */
+export function presentStaffOrder(o: OrderRecord, now: Date, where?: OrderTables) {
+  return {
+    ...presentOrder(o, now),
+    ...(where ? { table_id: where.tableId } : {}),
+    ...(where?.numbers.length ? { table_number: where.numbers[0] } : {}),
+    ...(where && where.numbers.length > 1 ? { table_numbers: where.numbers } : {}),
+  };
+}
 
 /** Check number as Go: FA-YYYYMMDD-NNNN (orders so far + 1). */
 export function checkNumber(now: Date, existing: number): string {

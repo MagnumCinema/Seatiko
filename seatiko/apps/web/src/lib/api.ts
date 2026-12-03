@@ -369,6 +369,11 @@ export type Reservation = {
   preorder?: Order;
   venue_name?: LocalizedString;
   table_number?: number;
+  /** Staff list (BACKEND_TASKS №53): the guest's name; the phone only with venue.reservations. */
+  guest_name?: string;
+  guest_phone?: string;
+  /** When the guest sat down (QR or seated by staff). */
+  seated_at?: string | null;
 };
 
 export type EventInquiry = {
@@ -504,6 +509,16 @@ export type Order = {
   kitchen_at?: string;
   kitchen_due?: boolean;
   adult_items_removed_at?: string;
+  /** Stage times, each stamped once (BACKEND_TASKS №52). */
+  preparing_at?: string | null;
+  ready_at?: string | null;
+  served_at?: string | null;
+  cancelled_at?: string | null;
+  cancel_reason?: string;
+  /** Staff lists: the table of the QR session, else the booking's tables. */
+  table_id?: string;
+  table_number?: number;
+  table_numbers?: number[];
 };
 
 export type HolidayCollection = {
@@ -540,6 +555,13 @@ export type WaitlistEntry = {
   quoted_wait_min?: number;
   table_number?: number;
   venue_name?: LocalizedString;
+  /** How the guest was called (BACKEND_TASKS №56). */
+  notified_via?: ("app" | "sms")[];
+  /** READY: the held table is released after this. */
+  call_expires_at?: string;
+  closed_by?: "guest" | "staff" | "system";
+  /** Closed by staff or by the call expiry: «Вернуть» works until then. */
+  undo_until?: string;
 };
 
 export type WaitlistSummary = {
@@ -1544,6 +1566,12 @@ export async function staffSetTableStatus(id: string, status: "FREE" | "CLEANING
   await apiFetch(`/api/v1/staff/tables/${id}/status`, { method: "POST", body: { status } });
 }
 
+/** Undo «Ушёл» / «Не пришёл» (409 undo_expired after 30 minutes). */
+export async function staffReopenWaitlist(id: string): Promise<WaitlistEntry> {
+  const data = await apiFetch<{ entry: WaitlistEntry }>(`/api/v1/staff/waitlist/${id}/reopen`, { method: "POST", body: {} });
+  return data.entry;
+}
+
 export async function staffCloseWaitlist(
   id: string,
   status: "LEFT" | "EXPIRED" = "LEFT",
@@ -1922,6 +1950,12 @@ export async function respondStaffShift(
   return data.shift;
 }
 
+/** Takes back one's own decline or swap request: the shift returns to its earlier status. */
+export async function withdrawStaffShift(shiftId: string): Promise<WorkShift> {
+  const data = await apiFetch<{ shift: WorkShift }>(`/api/v1/staff/shifts/${shiftId}/withdraw`, { method: "POST", body: {} });
+  return data.shift;
+}
+
 /** A team role of a venue: preset (waiter, barista…) or the owner's own. */
 export type VenueRole = {
   id: string;
@@ -2046,6 +2080,13 @@ export type WaiterCall = {
   reason: string;
   status: "PENDING" | "ACCEPTED" | "DONE" | string;
   created_at?: string;
+  /** BACKEND_TASKS №52: the table's number and who took the call when. */
+  table_number?: number;
+  accepted_at?: string;
+  accepted_by?: string;
+  accepted_by_name?: string;
+  done_at?: string;
+  updated_at?: string;
 };
 
 /** Every call of the venue, newest first (open and finished). */

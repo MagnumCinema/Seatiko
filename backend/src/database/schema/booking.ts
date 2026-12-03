@@ -83,6 +83,18 @@ export const waitlistEntries = pgTable(
     notifiedAt: ts('notified_at'),
     seatedAt: ts('seated_at'),
     closedAt: ts('closed_at'),
+    /** Who closed it (LEFT / EXPIRED): guest | staff | system — staff may undo their own and the system's (BACKEND_TASKS №56). */
+    closedBy: text().notNull().default(''),
+    /** WAITING or READY before it was closed, for "Undo". */
+    statusBeforeClose: text().notNull().default(''),
+    /** How the called guest was told: '' | app | sms | app,sms (BACKEND_TASKS №56). */
+    notifiedVia: text().notNull().default(''),
+    /** Language of the SMS to a guest at the door (ru | ro | en); '' = the account's or Russian. */
+    locale: text().notNull().default(''),
+    /** Hosts were told a free table fits this waiting party (once, BACKEND_TASKS №55). */
+    seatAlertedAt: ts('seat_alerted_at'),
+    /** Any change, for `updated_since` (BACKEND_TASKS №55). */
+    updatedAt: ts('updated_at').notNull().defaultNow(),
   },
   (t) => [index().on(t.venueId, t.status)],
 );
@@ -151,6 +163,13 @@ export const orders = pgTable(
     paidAt: ts('paid_at'),
     /** The staff account that served or closed it, for pay on personal sales (BACKEND_TASKS №74). */
     servedBy: text().notNull().default(''),
+    // When each stage began (BACKEND_TASKS №52); who moved it is in the venue journal.
+    preparingAt: ts('preparing_at'),
+    readyAt: ts('ready_at'),
+    servedAt: ts('served_at'),
+    cancelledAt: ts('cancelled_at'),
+    /** The venue's reason the guest reads when staff cancel an order. */
+    cancelReason: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
@@ -186,6 +205,13 @@ export const waiterCalls = pgTable(
     /** PENDING | ACCEPTED | DONE */
     status: text().notNull(),
     createdAt: ts('created_at').notNull().defaultNow(),
+    // Who goes to the table and how long the guest waited (BACKEND_TASKS №52).
+    acceptedAt: ts('accepted_at'),
+    acceptedBy: text().notNull().default(''),
+    doneAt: ts('done_at'),
+    doneBy: text().notNull().default(''),
+    /** Any change, for `updated_since` (BACKEND_TASKS №55). */
+    updatedAt: ts('updated_at').notNull().defaultNow(),
   },
   (t) => [index().on(t.venueId, t.status)],
 );

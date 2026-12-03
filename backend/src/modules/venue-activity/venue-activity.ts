@@ -11,7 +11,7 @@ import type { Database } from '../../database/database.module.js';
 import { type ActivityChange, applications, venueActivities } from '../../database/schema/index.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 
-export type ActivityTarget = 'reservation' | 'table' | 'menu_item' | 'staff' | 'role' | 'shift' | 'rules' | 'qr' | 'payroll';
+export type ActivityTarget = 'reservation' | 'table' | 'menu_item' | 'staff' | 'role' | 'shift' | 'rules' | 'qr' | 'payroll' | 'order' | 'waitlist';
 export type Db = Pick<Database, 'select' | 'insert' | 'execute'>;
 
 export type ActivityInput = {

@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, desc, eq, gt, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { eventInquiries, reservations, reservationTables, sessions, tables, tableWatches, venues } from '../../database/schema/index.js';
+import { eventInquiries, reservations, reservationTables, sessions, tables, tableWatches, users, venues } from '../../database/schema/index.js';
 
 export type ReservationRow = typeof reservations.$inferSelect;
 export type TableRow = typeof tables.$inferSelect;
@@ -46,6 +46,27 @@ export class ReservationsRepository {
 
   byVenue(venueId: string): Promise<ReservationRow[]> {
     return this.db.select().from(reservations).where(eq(reservations.venueId, venueId)).orderBy(asc(reservations.reservedFor));
+  }
+
+  /**
+   * A venue's bookings for the staff panel (BACKEND_TASKS №53): starting within [from, to) when given,
+   * changed after `updatedSince`, with the guest's name and phone.
+   */
+  async forStaff(venueId: string, q: { from?: Date; to?: Date; updatedSince?: Date } = {}) {
+    const rows = await this.db
+      .select({ r: reservations, guest: { displayName: users.displayName, firstName: users.firstName, lastName: users.lastName, phone: users.phone, deletedAt: users.deletedAt } })
+      .from(reservations)
+      .leftJoin(users, eq(users.id, reservations.userId))
+      .where(
+        and(
+          eq(reservations.venueId, venueId),
+          q.from ? gte(reservations.reservedFor, q.from.toISOString()) : undefined,
+          q.to ? lt(reservations.reservedFor, q.to.toISOString()) : undefined,
+          q.updatedSince ? gt(reservations.updatedAt, q.updatedSince.toISOString()) : undefined,
+        ),
+      )
+      .orderBy(asc(reservations.reservedFor));
+    return rows;
   }
 
   async heldTables(reservationIds: string[], db: Db = this.db): Promise<HeldTable[]> {

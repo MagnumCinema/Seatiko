@@ -1,10 +1,24 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { z } from 'zod';
-import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorators.js';
+import { type AuthUser, CurrentUser, Public, Roles } from '../../core/auth/auth.decorators.js';
 import { StaffTeamService } from './staff-team.service.js';
 
-const inviteBody = z.object({ email: z.string().min(1), name: z.string().optional(), role: z.string().optional() });
+const locale = z.enum(['ru', 'ro', 'en'], 'invalid_locale').optional();
+const inviteBody = z.object({ email: z.string().min(1), name: z.string().optional(), role: z.string().optional(), locale });
+const resendBody = z.object({ locale }).default({});
+const approveBody = z.object({ role: z.string().max(64).optional() }).default({});
+const tokenBody = z.object({ token: z.string().min(1, 'invalid_invite').max(200, 'invalid_invite') });
+const registerBody = tokenBody.extend({
+  first_name: z.string('first_name_required').trim().min(1, 'first_name_required').max(80, 'name_too_long'),
+  last_name: z.string().trim().max(80, 'name_too_long').optional(),
+  password: z.string('password_too_short').min(6, 'password_too_short').max(200, 'password_too_long'),
+  locale,
+});
+const joinBody = z.object({ qr: z.string().min(1, 'invalid_qr').max(400, 'invalid_qr'), name: z.string().trim().max(120, 'name_too_long').optional() });
+/** Same limit as sign-up: the public invitation routes are sign-up too. */
+const JOIN_LIMIT = { default: { limit: 40, ttl: 60_000 } };
 const shiftBody = z.object({
   staff_id: z.string().optional(),
   date: z.string().optional(),
@@ -67,7 +81,34 @@ export class StaffTeamController {
 
   @Post('staff/invite')
   async invite(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Body({ schema: inviteBody }) body: z.infer<typeof inviteBody>) {
-    return { staff: await this.team.invite(user.id, id, body.email, body.name, body.role) };
+    return { staff: await this.team.invite(user.id, id, body.email, body.name, body.role, body.locale) };
+  }
+
+  /** «Отправить ещё раз» for an invitation by email: a new link, the old one stops working. */
+  @Post('staff/:staffId/resend-invite')
+  @HttpCode(200)
+  async resendInvite(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string, @Body({ schema: resendBody }) body: z.infer<typeof resendBody>) {
+    return { staff: await this.team.resendInvite(user.id, id, staffId, body.locale) };
+  }
+
+  /** The shift QR to show on a screen: people at the shift scan it and ask to join (BACKEND_TASKS №15). */
+  @Get('staff/qr-invite')
+  qrInvite(@CurrentUser() user: AuthUser, @Param('venueId') id: string) {
+    return this.team.qrInvite(user.id, id);
+  }
+
+  /** Accepts someone who scanned the shift QR, in `role` (else the suggested one). */
+  @Post('staff/:staffId/approve')
+  @HttpCode(200)
+  async approve(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string, @Body({ schema: approveBody }) body: z.infer<typeof approveBody>) {
+    return { staff: await this.team.approve(user.id, id, staffId, body.role) };
+  }
+
+  /** Drops a request to join from the shift QR. */
+  @Post('staff/:staffId/decline')
+  @HttpCode(200)
+  declineJoin(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string) {
+    return this.team.declineJoin(user.id, id, staffId);
   }
 
   @Get('staff')
@@ -175,6 +216,36 @@ export class StaffTeamController {
 export class StaffSelfController {
   constructor(private readonly team: StaffTeamService) {}
 
+  /** What an invitation link is for (the /staff/join?invite= page); the token travels in the body, not the URL. */
+  @Public()
+  @Throttle(JOIN_LIMIT)
+  @Post('invites/preview')
+  @HttpCode(200)
+  async invitePreview(@Body({ schema: tokenBody }) body: z.infer<typeof tokenBody>) {
+    return { invite: await this.team.invitePreview(body.token) };
+  }
+
+  /** The signed-in person accepts the invitation of a link sent to their address. */
+  @Post('invites/accept')
+  @HttpCode(200)
+  async acceptInvite(@CurrentUser() user: AuthUser, @Body({ schema: tokenBody }) body: z.infer<typeof tokenBody>) {
+    return { staff: await this.team.acceptInvite(user.id, body.token) };
+  }
+
+  /** Sign-up from an invitation link: the account gets the invited address and joins the team. */
+  @Public()
+  @Throttle(JOIN_LIMIT)
+  @Post('accept-invite')
+  registerByInvite(@Body({ schema: registerBody }) body: z.infer<typeof registerBody>) {
+    return this.team.registerByInvite(body);
+  }
+
+  /** Someone at the shift scanned the venue QR: a request for the owner to approve. */
+  @Post('request-join')
+  async requestJoin(@CurrentUser() user: AuthUser, @Body({ schema: joinBody }) body: z.infer<typeof joinBody>) {
+    return { staff: await this.team.requestJoin(user.id, body.qr, body.name) };
+  }
+
   /** Any signed-in user may accept an invite sent to their email. */
   @Post('invites/:id/accept')
   @HttpCode(200)
@@ -193,5 +264,13 @@ export class StaffSelfController {
   @HttpCode(200)
   async respond(@CurrentUser() user: AuthUser, @Param('shiftId') shiftId: string, @Body({ schema: respondBody }) body: z.infer<typeof respondBody>) {
     return { shift: await this.team.respond(user.id, shiftId, body.status, body.reason) };
+  }
+
+  /** Takes back one's own decline or swap request; the shift returns to its earlier status. */
+  @Roles('staff', 'restaurant', 'admin')
+  @Post('shifts/:shiftId/withdraw')
+  @HttpCode(200)
+  async withdraw(@CurrentUser() user: AuthUser, @Param('shiftId') shiftId: string) {
+    return { shift: await this.team.withdraw(user.id, shiftId) };
   }
 }

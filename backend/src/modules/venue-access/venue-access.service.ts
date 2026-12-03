@@ -113,6 +113,29 @@ export class VenueAccessService {
     return actor;
   }
 
+  /**
+   * Accounts that may do any of `capabilities` at the venue: its owner and active members whose role
+   * allows it (admins are not included) — who to tell about something they handle.
+   */
+  async usersWith(venueOrAppId: string, ...capabilities: Capability[]): Promise<string[]> {
+    const venueId = await this.resolveVenueId(venueOrAppId);
+    const owners = await this.db
+      .select({ id: applications.ownerUserId })
+      .from(applications)
+      .where(or(eq(applications.venueId, venueId), eq(applications.id, venueOrAppId)));
+    const members = await this.db
+      .select({ userId: staffMembers.userId, role: staffMembers.role })
+      .from(staffMembers)
+      .where(and(eq(staffMembers.venueId, venueId), eq(staffMembers.status, 'ACTIVE')));
+    const out = owners.map((o) => o.id);
+    for (const m of members) {
+      if (!m.userId) continue;
+      const permissions = await this.rolePermissions(venueId, m.role);
+      if (capabilities.some((c) => permissions.includes(c))) out.push(m.userId);
+    }
+    return [...new Set(out)];
+  }
+
   /** Venues where the user may do any of `capabilities` (owned, or staffed with it); undefined = all (admin). */
   async venuesWith(userId: string, ...capabilities: Capability[]): Promise<string[] | undefined> {
     const [user] = await this.db.select({ role: users.role }).from(users).where(eq(users.id, userId));

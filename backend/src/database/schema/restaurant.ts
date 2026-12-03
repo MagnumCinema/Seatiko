@@ -252,15 +252,26 @@ export const staffMembers = pgTable(
     email: text().notNull(),
     /** Key of a venue_roles row (waiter, cook, barista, custom-…). */
     role: text().notNull().default('waiter'),
-    /** INVITED | ACTIVE | REVOKED */
+    /** INVITED | PENDING_APPROVAL (asked to join by the shift QR) | ACTIVE | REVOKED */
     status: text().notNull(),
     onShift: boolean().notNull().default(false),
     /** The person's work phone for the team list (BACKEND_TASKS №44). */
     phone: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
+    // Invitation by link (BACKEND_TASKS №15): only the SHA-256 of the token is kept.
+    inviteTokenHash: text().notNull().default(''),
+    invitedAt: ts('invited_at'),
+    inviteExpiresAt: ts('invite_expires_at'),
+    invitedBy: text().notNull().default(''),
+    acceptedAt: ts('accepted_at'),
   },
   // One membership per e-mail in a venue (BACKEND_TASKS №44).
-  (t) => [index().on(t.venueId), index().on(t.userId), uniqueIndex('staff_members_venue_email_idx').on(t.venueId, sql`lower(${t.email})`)],
+  (t) => [
+    index().on(t.venueId),
+    index().on(t.userId),
+    uniqueIndex('staff_members_venue_email_idx').on(t.venueId, sql`lower(${t.email})`),
+    uniqueIndex('staff_members_invite_token_idx').on(t.inviteTokenHash).where(sql`${t.inviteTokenHash} <> ''`),
+  ],
 );
 
 /** Scheduled work shifts: venue-local date (YYYY-MM-DD) and HH:MM times. */
@@ -279,6 +290,8 @@ export const workShifts = pgTable(
     status: text().notNull(),
     note: text().notNull().default(''),
     reason: text().notNull().default(''),
+    /** PENDING or CONFIRMED before the person declined or asked for a swap, so they can take it back. */
+    statusBeforeRequest: text().notNull().default(''),
     /** Actual HH:MM the person worked, set by a manager (BACKEND_TASKS №74) until clock-in exists (№75). */
     workedStart: text(),
     workedEnd: text(),

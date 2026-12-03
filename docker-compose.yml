@@ -103,6 +103,15 @@ services:
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-Seatiko <no-reply@seatiko.md>}
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-http://localhost}
+      # SMS and web push: outbox = stored only (/api/v1/admin/outbox); see .env.example for the real transports.
+      SMS_TRANSPORT: ${SMS_TRANSPORT:-outbox}
+      SMS_HTTP_URL: ${SMS_HTTP_URL:-}
+      SMS_HTTP_TOKEN: ${SMS_HTTP_TOKEN:-}
+      SMS_FROM: ${SMS_FROM:-Seatiko}
+      PUSH_TRANSPORT: ${PUSH_TRANSPORT:-outbox}
+      WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
+      WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-mailto:no-reply@seatiko.md}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       TWENTY_BASE_URL: http://twenty-server:3000

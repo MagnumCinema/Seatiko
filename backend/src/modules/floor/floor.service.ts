@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { eq } from 'drizzle-orm';
 import type { Env } from '../../config/env.schema.js';
 import { badRequest, conflict, forbidden, notFound } from '../../core/errors/domain-error.js';
@@ -11,12 +12,15 @@ import { presentTable } from '../catalog/catalog.presenter.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { VenueActivityService } from '../venue-activity/venue-activity.js';
-import { checkNumber, presentOrder } from '../orders/order.presenter.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { checkNumber, presentOrder, presentStaffOrder } from '../orders/order.presenter.js';
 import { type OrderRecord, OrdersRepository } from '../orders/orders.repository.js';
-import { FloorRepository, type SessionRow, type WaiterCallRow } from './floor.repository.js';
+import { ORDER_READY, type OrderReadyEvent, WAITER_CALLED, type WaiterCalledEvent } from '../staff-live/staff-live.events.js';
+import { type FloorListFilter, isOrderStatus, orderTransition, stageTimes } from './domain/order-flow.js';
+import { FloorRepository, type SessionRow, type StaffCallRow, type WaiterCallRow } from './floor.repository.js';
 
 const REASONS = ['order', 'bill', 'question', 'other', 'initial'];
-export const ORDER_STATUSES = ['DRAFT', 'SUBMITTED', 'PREPARING', 'READY', 'SERVED', 'PAID', 'CANCELLED'];
+export { ORDER_STATUSES } from './domain/order-flow.js';
 
 export function presentSession(s: SessionRow) {
   return {
@@ -33,8 +37,24 @@ export function presentSession(s: SessionRow) {
   };
 }
 
-export function presentCall(c: WaiterCallRow) {
-  return { id: c.id, session_id: c.sessionId, venue_id: c.venueId, table_id: c.tableId, reason: c.reason, status: c.status, created_at: formatDbTime(c.createdAt) };
+export function presentCall(c: WaiterCallRow | StaffCallRow) {
+  const staff = 'tableNumber' in c ? c : undefined;
+  return {
+    id: c.id,
+    session_id: c.sessionId,
+    venue_id: c.venueId,
+    table_id: c.tableId,
+    // Which table, who goes there and how long the guest waited (BACKEND_TASKS №52).
+    ...(staff?.tableNumber ? { table_number: staff.tableNumber } : {}),
+    reason: c.reason,
+    status: c.status,
+    created_at: formatDbTime(c.createdAt),
+    ...(c.acceptedAt ? { accepted_at: formatDbTime(c.acceptedAt) } : {}),
+    ...(c.acceptedBy ? { accepted_by: c.acceptedBy } : {}),
+    ...(staff?.acceptedByName ? { accepted_by_name: staff.acceptedByName } : {}),
+    ...(c.doneAt ? { done_at: formatDbTime(c.doneAt) } : {}),
+    updated_at: formatDbTime(c.updatedAt),
+  };
 }
 
 /** 18+ lines of a preorder wait for the in-person ID check before being served or paid. */
@@ -52,6 +72,8 @@ export class FloorService {
     private readonly catalog: CatalogService,
     private readonly tableState: TableStateRepository,
     private readonly journal: VenueActivityService,
+    private readonly notifications: NotificationsService,
+    private readonly events: EventEmitter2,
     private readonly clock: Clock,
     config: ConfigService<Env, true>,
   ) {
@@ -233,10 +255,10 @@ export class FloorService {
       if (hasPendingAgeCheck(o)) throw conflict('age_check_pending');
       const method = rawMethod.trim().toLowerCase();
       const patch: Partial<typeof orders.$inferInsert> = { updatedAt: now.toISOString() };
-      if (['app', 'card', 'online'].includes(method)) Object.assign(patch, { status: 'PAID', paymentMethod: 'app', paidAt: now.toISOString() });
+      if (['app', 'card', 'online'].includes(method)) Object.assign(patch, { status: 'PAID', paymentMethod: 'app', paidAt: now.toISOString() }, stageTimes(o, 'PAID', now.toISOString()));
       else if (['venue', 'cash', 'at_venue'].includes(method)) {
         patch.paymentMethod = 'venue';
-        if (!o.preorder && ['SUBMITTED', 'PREPARING', 'READY'].includes(o.status)) patch.status = 'SERVED';
+        if (!o.preorder && ['SUBMITTED', 'PREPARING', 'READY'].includes(o.status)) Object.assign(patch, { status: 'SERVED' }, stageTimes(o, 'SERVED', now.toISOString()));
       } else throw badRequest('bad_request');
       await this.repo.transaction(async (tx) => {
         if (!o.checkNumber) patch.checkNumber = checkNumber(now, (await this.orders.count(tx)) - 1);
@@ -253,6 +275,7 @@ export class FloorService {
     if (s.userId !== userId) throw forbidden();
     if (s.status !== 'ACTIVE') throw conflict('session_closed');
     if (!REASONS.includes(reason)) throw badRequest('invalid_reason');
+    const now = this.clock.now().toISOString();
     const call = await this.repo.insertCall({
       id: randomUUID(),
       sessionId,
@@ -260,16 +283,19 @@ export class FloorService {
       tableId: s.tableId,
       reason,
       status: 'PENDING',
-      createdAt: this.clock.now().toISOString(),
+      createdAt: now,
+      updatedAt: now,
     });
+    this.events.emit(WAITER_CALLED, { venueId: call.venueId, callId: call.id, tableId: call.tableId, reason } satisfies WaiterCalledEvent);
     return presentCall(call);
   }
 
   // Staff side (callers check venue access first).
 
-  async calls(venueId: string) {
+  /** Calls of a venue for the panel: open ones and those done on the day, as the filter says (BACKEND_TASKS №52). */
+  async calls(venueId: string, filter?: FloorListFilter) {
     if (!(await this.catalog.publishedVenue(venueId))) throw notFound('venue_not_found');
-    return (await this.repo.callsOf(venueId)).map(presentCall);
+    return (await this.repo.staffCalls(venueId, filter)).map(presentCall);
   }
 
   async call(id: string): Promise<WaiterCallRow> {
@@ -278,22 +304,41 @@ export class FloorService {
     return c;
   }
 
-  async acceptCall(id: string) {
-    const c = await this.call(id);
-    if (c.status !== 'PENDING') throw conflict('already_accepted');
-    return presentCall(await this.repo.setCallStatus(id, 'ACCEPTED'));
+  private async presentStaffCall(id: string) {
+    return presentCall((await this.repo.staffCall(id))!);
   }
 
-  async completeCall(id: string) {
-    const c = await this.call(id);
-    if (c.status === 'DONE') throw conflict('conflict');
-    return presentCall(await this.repo.setCallStatus(id, 'DONE'));
+  /** A waiter takes the call: the others see who goes to the table. */
+  async acceptCall(id: string, actorId = '') {
+    await this.call(id);
+    const now = this.clock.now().toISOString();
+    const moved = await this.repo.moveCall(id, ['PENDING'], { status: 'ACCEPTED', acceptedAt: now, acceptedBy: actorId, updatedAt: now });
+    if (!moved) throw conflict('already_accepted');
+    return this.presentStaffCall(id);
   }
 
-  async venueOrders(venueId: string) {
+  /** The guest was helped; a call nobody took is taken by whoever completes it. */
+  async completeCall(id: string, actorId = '') {
+    const c = await this.call(id);
+    const now = this.clock.now().toISOString();
+    const taken = c.acceptedBy ? {} : { acceptedAt: c.acceptedAt ?? now, acceptedBy: actorId };
+    const moved = await this.repo.moveCall(id, ['PENDING', 'ACCEPTED'], { status: 'DONE', doneAt: now, doneBy: actorId, updatedAt: now, ...taken });
+    if (!moved) throw conflict('conflict');
+    return this.presentStaffCall(id);
+  }
+
+  /** Orders of a venue for the panel, with their tables (BACKEND_TASKS №52). */
+  async venueOrders(venueId: string, filter: FloorListFilter = { open: true, closed: true }) {
     if (!(await this.catalog.publishedVenue(venueId))) throw notFound('not_found');
     const now = this.clock.now();
-    return (await this.orders.load(eq(orders.venueId, venueId))).map((o) => presentOrder(o, now));
+    const list = await this.orders.staffOrders(venueId, filter);
+    const where = await this.orders.tablesOf(list);
+    return list.map((o) => presentStaffOrder(o, now, where.get(o.id)));
+  }
+
+  private async presentForStaff(id: string) {
+    const o = (await this.orders.byId(id))!;
+    return presentStaffOrder(o, this.clock.now(), (await this.orders.tablesOf([o])).get(o.id));
   }
 
   async orderRecord(id: string): Promise<OrderRecord> {
@@ -302,23 +347,52 @@ export class FloorService {
     return o;
   }
 
-  /** Kitchen / floor status change; 18+ preorder lines must be checked before serving or payment. */
-  async setOrderStatus(id: string, status: string, actorId = '') {
-    const o = await this.orderRecord(id);
-    if (!ORDER_STATUSES.includes(status)) throw badRequest('bad_request');
-    if ((status === 'SERVED' || status === 'PAID') && hasPendingAgeCheck(o)) throw conflict('age_check_pending');
+  /**
+   * Kitchen / floor status change (BACKEND_TASKS №52): forward only (409 invalid_transition), each stage
+   * stamped once; cancelled only before serving, with a reason the guest is told. 18+ preorder lines must
+   * be checked before serving or payment. The same status again changes nothing.
+   */
+  async setOrderStatus(id: string, status: string, actorId = '', reason = '') {
+    if (!isOrderStatus(status)) throw badRequest('bad_request');
     const now = this.clock.now();
+    const at = now.toISOString();
+    let publish: () => void = () => {};
+    let moved = false;
     await this.repo.transaction(async (tx) => {
-      const patch: Partial<typeof orders.$inferInsert> = { status, updatedAt: now.toISOString() };
+      const o = await this.orders.lock(tx, id);
+      if (!o) throw notFound('not_found');
+      const move = orderTransition(o.status, status);
+      if (move === 'same') return;
+      if (move === 'invalid') throw conflict('invalid_transition', { from: o.status, to: status });
+      if ((status === 'SERVED' || status === 'PAID') && hasPendingAgeCheck(o)) throw conflict('age_check_pending');
+      if (status === 'CANCELLED' && !reason) throw badRequest('reason_required');
+      const patch: Partial<typeof orders.$inferInsert> = { status, updatedAt: at, ...stageTimes(o, status, at) };
       // Who served or closed it, for pay on personal sales (BACKEND_TASKS №74); the first one keeps it.
       if ((status === 'SERVED' || status === 'PAID') && actorId && !o.servedBy) patch.servedBy = actorId;
       if (status === 'PAID' && !o.paidAt) {
-        patch.paidAt = now.toISOString();
+        patch.paidAt = at;
         if (!o.paymentMethod) patch.paymentMethod = 'venue';
         if (!o.checkNumber) patch.checkNumber = checkNumber(now, (await this.orders.count(tx)) - 1);
       }
+      if (status === 'CANCELLED') patch.cancelReason = reason;
       await this.orders.update(tx, id, patch);
+      const label = o.checkNumber || id.slice(0, 8);
+      await this.journal.record(tx, {
+        venueId: o.venueId,
+        actorId,
+        action: status === 'CANCELLED' ? 'ORDER_CANCELLED' : 'ORDER_STATUS_CHANGED',
+        target: { type: 'order', id, label },
+        changes: [{ field: 'status', before: o.status, after: status }],
+        ...(reason && status === 'CANCELLED' ? { note: reason } : {}),
+      });
+      if (status === 'CANCELLED' && o.userId) {
+        publish = await this.notifications.notify('ORDER_CANCELLED', [o.userId], { venueId: o.venueId, orderId: id, reservationId: o.reservationId || undefined, at }, tx);
+      }
+      moved = true;
     });
-    return presentOrder((await this.orders.byId(id))!, now);
+    publish();
+    const order = await this.presentForStaff(id);
+    if (moved && status === 'READY') this.events.emit(ORDER_READY, { venueId: order.venue_id, orderId: id, actorId } satisfies OrderReadyEvent);
+    return order;
   }
 }

@@ -41,7 +41,7 @@ export type StaffFloor = {
   queue: WaitlistEntry[];
   tables: Table[];
   bookings: Reservation[];
-  /** Booking id → guest name (with venue.reservations only: the staff list has no names yet, backend task №53). */
+  /** Booking id → guest name from the owner list (an older staff list had no names; it now sends guest_name, №53). */
   names: Map<string, string>;
   venue: Venue | null;
   /** The last refresh failed: data on screen is from `updatedAt`. */

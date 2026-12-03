@@ -118,12 +118,40 @@ export const envSchema = z.object({
    */
   REQUIRE_EMAIL_VERIFICATION: z.stringbool().optional(),
 
+  /**
+   * SMS to guests (waitlist "your table is ready", BACKEND_TASKS №56). outbox: stored in
+   * outbound_messages only (development); http: POSTed as JSON to SMS_HTTP_URL (an SMS gateway).
+   */
+  SMS_TRANSPORT: z.enum(['outbox', 'http']).default('outbox'),
+  /** The gateway endpoint; it receives {from, to, text, reference} and answers 2xx when accepted. */
+  SMS_HTTP_URL: z.string().optional(),
+  /** Sent as "Authorization: Bearer …" to the gateway. */
+  SMS_HTTP_TOKEN: z.string().optional(),
+  /** Sender name or number shown to the guest. */
+  SMS_FROM: z.string().default('Seatiko'),
+
+  /**
+   * Browser push to staff (BACKEND_TASKS №55). outbox: stored in outbound_messages only;
+   * webpush: delivered with the VAPID key pair (generate once: npx web-push generate-vapid-keys).
+   */
+  PUSH_TRANSPORT: z.enum(['outbox', 'webpush']).default('outbox'),
+  WEB_PUSH_PUBLIC_KEY: z.string().optional(),
+  WEB_PUSH_PRIVATE_KEY: z.string().optional(),
+  /** Contact of the sender for push services: mailto:ops@… or https://… */
+  WEB_PUSH_SUBJECT: z.string().default('mailto:no-reply@seatiko.md'),
+
   /** Google's signing keys; only tests change it. */
   GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
 })
   .superRefine((env, ctx) => {
     if (env.MAIL_TRANSPORT === 'smtp' && !env.SMTP_URL) {
       ctx.addIssue({ code: 'custom', path: ['SMTP_URL'], message: 'MAIL_TRANSPORT=smtp needs SMTP_URL' });
+    }
+    if (env.SMS_TRANSPORT === 'http' && !env.SMS_HTTP_URL) {
+      ctx.addIssue({ code: 'custom', path: ['SMS_HTTP_URL'], message: 'SMS_TRANSPORT=http needs SMS_HTTP_URL' });
+    }
+    if (env.PUSH_TRANSPORT === 'webpush' && (!env.WEB_PUSH_PUBLIC_KEY || !env.WEB_PUSH_PRIVATE_KEY)) {
+      ctx.addIssue({ code: 'custom', path: ['WEB_PUSH_PRIVATE_KEY'], message: 'PUSH_TRANSPORT=webpush needs WEB_PUSH_PUBLIC_KEY and WEB_PUSH_PRIVATE_KEY' });
     }
     // Production refuses settings that are only safe on a developer machine.
     if (env.APP_ENV !== 'production') return;
