@@ -58,6 +58,10 @@ const changeBody = patchBody.extend({
   remove_photos: z.array(z.string().min(1)).max(8).optional(),
 });
 const photoBody = z.object({ url: z.string().min(1) });
+const orphanQuery = z.object({
+  dry_run: z.enum(['true', 'false']).optional(),
+  min_age_hours: z.coerce.number().int().min(0).max(720).default(24),
+});
 const photoOrderBody = z.object({ photos: z.array(z.string().min(1)).min(1).max(8) });
 const reviewBody = z.object({ status: z.string().min(1), reject_reason: z.string().optional() });
 const changeReviewBody = z.object({ status: z.string().min(1), note: z.string().optional() });
@@ -257,11 +261,14 @@ export class AdminApplicationsController {
     return { change_request: await this.apps.assignChange(user.id, id, body.assignee_user_id) };
   }
 
-  /** Storage clean-up (BACKEND_TASKS №51): ?dry_run=false deletes; by default only lists what would go. */
+  /**
+   * Storage clean-up (BACKEND_TASKS №51): ?dry_run=false deletes; by default only lists what would go.
+   * ?min_age_hours (0–720, default 24): unreferenced files younger than that stay.
+   */
   @Post('maintenance/orphan-media')
   @HttpCode(200)
-  cleanupOrphanMedia(@Query('dry_run') dryRun?: string) {
-    return this.apps.cleanupOrphanMedia(dryRun !== 'false');
+  cleanupOrphanMedia(@Query({ schema: orphanQuery }) q: z.infer<typeof orphanQuery>) {
+    return this.apps.cleanupOrphanMedia(q.dry_run !== 'false', q.min_age_hours);
   }
 
   @Post('change-requests/:id/review')

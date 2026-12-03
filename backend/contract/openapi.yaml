@@ -7117,8 +7117,10 @@ paths:
       operationId: CleanupOrphanMedia
       summary: Clean Up Orphan Media
       description: >-
-        BACKEND_TASKS №51: files under venues/<id>/ whose application or venue is gone, and uploads nothing uses (older
-        than a day). Lists them by default; ?dry_run=false deletes.
+        BACKEND_TASKS №51: files under venues/<id>/ (venue and application photos) and menu/<venue id>/ (dish photos)
+        whose application or venue is gone, and files nothing references (photos, cover, venue image, pending
+        change-request uploads, dish square and wide photos) older than min_age_hours. Lists them by default;
+        ?dry_run=false deletes.
       tags:
         - Administration
       security:
@@ -7130,6 +7132,14 @@ paths:
           schema:
             type: boolean
             default: true
+        - name: min_age_hours
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 720
+            default: 24
       responses:
         '200':
           description: OK

@@ -265,12 +265,17 @@ export class ApplicationsService {
       if (!app) throw notFound('not_found');
       if (app.ownerUserId !== userId && (await this.repo.userRole(userId, tx)) !== 'admin') throw forbidden();
       const venueIds = [app.id, ...(app.venueId ? [app.venueId] : [])];
-      const files = [...app.photoUrls, ...(await this.repo.menuImages(tx, venueIds))];
+      const dishes = await this.repo.menuImages(tx, venueIds);
+      const files = [...app.photoUrls, app.coverUrl, ...dishes.urls].filter(Boolean);
       await this.repo.remove(tx, app);
-      return { venueIds, files };
+      return { venueIds, files, keys: dishes.keys };
     });
-    for (const venueId of gone.venueIds) await this.media.deletePrefix(`venues/${venueId}/`);
+    for (const venueId of gone.venueIds) {
+      await this.media.deletePrefix(`venues/${venueId}/`);
+      await this.media.deletePrefix(`menu/${venueId}/`);
+    }
     await this.deleteFiles(gone.files);
+    for (const key of gone.keys) await this.media.delete(key);
     return { ok: true };
   }
 
@@ -279,14 +284,20 @@ export class ApplicationsService {
    * is gone, and uploads nothing uses any more (a change-request photo never sent, a replaced dish photo)
    * older than a day. `dryRun` only lists them.
    */
-  async cleanupOrphanMedia(dryRun: boolean) {
-    const { ids, urls } = await this.repo.mediaInUse();
-    const used = new Set([...urls].map((url) => this.media.keyOf(url)).filter((k): k is string => Boolean(k)));
-    const dayAgo = this.clock.now().getTime() - 24 * 3600_000;
-    const orphans = (await this.media.list('venues/')).filter((f) => {
+  /**
+   * Files under venues/<id>/ (venue and application photos) and menu/<venue id>/ (dish photos) whose
+   * owner is gone, and files nothing references that are older than `minAgeHours` (an upload is saved
+   * a moment after the file is stored, so a younger one may still be on its way).
+   */
+  async cleanupOrphanMedia(dryRun: boolean, minAgeHours = 24) {
+    const { ids, urls, keys } = await this.repo.mediaInUse();
+    const used = new Set([...keys, ...[...urls].map((url) => this.media.keyOf(url)).filter((k): k is string => Boolean(k))]);
+    const cutoff = this.clock.now().getTime() - minAgeHours * 3600_000;
+    const files = [...(await this.media.list('venues/')), ...(await this.media.list('menu/'))];
+    const orphans = files.filter((f) => {
       const owner = f.key.split('/')[1] ?? '';
       if (!ids.has(owner)) return true;
-      return !used.has(f.key) && f.lastModified.getTime() < dayAgo;
+      return !used.has(f.key) && f.lastModified.getTime() < cutoff;
     });
     if (!dryRun) for (const f of orphans) await this.media.delete(f.key);
     return { dry_run: dryRun, deleted: dryRun ? 0 : orphans.length, files: orphans.map((f) => ({ key: f.key, size: f.size })), bytes: orphans.reduce((n, f) => n + f.size, 0) };

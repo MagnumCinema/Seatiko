@@ -341,6 +341,39 @@ describe('files of a deleted application (№51)', () => {
     expect((await fetch(new URL(url, process.env.CONTRACT_BASE_URL ?? 'http://127.0.0.1:18090'))).status).toBe(404);
   });
 
+  it('the clean-up keeps the cover and both dish photos; deleting the application removes the dish photos', async () => {
+    const base = process.env.CONTRACT_BASE_URL ?? 'http://127.0.0.1:18090';
+    const status = async (url: string) => (await fetch(new URL(url, base))).status;
+    const { owner, appId } = await draft();
+    await addPhoto(owner.token, appId);
+    const cover = await addPhoto(owner.token, appId);
+    expect((await api('PATCH', `${application(appId)}/cover`, { token: owner.token, body: { url: cover } })).status).toBe(200);
+    const venueId = await publish(owner.token, appId);
+    const name = { ru: 'Плацинда', en: 'Placinta', ro: 'Plăcintă' };
+    const dish = await api('POST', `${restaurant(venueId)}/menu`, { token: owner.token, body: { category: { ru: 'Блюда', en: 'Dishes', ro: 'Feluri' }, name, price: 45 } });
+    expect(dish.status, JSON.stringify(dish.body)).toBe(200);
+    const form = new FormData();
+    form.append('photo', pngBlob(), 'dish.png');
+    const photo = await api('POST', `${restaurant(venueId)}/menu/${dish.body.item.id}/photo`, { token: owner.token, form });
+    expect(photo.status, JSON.stringify(photo.body)).toBe(200);
+    const { image_url: square, image_wide_url: wide } = photo.body.item;
+    expect(square && wide).toBeTruthy();
+
+    const admin = await login(DEMO.admin.email, DEMO.admin.password);
+    // min_age_hours=0: files nothing references go however new they are; the ones in use must stay.
+    const listed = await api('POST', '/api/v1/admin/maintenance/orphan-media', { token: admin, query: { min_age_hours: 0 } });
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    const keys = listed.body.files.map((f: any) => f.key as string);
+    for (const url of [cover, square, wide]) expect(keys.some((k: string) => url.endsWith(k)), url).toBe(false);
+    const cleaned = await api('POST', '/api/v1/admin/maintenance/orphan-media', { token: admin, query: { dry_run: 'false', min_age_hours: 0 } });
+    expect(cleaned.body.dry_run).toBe(false);
+    for (const url of [cover, square, wide]) expect(await status(url), url).toBe(200);
+    expect((await api('POST', '/api/v1/admin/maintenance/orphan-media', { token: admin, query: { min_age_hours: 721 } })).status).toBe(400);
+
+    expect((await api('DELETE', application(appId), { token: owner.token })).status).toBe(200);
+    for (const url of [cover, square, wide]) expect(await status(url), url).toBe(404);
+  });
+
   it('the clean-up lists files nothing uses (admin only)', async () => {
     expect((await api('POST', '/api/v1/admin/maintenance/orphan-media', { token: (await newOwner()).token })).status).toBe(403);
     const admin = await login(DEMO.admin.email, DEMO.admin.password);
