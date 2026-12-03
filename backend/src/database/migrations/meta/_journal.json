@@ -176,6 +176,13 @@
       "when": 1796302310400,
       "tag": "0024_menu_stop_photos_version",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796303301430,
+      "tag": "0025_admin_console",
+      "breakpoints": true
     }
   ]
 }

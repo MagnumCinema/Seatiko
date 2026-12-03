@@ -25,6 +25,7 @@ import {
   noShowAt,
   tstzrange,
 } from './domain/rules.js';
+import { PlatformAuditService } from '../platform-audit/platform-audit.js';
 import { presentReservation } from './reservations.presenter.js';
 import { type ReservationRow, ReservationsRepository, type TableRow, type Tx } from './reservations.repository.js';
 
@@ -53,6 +54,7 @@ export class ReservationsService {
     private readonly tableState: TableStateRepository,
     private readonly journal: VenueActivityService,
     private readonly clock: Clock,
+    private readonly audit: PlatformAuditService,
   ) {}
 
   /** A journal entry about a booking (BACKEND_TASKS №33), in the caller's transaction. */
@@ -401,6 +403,30 @@ export class ReservationsService {
       await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [id]), now);
       publish.push(...(await this.cancelPreorder(tx, r, now.toISOString())));
       publish.push(await this.notifications.notify('RESERVATION_CANCELLED', [r.userId], { venueId: r.venueId, reservationId: id, at: r.reservedFor }, tx));
+    });
+    for (const p of publish) p();
+    return this.present(id);
+  }
+
+  /**
+   * Seatiko support cancels a booking with a reason (BACKEND_TASKS №83): the same effect as the venue's
+   * cancellation (tables and the unstarted preorder released, the venue's journal, the guest notified),
+   * marked `cancelled_by: support`. Only a booking whose guest is still expected: 409 invalid_status for
+   * one cancelled, a no-show or a guest already seated. Admins only (the controller checks the role).
+   */
+  async cancelBySupport(adminId: string, id: string, reason: string) {
+    const publish: Array<() => void> = [];
+    await this.repo.transaction(async (tx) => {
+      const r = await this.repo.lock(tx, id);
+      if (!r) throw notFound('reservation_not_found');
+      await this.expected(tx, r);
+      const now = this.clock.now();
+      await this.repo.update(tx, id, { status: 'CANCELLED', cancelledBy: 'support', cancelReason: reason, updatedAt: now.toISOString() });
+      await this.log(tx, r, adminId, 'RESERVATION_CANCELLED', { changes: [{ field: 'status', before: r.status, after: 'CANCELLED' }], note: reason });
+      await this.tableState.refresh(tx, await this.tableState.releaseBookings(tx, [id]), now);
+      publish.push(...(await this.cancelPreorder(tx, r, now.toISOString())));
+      publish.push(await this.notifications.notify('RESERVATION_CANCELLED', [r.userId], { venueId: r.venueId, reservationId: id, at: r.reservedFor, note: reason }, tx));
+      await this.audit.record({ actorId: adminId, action: 'reservation.cancelled', target: { type: 'reservation', id }, before: { status: r.status }, after: { status: 'CANCELLED', cancelled_by: 'support' }, note: reason }, tx);
     });
     for (const p of publish) p();
     return this.present(id);

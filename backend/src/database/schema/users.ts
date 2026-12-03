@@ -99,6 +99,10 @@ export const notifications = pgTable(
     venueId: text().notNull().default(''),
     reservationId: text().notNull().default(''),
     orderId: text().notNull().default(''),
+    /** The restaurant application a moderation notification is about (BACKEND_TASKS №76). */
+    applicationId: text().notNull().default(''),
+    /** Text for the recipient: the reject reason or the moderator's note. */
+    note: text().notNull().default(''),
     at: ts('at'),
     createdAt: ts('created_at').notNull().defaultNow(),
     readAt: ts('read_at'),

@@ -52,4 +52,10 @@ describe("notifications", () => {
     expect(mergeNotification(list, n("1")).map((x) => x.id)).toEqual(["1", "2"]);
     expect(mergeNotification(list, n("3"), 2).map((x) => x.id)).toEqual(["3", "2"]);
   });
+  it("sends owners to the cabinet for moderation outcomes (№76)", () => {
+    expect(notificationHref({ kind: "APPLICATION_REJECTED" }, "restaurant")).toBe("/cabinet");
+    expect(notificationHref({ kind: "VENUE_SUSPENDED" }, "guest")).toBe("/cabinet");
+    expect(notificationHref({ kind: "APPLICATION_PUBLISHED" }, "admin")).toBe("/admin");
+    expect(notificationTextKey({ kind: "BOOKING_PAUSED_BY_ADMIN" })).toBe("notify.booking_paused_by_admin");
+  });
 });

@@ -24,7 +24,29 @@ export const NOTIFICATION_TEXT: Record<string, MessageKey> = {
   OWNERSHIP_TRANSFER_CANCELLED: "notify.ownership_cancelled",
   OWNERSHIP_TRANSFER_ACCEPTED: "notify.ownership_accepted",
   OWNERSHIP_TRANSFER_DECLINED: "notify.ownership_declined",
+  APPLICATION_APPROVED: "notify.application_approved",
+  APPLICATION_REJECTED: "notify.application_rejected",
+  APPLICATION_PUBLISHED: "notify.application_published",
+  CHANGE_REQUEST_APPROVED: "notify.change_request_approved",
+  CHANGE_REQUEST_REJECTED: "notify.change_request_rejected",
+  VENUE_SUSPENDED: "notify.venue_suspended",
+  VENUE_RESTORED: "notify.venue_restored",
+  BOOKING_PAUSED_BY_ADMIN: "notify.booking_paused_by_admin",
+  BOOKING_RESUMED_BY_ADMIN: "notify.booking_resumed_by_admin",
 };
+
+/** To the owner: moderation and admin actions on their venue (BACKEND_TASKS №76, №78, №82). */
+const MODERATION_KINDS = new Set([
+  "APPLICATION_APPROVED",
+  "APPLICATION_REJECTED",
+  "APPLICATION_PUBLISHED",
+  "CHANGE_REQUEST_APPROVED",
+  "CHANGE_REQUEST_REJECTED",
+  "VENUE_SUSPENDED",
+  "VENUE_RESTORED",
+  "BOOKING_PAUSED_BY_ADMIN",
+  "BOOKING_RESUMED_BY_ADMIN",
+]);
 
 /** To the previous owner: what became of their offer (their cabinet, or the staff panel as a co-owner). */
 const OWNER_ANSWERS = new Set(["OWNERSHIP_TRANSFER_ACCEPTED", "OWNERSHIP_TRANSFER_DECLINED"]);
@@ -40,6 +62,7 @@ export function notificationHref(n: Pick<AppNotification, "kind">, role?: string
   // Offers of a venue are answered in the account, whatever the role (BACKEND_TASKS №21).
   if (n.kind === "OWNERSHIP_TRANSFER_OFFERED" || n.kind === "OWNERSHIP_TRANSFER_CANCELLED") return "/account#ownership";
   if (role === "restaurant" && OWNER_ANSWERS.has(n.kind)) return "/cabinet";
+  if (MODERATION_KINDS.has(n.kind) && role !== "admin") return "/cabinet";
   if (role === "staff") return "/staff";
   if (role === "restaurant" && (STAFF_KINDS.has(n.kind) || n.kind === "PREORDER_PREPARING")) return "/cabinet";
   if (role === "admin") return "/admin";

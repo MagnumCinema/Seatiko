@@ -124,6 +124,16 @@ Twenty manual edit → signed webhook → validation → persistent state
 5. Создайте webhook в Twenty. Укажите URL `http://api.seatiko.local:8080/api/v1/integrations/twenty/webhook`, тот же секрет и события `person.updated`, `company.updated`, `reservation.updated`, `eventRequest.updated` и `staffShift.updated`. При выборе роли укажите роль с доступом к этим объектам.
 6. В админке Seatiko откройте вкладку CRM. На ней видны результат последней синхронизации и время последнего подписанного события.
 
+### Ключ `TWENTY_API_KEY` устарел (401 Token invalid)
+
+Twenty отвечает `401 Token invalid`, когда ключ отозван, истёк или выдан другим workspace (например, после пересоздания базы Twenty на локальном стенде). API Seatiko повторяет сверку один раз, затем показывает во вкладке CRM `last_error_code: crm_token_invalid` и подсказку `hint`; кнопки сверки отвечают `502 crm_token_invalid` (BACKEND_TASKS №84). Как обновить:
+
+1. Twenty → Settings → APIs & Webhooks → Create key (те же права, что в шаге 2 выше).
+2. Замените `TWENTY_API_KEY` в `.env` в корне проекта.
+3. Перезапустите API (`docker compose -p virtual-restaurant up -d --no-deps --force-recreate nest-api` или перезапуск `node dist/main.js`). Следующая сверка пройдёт сама; можно нажать «Синхронизировать» в админке.
+
+Один объект можно отправить заново без полной сверки: `POST /api/v1/admin/integrations/twenty/sync` `{ "object": "people" | "companies" | "reservations", "id": "…" }` (ресторан — по id заявки или заведения). `422 not_in_crm` — CRM этот объект не хранит (демо, админы, гости без броней в реальных ресторанах); `502 crm_record_failed` — Twenty отклонил запись, в ответе его сообщение.
+
 Compose задаёт внутренний адрес CRM `http://twenty-server:3000` — и для API Seatiko, и для функций приложения внутри Twenty (`SERVER_INTERNAL_URL`). Для локального webhook Compose отключает outbound safe mode Twenty. При развёртывании за пределами локальной сети включите safe mode и используйте публичный HTTPS URL webhook.
 
 [Документация Twenty по webhook](https://docs.twenty.com/developers/extend/webhooks)

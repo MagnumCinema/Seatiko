@@ -235,6 +235,8 @@ export const VENUE_MODERATION_ACTIONS = new Set([
   "APPLICATION_REJECTED",
   "APPLICATION_PUBLISHED",
   "APPLICATION_WITHDRAWN",
+  "VENUE_SUSPENDED",
+  "VENUE_RESTORED",
 ]);
 
 export function openChangeRequests(rows: ProfileChangeRequest[]): ProfileChangeRequest[] {

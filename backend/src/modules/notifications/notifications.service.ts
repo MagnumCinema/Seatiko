@@ -39,9 +39,34 @@ export type NotificationKind =
   /** To the previous owner: the recipient took the venue over. */
   | 'OWNERSHIP_TRANSFER_ACCEPTED'
   /** To the owner: the recipient declined. */
-  | 'OWNERSHIP_TRANSFER_DECLINED';
+  | 'OWNERSHIP_TRANSFER_DECLINED'
+  // To the owner, about moderation (BACKEND_TASKS №76); `application_id` is set, `note` holds the reason.
+  /** The application is approved (publication comes next). */
+  | 'APPLICATION_APPROVED'
+  /** The application is rejected; `note` = the reject reason. */
+  | 'APPLICATION_REJECTED'
+  /** The venue is live on the site. */
+  | 'APPLICATION_PUBLISHED'
+  /** A profile change request is approved and applied; `note` = the moderator's note, if any. */
+  | 'CHANGE_REQUEST_APPROVED'
+  /** A profile change request is rejected; `note` = the moderator's note. */
+  | 'CHANGE_REQUEST_REJECTED'
+  /** An admin took the venue off the site (BACKEND_TASKS №78); `note` = the reason. */
+  | 'VENUE_SUSPENDED'
+  /** The venue is back on the site. */
+  | 'VENUE_RESTORED'
+  /** An admin paused or resumed online booking of the venue (BACKEND_TASKS №82); `note` = the reason. */
+  | 'BOOKING_PAUSED_BY_ADMIN'
+  | 'BOOKING_RESUMED_BY_ADMIN';
 
-export type NotificationRef = { venueId?: string; reservationId?: string; orderId?: string; at?: Date | string | null };
+export type NotificationRef = {
+  venueId?: string;
+  reservationId?: string;
+  orderId?: string;
+  applicationId?: string;
+  note?: string;
+  at?: Date | string | null;
+};
 
 const EMPTY = { ru: '', en: '', ro: '' };
 
@@ -56,6 +81,8 @@ export function presentNotification(n: NotificationRow) {
     venue_name: n.venueName ?? EMPTY,
     ...(n.reservationId ? { reservation_id: n.reservationId } : {}),
     ...(n.orderId ? { order_id: n.orderId } : {}),
+    ...(n.applicationId ? { application_id: n.applicationId } : {}),
+    ...(n.note ? { note: n.note } : {}),
     ...(n.at ? { at: formatDbTime(n.at) } : {}),
     created_at: formatDbTime(n.createdAt),
     ...(n.readAt ? { read_at: formatDbTime(n.readAt) } : {}),
@@ -91,6 +118,8 @@ export class NotificationsService {
       venueId: ref.venueId ?? '',
       reservationId: ref.reservationId ?? '',
       orderId: ref.orderId ?? '',
+      applicationId: ref.applicationId ?? '',
+      note: ref.note ?? '',
       at,
       createdAt: now,
       readAt: null,

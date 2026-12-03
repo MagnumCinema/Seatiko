@@ -2277,7 +2277,16 @@ export type NotificationKind =
   | "OWNERSHIP_TRANSFER_OFFERED"
   | "OWNERSHIP_TRANSFER_CANCELLED"
   | "OWNERSHIP_TRANSFER_ACCEPTED"
-  | "OWNERSHIP_TRANSFER_DECLINED";
+  | "OWNERSHIP_TRANSFER_DECLINED"
+  | "APPLICATION_APPROVED"
+  | "APPLICATION_REJECTED"
+  | "APPLICATION_PUBLISHED"
+  | "CHANGE_REQUEST_APPROVED"
+  | "CHANGE_REQUEST_REJECTED"
+  | "VENUE_SUSPENDED"
+  | "VENUE_RESTORED"
+  | "BOOKING_PAUSED_BY_ADMIN"
+  | "BOOKING_RESUMED_BY_ADMIN";
 
 /** In-app notification (GET /me/notifications, live via /me/notifications/stream). */
 export type AppNotification = {
@@ -2288,6 +2297,9 @@ export type AppNotification = {
   venue_name?: LocalizedString;
   reservation_id?: string;
   order_id?: string;
+  /** Moderation notifications (BACKEND_TASKS №76): the application and the reason or note. */
+  application_id?: string;
+  note?: string;
   at?: string;
   created_at: string;
   read_at?: string;
