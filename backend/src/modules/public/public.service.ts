@@ -3,7 +3,6 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, avg, count, eq, gt, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { tables, venues } from '../../database/schema/index.js';
-import { CrmService } from '../crm/crm.service.js';
 import { OpenPlacesService } from '../open-places/open-places.service.js';
 
 type StatsCache = { at: number; body: Record<string, unknown> };
@@ -25,7 +24,6 @@ export class PublicService {
 
   constructor(
     @InjectDrizzle() private readonly db: Database,
-    private readonly crm: CrmService,
     private readonly openPlaces: OpenPlacesService,
   ) {}
 
@@ -76,8 +74,7 @@ export class PublicService {
       dbOk = false;
     }
 
-    const crm = this.crm.status();
-    const crmDegraded = this.crm.enabled && !crm.healthy;
+    // Booking stays up when only Twenty CRM sync is unhealthy — guests can still reserve.
     let mapOk = true;
     try {
       await this.openPlaces.lastUpdated();
@@ -88,7 +85,7 @@ export class PublicService {
     // Notifications: in-app table is reachable when the DB is; push providers are not wired yet.
     const services = {
       api: (dbOk ? 'ok' : 'down') as 'ok' | 'down',
-      booking: (dbOk ? (crmDegraded ? 'degraded' : 'ok') : 'down') as 'ok' | 'degraded' | 'down',
+      booking: (dbOk ? 'ok' : 'down') as 'ok' | 'down',
       map: (dbOk ? (mapOk ? 'ok' : 'degraded') : 'down') as 'ok' | 'degraded' | 'down',
       notifications: (dbOk ? 'ok' : 'down') as 'ok' | 'down',
     };
