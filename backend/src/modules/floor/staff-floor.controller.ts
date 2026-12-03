@@ -5,6 +5,7 @@ import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorato
 import { badRequest, forbidden } from '../../core/errors/domain-error.js';
 import { AdultService } from '../adult/adult.service.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
+import { venueDayStart } from '../venue-admin/domain/reservation-list.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import { FloorService } from './floor.service.js';
 
@@ -80,10 +81,12 @@ export class StaffFloorController {
     return { order: await this.adult.ageCheck(user.id, id, body.id_document_checked ?? false, body.approved ?? false) };
   }
 
+  /** With the guest's name; ?day=YYYY-MM-DD keeps the bookings of one venue day (BACKEND_TASKS №53). */
   @Get('reservations')
-  async venueReservations(@CurrentUser() user: AuthUser, @Query('venue_id') venueId?: string) {
+  async venueReservations(@CurrentUser() user: AuthUser, @Query('venue_id') venueId?: string, @Query('day') day?: string) {
     await this.access.requireStaff(user.id, venueId, 'floor.tables', 'venue.reservations');
-    return { reservations: await this.reservations.forVenue(venueId!) };
+    const range = day ? { from: venueDayStart(day), to: venueDayStart(day, 1) } : undefined;
+    return { reservations: await this.reservations.forVenue(venueId!, range) };
   }
 
   /** Staff confirm the checked-in guest is 18+ after seeing an ID. */

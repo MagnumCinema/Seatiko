@@ -55,6 +55,9 @@ export const applications = pgTable(
 );
 
 /** A draft's booking rules, by the venue column they become on publication. */
+/** A minimum-staffing rule of a role: ISO weekdays 1–7, at least `min` people, all day or from–to ("HH:MM"; to ≤ from runs past midnight). */
+export type StaffingRule = { id: string; days: number[]; from?: string; to?: string; min: number };
+
 export type ApplicationBookingRules = Partial<{
   bookingIntervalMin: number;
   holdMinutes: number;
@@ -189,6 +192,8 @@ export const venueRoles = pgTable(
     /** Preset roles can be renamed or recoloured but not deleted. */
     isSystem: boolean().notNull().default(false),
     permissions: textList('permissions'),
+    /** Minimum people of the role on shift (BACKEND_TASKS №31): up to 6 rules, see domain/min-staffing.ts. */
+    minStaffing: jsonb('min_staffing').$type<StaffingRule[]>().notNull().default([]),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [uniqueIndex().on(t.venueId, t.key)],

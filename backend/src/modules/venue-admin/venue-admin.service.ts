@@ -8,6 +8,7 @@ import { presentMenuItem, presentTable, presentVenue, sortMenu } from '../catalo
 import { CatalogService } from '../catalog/catalog.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
+import { guestName } from '../reservations/reservations.presenter.js';
 import { normalizeZone } from '../waitlist/waitlist.service.js';
 import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import type { Capability } from '../venue-roles/domain/role-presets.js';
@@ -300,7 +301,7 @@ export class VenueAdminService {
           table_number: tableNumber ?? 0,
           table_ids: tableIds.length ? tableIds : [r.tableId],
           table_numbers: tableNumbers.length ? tableNumbers : tableNumber ? [tableNumber] : [],
-          guest_name: guest?.displayName.trim() || `${guest?.firstName ?? ''} ${guest?.lastName ?? ''}`.trim(),
+          guest_name: guestName(guest),
           guest_email: guest?.email ?? '',
           ...(phone ? { guest_phone: phone } : {}),
           guests: r.guests,

@@ -4782,6 +4782,12 @@ paths:
                   type: array
                   items:
                     type: string
+                min_staffing:
+                  type: array
+                  description: Replaces the role's minimum staffing rules (BACKEND_TASKS №31); [] clears them. 400 invalid_min_staffing with reason days | min | window | too_many_rules.
+                  maxItems: 6
+                  items:
+                    $ref: '#/components/schemas/StaffingRule'
       responses:
         '201':
           description: OK
@@ -4873,6 +4879,12 @@ paths:
                   type: array
                   items:
                     type: string
+                min_staffing:
+                  type: array
+                  description: Replaces the role's minimum staffing rules (BACKEND_TASKS №31); [] clears them. 400 invalid_min_staffing with reason days | min | window | too_many_rules.
+                  maxItems: 6
+                  items:
+                    $ref: '#/components/schemas/StaffingRule'
       responses:
         '200':
           description: OK
@@ -5133,6 +5145,100 @@ paths:
                     items:
                       type: string
                       enum: [short_rest]
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/shifts/coverage:
+    get:
+      operationId: GetVenueShiftCoverage
+      summary: Days And Hours Below The Roles' Minimum Staffing
+      description: >-
+        BACKEND_TASKS №31. Counts confirmed and waiting shifts (declined and swap-requested do not count),
+        the same way as the planner. Any member of the venue may read it.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          description: YYYY-MM-DD, default today in Chisinau.
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          description: YYYY-MM-DD, default from + 6 days; at most 62 days (400 range_too_long, invalid_range).
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date
+                  to:
+                    type: string
+                    format: date
+                  roles_with_rules:
+                    type: array
+                    items:
+                      type: string
+                  shortages:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        date:
+                          type: string
+                          format: date
+                        role:
+                          type: string
+                        rule_id:
+                          type: string
+                        need:
+                          type: integer
+                        have:
+                          type: integer
+                          description: Lowest head count (inside the window for a window rule).
+                        window:
+                          type: object
+                          nullable: true
+                          properties:
+                            from:
+                              type: string
+                            to:
+                              type: string
+                        gaps:
+                          type: array
+                          description: Stretches of a window below the minimum ("HH:MM"; past midnight wraps).
+                          items:
+                            type: object
+                            properties:
+                              from:
+                                type: string
+                              to:
+                                type: string
+                              have:
+                                type: integer
+                  short_days:
+                    type: object
+                    description: Role key to the dates below the minimum.
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                        format: date
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/shifts/batch:
@@ -6671,9 +6777,43 @@ components:
             create, change, assign or remove only roles whose permissions they have themselves.
           items:
             $ref: '#/components/schemas/VenuePermission'
+        min_staffing:
+          type: array
+          description: Minimum people of the role on shift (BACKEND_TASKS №31), up to 6 rules.
+          items:
+            $ref: '#/components/schemas/StaffingRule'
         created_at:
           type: string
           format: date-time
+    StaffingRule:
+      type: object
+      required: [days, min]
+      description: >-
+        "On these weekdays at least `min` people of the role", for the whole day or from–to. A window with
+        `to` at or before `from` runs past midnight (22:00–02:00).
+      properties:
+        id:
+          type: string
+          description: Stable rule id; given by the server when missing or repeated.
+        days:
+          type: array
+          description: ISO weekdays, 1 Monday … 7 Sunday.
+          minItems: 1
+          maxItems: 7
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+        from:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+        to:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+        min:
+          type: integer
+          minimum: 1
+          maximum: 20
     StaffMember:
       type: object
       properties:

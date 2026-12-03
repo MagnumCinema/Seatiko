@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, desc, eq, gt, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { eventInquiries, reservations, reservationTables, sessions, tables, tableWatches, venues } from '../../database/schema/index.js';
+import { eventInquiries, reservations, reservationTables, sessions, tables, tableWatches, users, venues } from '../../database/schema/index.js';
 
 export type ReservationRow = typeof reservations.$inferSelect;
 export type TableRow = typeof tables.$inferSelect;
@@ -44,8 +44,28 @@ export class ReservationsRepository {
     return rows.map(({ r, venueName }) => ({ ...r, venueName }));
   }
 
-  byVenue(venueId: string): Promise<ReservationRow[]> {
-    return this.db.select().from(reservations).where(eq(reservations.venueId, venueId)).orderBy(asc(reservations.reservedFor));
+  /** Bookings of a venue, optionally only those starting in [from, to). */
+  byVenue(venueId: string, range?: { from: Date; to: Date }): Promise<ReservationRow[]> {
+    return this.db
+      .select()
+      .from(reservations)
+      .where(
+        and(
+          eq(reservations.venueId, venueId),
+          range ? gte(reservations.reservedFor, range.from.toISOString()) : undefined,
+          range ? lt(reservations.reservedFor, range.to.toISOString()) : undefined,
+        ),
+      )
+      .orderBy(asc(reservations.reservedFor));
+  }
+
+  /** Name parts of the guests behind these bookings. */
+  guestNames(userIds: string[]): Promise<Array<{ id: string; displayName: string; firstName: string; lastName: string }>> {
+    if (!userIds.length) return Promise.resolve([]);
+    return this.db
+      .select({ id: users.id, displayName: users.displayName, firstName: users.firstName, lastName: users.lastName })
+      .from(users)
+      .where(inArray(users.id, [...new Set(userIds)]));
   }
 
   async heldTables(reservationIds: string[], db: Db = this.db): Promise<HeldTable[]> {

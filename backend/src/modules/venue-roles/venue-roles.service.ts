@@ -21,9 +21,10 @@ import {
   type RoleSeed,
   validColor,
 } from './domain/role-presets.js';
+import { cleanMinStaffing, storedMinStaffing, type StaffingRuleInput } from './domain/min-staffing.js';
 import { type Db, type RoleRow, VenueRolesRepository } from './venue-roles.repository.js';
 
-export type RoleInput = { name?: string; color?: string; in_schedule?: boolean; position?: number; permissions?: string[] };
+export type RoleInput = { name?: string; color?: string; in_schedule?: boolean; position?: number; permissions?: string[]; min_staffing?: StaffingRuleInput[] };
 
 export const presentRole = (r: RoleRow) => ({
   id: r.id,
@@ -35,6 +36,7 @@ export const presentRole = (r: RoleRow) => ({
   position: r.position,
   is_system: r.isSystem,
   permissions: r.permissions,
+  min_staffing: storedMinStaffing(r.minStaffing),
   created_at: formatDbTime(r.createdAt),
 });
 
@@ -121,6 +123,7 @@ export class VenueRolesService {
         position: Math.max(-1, ...roles.map((r) => r.position)) + 1,
         isSystem: false,
         permissions,
+        minStaffing: cleanMinStaffing(input.min_staffing ?? []),
         createdAt: this.clock.now().toISOString(),
       },
     ]);
@@ -168,9 +171,10 @@ export class VenueRolesService {
       patch.permissions = cleanPermissions(input.permissions);
       assertGrantable(standing, patch.permissions);
     }
+    if (input.min_staffing !== undefined) patch.minStaffing = cleanMinStaffing(input.min_staffing);
     if (!Object.keys(patch).length) return presentRole(role);
     const updated = await this.repo.updateRole(role.id, patch);
-    const pick = (r: RoleRow) => ({ name: r.name, color: r.color, in_schedule: r.inSchedule, position: r.position, permissions: r.permissions });
+    const pick = (r: RoleRow) => ({ name: r.name, color: r.color, in_schedule: r.inSchedule, position: r.position, permissions: r.permissions, min_staffing: storedMinStaffing(r.minStaffing) });
     const changes = changesOf(pick(role), pick(updated));
     if (changes.length) await this.journal.log({ venueId: role.venueId, actorId: ownerId, action: 'ROLE_UPDATED', target: { type: 'role', id: role.id, label: updated.name || role.key }, changes });
     return presentRole(updated);

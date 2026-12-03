@@ -60,3 +60,63 @@ describe('shift rules on the server (№30)', () => {
     ]);
   });
 });
+
+describe('minimum staffing per role (№31)', () => {
+  const roles = () => `/api/v1/restaurant/venues/${venue.venueId}/roles`;
+  const day = chisinauDate(50);
+  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay() || 7;
+  let roleId: string;
+
+  beforeAll(async () => {
+    const list = await api('GET', roles(), { token: venue.ownerToken });
+    roleId = list.body.roles.find((r: any) => r.key === member.role).id;
+  });
+
+  it('keeps the rules with the role, checked and with ids', async () => {
+    const res = await api('PATCH', `${roles()}/${roleId}`, {
+      token: venue.ownerToken,
+      body: { min_staffing: [{ days: [7, 1, 2, 3, 4, 5, 6, 6], min: 2 }, { id: 'evening', days: [weekday], from: '18:00', to: '23:00', min: 1 }] },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.role.min_staffing).toEqual([
+      { id: expect.any(String), days: [1, 2, 3, 4, 5, 6, 7], min: 2 },
+      { id: 'evening', days: [weekday], from: '18:00', to: '23:00', min: 1 },
+    ]);
+    const list = await api('GET', roles(), { token: venue.ownerToken });
+    expect(list.body.roles.find((r: any) => r.id === roleId).min_staffing).toHaveLength(2);
+  });
+
+  it('refuses rules the planner could not show', async () => {
+    const half = await api('PATCH', `${roles()}/${roleId}`, { token: venue.ownerToken, body: { min_staffing: [{ days: [1], from: '18:00', min: 1 }] } });
+    expect(half.status).toBe(400);
+    expect(half.body).toMatchObject({ error: 'invalid_min_staffing', reason: 'window' });
+    const many = await api('PATCH', `${roles()}/${roleId}`, { token: venue.ownerToken, body: { min_staffing: Array.from({ length: 7 }, () => ({ days: [1], min: 1 })) } });
+    expect(many.body).toMatchObject({ error: 'invalid_min_staffing', reason: 'too_many_rules' });
+  });
+
+  it('reports the days and hours below the minimum', async () => {
+    expect((await add({ date: day, start_time: '10:00', end_time: '20:00' })).status).toBe(201);
+    const res = await api('GET', `${shifts()}/coverage?from=${day}&to=${day}`, { token: venue.ownerToken });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.roles_with_rules).toContain(member.role);
+    expect(res.body.shortages).toEqual([
+      { date: day, role: member.role, rule_id: expect.any(String), need: 2, have: 1, window: null, gaps: [] },
+      { date: day, role: member.role, rule_id: 'evening', need: 1, have: 0, window: { from: '18:00', to: '23:00' }, gaps: [{ from: '20:00', to: '23:00', have: 0 }] },
+    ]);
+    expect(res.body.short_days).toEqual({ [member.role]: [day] });
+    // The team sees it too.
+    expect((await api('GET', `${shifts()}/coverage?from=${day}&to=${day}`, { token: person.token })).status).toBe(200);
+  });
+
+  it('checks the period', async () => {
+    expect((await api('GET', `${shifts()}/coverage?from=${day}&to=${chisinauDate(49)}`, { token: venue.ownerToken })).body.error).toBe('invalid_range');
+    expect((await api('GET', `${shifts()}/coverage?from=${chisinauDate(1)}&to=${chisinauDate(80)}`, { token: venue.ownerToken })).body.error).toBe('range_too_long');
+    const week = await api('GET', `${shifts()}/coverage`, { token: venue.ownerToken });
+    expect(week.body).toMatchObject({ from: chisinauDate(0), to: chisinauDate(6) });
+  });
+
+  it('[] clears the rules', async () => {
+    const res = await api('PATCH', `${roles()}/${roleId}`, { token: venue.ownerToken, body: { min_staffing: [] } });
+    expect(res.body.role.min_staffing).toEqual([]);
+  });
+});

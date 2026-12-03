@@ -5,6 +5,7 @@ import { Clock, formatDbTime, venueLocalParts } from '../../core/time/time.js';
 import { VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import type { ActivityChange } from '../../database/schema/index.js';
+import { clockOf, findShortages, storedMinStaffing } from '../venue-roles/domain/min-staffing.js';
 import { type RoleLabel, VenueRolesService } from '../venue-roles/venue-roles.service.js';
 import { addDays, dayDiff, SHIFT_RESPONSES, type ShiftProblem, shiftProblems, validDate } from './domain/shift-rules.js';
 import { type MemberRow, type ShiftRow, StaffTeamRepository, type Tx } from './staff-team.repository.js';
@@ -373,6 +374,34 @@ export class StaffTeamService {
     const venueId = standing.venueId;
     const filter = role && role !== 'all' ? role.trim() : undefined;
     return this.presentShifts(await this.repo.shiftsOf(venueId, filter));
+  }
+
+  /**
+   * Days and hours below the roles' minimum staffing (BACKEND_TASKS №31), for a week or a month:
+   * the same count as the planner. Default from today for 7 days; at most 62 days.
+   */
+  async coverage(userId: string, id: string, fromRaw?: string, toRaw?: string) {
+    const standing = await this.access.standing(userId, id);
+    if (!standing) throw forbidden();
+    const from = fromRaw?.trim() || this.venueToday();
+    const to = toRaw?.trim() || addDays(from, 6);
+    if (!validDate(from) || !validDate(to) || to < from) throw badRequest('invalid_range');
+    if (dayDiff(from, to) > 61) throw badRequest('range_too_long', { max_days: 62 });
+    const roles = (await this.roles.ensure(standing.venueId)).map((r) => ({ key: r.key, rules: storedMinStaffing(r.minStaffing) }));
+    const dates = Array.from({ length: dayDiff(from, to) + 1 }, (_, i) => addDays(from, i));
+    const shifts = await this.repo.shiftsBetween(standing.venueId, addDays(from, -1), addDays(to, 1));
+    const shortages = findShortages(roles, shifts, dates).map(({ date, role, coverage: c }) => ({
+      date,
+      role,
+      rule_id: c.rule.id,
+      need: c.need,
+      have: c.have,
+      window: c.rule.from && c.rule.to ? { from: c.rule.from, to: c.rule.to } : null,
+      gaps: c.gaps.map((g) => ({ from: clockOf(g.from), to: clockOf(g.to), have: g.have })),
+    }));
+    const shortDays: Record<string, string[]> = {};
+    for (const s of shortages) if (!shortDays[s.role]?.includes(s.date)) (shortDays[s.role] ??= []).push(s.date);
+    return { from, to, roles_with_rules: roles.filter((r) => r.rules.length).map((r) => r.key), shortages, short_days: shortDays };
   }
 
   async deleteShift(ownerId: string, id: string, shiftId: string) {

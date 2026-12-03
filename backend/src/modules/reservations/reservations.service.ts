@@ -10,6 +10,7 @@ import { bookingTimeProblem } from '../catalog/domain/booking-time.js';
 import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { bookingLabel, changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
+import type { Capability } from '../venue-roles/domain/role-presets.js';
 import type { ActivityChange } from '../../database/schema/index.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
@@ -25,7 +26,7 @@ import {
   noShowAt,
   tstzrange,
 } from './domain/rules.js';
-import { presentReservation } from './reservations.presenter.js';
+import { guestName, presentReservation } from './reservations.presenter.js';
 import { type ReservationRow, ReservationsRepository, type TableRow, type Tx } from './reservations.repository.js';
 
 const DAY = 24 * 3600_000;
@@ -377,10 +378,11 @@ export class ReservationsService {
   // ---- The venue's actions on a booking (BACKEND_TASKS №22): its owner or an admin. ----
 
   /** Locks a booking of a venue whose bookings the user manages (owner, admin, or a member with venue.reservations), else 404 / 403. */
-  private async managed(tx: Tx, userId: string, id: string): Promise<ReservationRow> {
+  /** The booking locked for a venue action; by default the role must manage bookings. */
+  private async managed(tx: Tx, userId: string, id: string, ...capabilities: Capability[]): Promise<ReservationRow> {
     const r = await this.repo.lock(tx, id);
     if (!r) throw notFound('reservation_not_found');
-    await this.access.requireCapability(userId, r.venueId, 'venue.reservations');
+    await this.access.requireCapability(userId, r.venueId, ...(capabilities.length ? capabilities : (['venue.reservations'] as Capability[])));
     return r;
   }
 
@@ -440,9 +442,10 @@ export class ReservationsService {
   }
 
   /** The guest came without scanning the QR: the staff seat them at the booking's tables. */
+  /** Seating is a floor action: a waiter with the tables of the venue may do it too (BACKEND_TASKS №53). */
   async seatByVenue(userId: string, id: string) {
     await this.repo.transaction(async (tx) => {
-      const r = await this.managed(tx, userId, id);
+      const r = await this.managed(tx, userId, id, 'venue.reservations', 'floor.tables');
       await this.expected(tx, r);
       const now = this.clock.now();
       const start = dbDate(r.reservedFor).getTime();
@@ -522,15 +525,19 @@ export class ReservationsService {
   }
 
   /** Staff view of a venue's bookings, with their preorders. */
-  async forVenue(venueId: string) {
+  /**
+   * Bookings of a venue for its staff panel, with the guest's name (BACKEND_TASKS №53); `range` keeps
+   * those starting within one venue day. The phone stays in the owner's list (№23).
+   */
+  async forVenue(venueId: string, range?: { from: Date; to: Date }) {
     if (!(await this.catalog.publishedVenue(venueId))) throw notFound('not_found');
-    const rows = await this.repo.byVenue(venueId);
+    const rows = await this.repo.byVenue(venueId, range);
     const ids = rows.map((r) => r.id);
-    const [held, preorders] = await Promise.all([this.repo.heldTables(ids), this.orders.activePreorders(ids)]);
+    const [held, preorders, guests] = await Promise.all([this.repo.heldTables(ids), this.orders.activePreorders(ids), this.repo.guestNames(rows.map((r) => r.userId))]);
     const now = this.clock.now();
     return rows.map((r) => {
       const po = preorders.find((o) => o.reservationId === r.id);
-      return presentReservation(r, held, { preorder: po ? presentOrder(po, now) : undefined });
+      return { ...presentReservation(r, held, { preorder: po ? presentOrder(po, now) : undefined }), guest_name: guestName(guests.find((g) => g.id === r.userId)) };
     });
   }
 

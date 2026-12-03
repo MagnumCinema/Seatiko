@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { staffMembers, users, workShifts } from '../../database/schema/index.js';
 
@@ -119,6 +119,15 @@ export class StaffTeamRepository {
       .select()
       .from(workShifts)
       .where(and(eq(workShifts.venueId, venueId), role ? sql`lower(${workShifts.role}) = lower(${role})` : undefined))
+      .orderBy(asc(workShifts.date), asc(workShifts.startTime));
+  }
+
+  /** Shifts of a venue dated from…to (YYYY-MM-DD, inclusive). */
+  shiftsBetween(venueId: string, from: string, to: string): Promise<ShiftRow[]> {
+    return this.db
+      .select()
+      .from(workShifts)
+      .where(and(eq(workShifts.venueId, venueId), gte(workShifts.date, from), lte(workShifts.date, to)))
       .orderBy(asc(workShifts.date), asc(workShifts.startTime));
   }
 

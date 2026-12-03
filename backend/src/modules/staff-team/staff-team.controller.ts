@@ -91,6 +91,12 @@ export class StaffTeamController {
     return { shifts: await this.team.shifts(user.id, id, role) };
   }
 
+  /** Below the roles' minimum staffing (№31): ?from&to YYYY-MM-DD, default this week, at most 62 days. */
+  @Get('shifts/coverage')
+  coverage(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.team.coverage(user.id, id, from, to);
+  }
+
   @Post('shifts')
   create(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Body({ schema: shiftBody }) body: z.infer<typeof shiftBody>) {
     return this.team.createShift(user.id, id, body);

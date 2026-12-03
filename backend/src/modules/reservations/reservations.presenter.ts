@@ -8,6 +8,10 @@ const EMPTY = { ru: '', en: '', ro: '' };
  * The Reservation JSON of the Go API: held tables (`table_ids`, `table_number`,
  * `table_numbers`), the venue name and the active preorder when known.
  */
+/** How the venue sees a guest's name: the display name, else first and last name. */
+export const guestName = (g?: { displayName: string; firstName: string; lastName: string } | null) =>
+  g?.displayName.trim() || `${g?.firstName ?? ''} ${g?.lastName ?? ''}`.trim();
+
 export function presentReservation(
   r: ReservationRow,
   held: HeldTable[],

@@ -9,6 +9,19 @@ const roleBody = z.object({
   in_schedule: z.boolean().optional(),
   position: z.number().int().min(0).max(1000).optional(),
   permissions: z.array(z.string().max(64)).max(50).optional(),
+  /** Minimum people on shift (№31): whole list replaced, [] clears it; meaning checked in domain/min-staffing.ts. */
+  min_staffing: z
+    .array(
+      z.object({
+        id: z.string().max(40).optional(),
+        days: z.array(z.number().int()).min(1).max(14),
+        from: z.string().max(5).optional(),
+        to: z.string().max(5).optional(),
+        min: z.number().int(),
+      }),
+    )
+    .max(20)
+    .optional(),
 });
 const presetBody = z.object({ keys: z.array(z.string().max(64)).max(30).optional() });
 
