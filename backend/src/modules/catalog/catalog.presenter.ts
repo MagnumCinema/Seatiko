@@ -69,7 +69,7 @@ export function presentVenue(v: VenueRecord) {
     max_party_size: partyLimits(v).max,
     turnover_buffer_min: turnoverBuffer(v),
     free_cancel_before_min: freeCancelBefore(v),
-    ...omitEmpty({ hours_text: v.hoursText }),
+    ...omitEmpty({ hours_text: v.hoursText, features: v.features }),
     // Structured hours by weekday with dated exceptions (BACKEND_TASKS №32), when the owner set them.
     ...(v.openingHours ? { opening_hours: v.openingHours } : {}),
     // Banquet contacts (BACKEND_TASKS №62): phone for events and a Telegram login without '@'.
@@ -129,6 +129,7 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     floorLayout: app.floorLayout,
     eventPhone: app.eventPhone,
     eventTelegram: app.eventTelegram,
+    features: [],
     freeTables: 0,
     tableCount: 0,
     // Rules the owner set before publication (BACKEND_TASKS №37) over the defaults above.

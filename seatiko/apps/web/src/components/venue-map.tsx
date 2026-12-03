@@ -55,6 +55,7 @@ import { useTheme } from "@/components/theme-provider";
 import { SelectMenu } from "@/components/ui/select-menu";
 import { GoogleVenueMap } from "@/components/google-venue-map";
 import {
+  ComingSoonCard,
   MapSheet,
   MapStateCard,
   PlaceRow,
@@ -157,10 +158,14 @@ function useSavedVenues(): ReadonlySet<string> {
   return saved;
 }
 
-/** Partner photos until `MapPlace.cover_url` exists (BACKEND_TASKS №70): one `/venues` call per city. */
-function useVenueCovers(cityId: string): Record<string, string> {
+/** Fallback only when a place has no `cover_url` yet (BACKEND_TASKS №70 ships it on map/places). */
+function useVenueCovers(cityId: string, needed: boolean): Record<string, string> {
   const [covers, setCovers] = useState<Record<string, string>>({});
   useEffect(() => {
+    if (!needed) {
+      setCovers({});
+      return;
+    }
     let alive = true;
     fetchVenues(cityId === "all" ? "all" : cityId)
       .then((venues) => {
@@ -174,7 +179,7 @@ function useVenueCovers(cityId: string): Record<string, string> {
       })
       .catch(() => { /* no photos: cards use the compact layout */ });
     return () => { alive = false; };
-  }, [cityId]);
+  }, [cityId, needed]);
   return covers;
 }
 
@@ -385,8 +390,6 @@ function VenueMapArea({
   const isPhone = useIsPhone();
   const { vm, hm, site } = mapCopy(locale);
   const discoverCopy = site.discover;
-  const covers = useVenueCovers(cityId);
-
   const shellRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const mapNodeRef = useRef<HTMLDivElement | null>(null);
@@ -425,14 +428,28 @@ function VenueMapArea({
   const googleKey = config?.google_maps_key;
   const useGoogle = Boolean(googleKey) && !googleFailed;
   const bookableOnly = filters.has("bookable");
+  const openNowOnly = filters.has("openNow");
+  const terraceOnly = filters.has("terrace");
   // Without a Google key the API still adds open-data places (OpenStreetMap, Overture).
   const includeGoogle = (useGoogle ? googleReady : true) && !bookableOnly && !onlyVenueIds;
   const validViewport = validBounds(viewport) ? viewport : undefined;
   const encodedPrefs = preferences ? encodePreferences(preferences) : "";
   const near = preferences?.practical.includes("nearby") ? userGeo : null;
   const request = useMemo(
-    () => ({ cityId, includeGoogle, locale, bounds: validViewport, query, bookableOnly, filters: encodedPrefs, near, retry }),
-    [cityId, includeGoogle, locale, validViewport, query, bookableOnly, encodedPrefs, near, retry],
+    () => ({
+      cityId,
+      includeGoogle,
+      locale,
+      bounds: validViewport,
+      query,
+      bookableOnly,
+      openNow: openNowOnly,
+      features: terraceOnly ? ["terrace"] : undefined,
+      filters: encodedPrefs,
+      near,
+      retry,
+    }),
+    [cityId, includeGoogle, locale, validViewport, query, bookableOnly, openNowOnly, terraceOnly, encodedPrefs, near, retry],
   );
   const [result, setResult] = useState<{ request: typeof request; data: MapPlacesResponse | null }>();
   const loading = result?.request !== request;
@@ -473,6 +490,12 @@ function VenueMapArea({
       : filtered;
   }, [ranked, filters, saved, onlyVenueIds]);
   const terraceAvailable = useMemo(() => terraceFilterAvailable(data?.places ?? []), [data]);
+  // Extra /venues join only when some partner still lacks cover_url.
+  const needCoverFallback = useMemo(
+    () => (data?.places ?? []).some((p) => p.in_database && p.venue_id && !p.cover_url),
+    [data],
+  );
+  const covers = useVenueCovers(cityId, needCoverFallback);
 
   useEffect(() => {
     onStats({ shown: places.length, total: totalCount, terrace: terraceAvailable, loading: loading && !data });
@@ -1014,15 +1037,20 @@ function VenueMapArea({
         ) : null}
 
         {state === "soon" ? (
-          <MapStateCard tone="soon" badge={fill(hm.soonBadge, { city: cityName })} title={hm.soonTitle} body={hm.soonBody}>
-            <button type="button" className="btn btn--primary btn--md" onClick={onShowDefaultCity}>
-              <span>{vm.soonAction}</span><span aria-hidden="true">→</span>
-            </button>
-            <a className="btn btn--secondary btn--md" href={externalUrl} target="_blank" rel="noreferrer">
-              <span>{hm.googleMaps}</span>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9" /></svg>
-            </a>
-          </MapStateCard>
+          <ComingSoonCard
+            cityId={cityId}
+            cityName={cityName}
+            badge={fill(hm.soonBadge, { city: cityName })}
+            title={hm.soonTitle}
+            body={hm.soonBody}
+            notifyLabel={hm.notifyLaunch ?? "Notify me"}
+            notifyDone={hm.notifyLaunchDone ?? "We'll write when we launch"}
+            emailPlaceholder={hm.notifyEmailPlaceholder ?? "you@email.com"}
+            showBalti={vm.soonAction}
+            googleMaps={hm.googleMaps}
+            externalUrl={externalUrl}
+            onShowDefaultCity={onShowDefaultCity}
+          />
         ) : null}
         {state === "error" ? (
           <MapStateCard badge={vm.unavailable} title={vm.loadError} body={vm.unavailableBody}>

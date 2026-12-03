@@ -79,6 +79,8 @@ export class DiscoverController {
       cuisine: v.cuisine,
       price_level: v.priceLevel,
       rating: v.rating,
+      venue_type: v.venueType || undefined,
+      features: v.features?.length ? v.features : undefined,
     }));
     const { ranked, exact } = rank(places, prefs, undefined, 8);
     const byId = new Map(venues.map((v) => [v.id, v]));

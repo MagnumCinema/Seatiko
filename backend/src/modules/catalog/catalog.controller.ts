@@ -58,8 +58,52 @@ export class CatalogController {
   }
 
   @Get('venues')
-  async venues(@Query('city_id') cityId?: string) {
-    return { venues: await this.catalog.listVenues(cityId || DEFAULT_CITY_ID) };
+  async venues(@Query() q: Record<string, string | undefined>) {
+    const cityId = q.city_id || DEFAULT_CITY_ID;
+    // BACKEND_TASKS №73: filters / sort / cursor pages. Legacy callers with only city_id keep the full list.
+    const hasCatalogQuery = ['q', 'free', 'open_now', 'min_rating', 'cuisine', 'price_level', 'sort', 'limit', 'cursor', 'bounds'].some(
+      (k) => q[k] !== undefined && q[k] !== '',
+    );
+    if (!hasCatalogQuery) {
+      const { venues } = await this.catalog.listVenues(cityId);
+      return { venues };
+    }
+    const sortRaw = (q.sort || 'recommended').toLowerCase();
+    const sortOk = ['recommended', 'rating', 'free_tables', 'check_asc', 'check_desc'].includes(sortRaw);
+    if (!sortOk) throw badRequest('invalid_sort');
+    const limit = intParam(q.limit, 8, 1, 50, 'invalid_limit');
+    let bounds: { south: number; west: number; north: number; east: number } | undefined;
+    if (q.bounds) {
+      const parts = q.bounds.split(',').map(Number);
+      if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n)) || parts[0] >= parts[2] || parts[1] >= parts[3]) {
+        throw badRequest('invalid_bounds');
+      }
+      bounds = { south: parts[0], west: parts[1], north: parts[2], east: parts[3] };
+    }
+    const cuisine = (q.cuisine ?? '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const free = q.free === undefined || q.free === '' ? undefined : q.free === 'true' || q.free === '1';
+    const openNow = q.open_now === undefined || q.open_now === '' ? undefined : q.open_now === 'true' || q.open_now === '1';
+    if (free === false && q.free !== undefined && q.free !== '' && q.free !== 'false' && q.free !== '0') throw badRequest('invalid_free');
+    if (openNow === false && q.open_now !== undefined && q.open_now !== '' && q.open_now !== 'false' && q.open_now !== '0') throw badRequest('invalid_open_now');
+    const minRating = q.min_rating !== undefined && q.min_rating !== '' ? Number(q.min_rating) : undefined;
+    if (minRating !== undefined && (!Number.isFinite(minRating) || minRating < 0 || minRating > 5)) throw badRequest('invalid_min_rating');
+    const priceLevel = q.price_level !== undefined && q.price_level !== '' ? Number(q.price_level) : undefined;
+    if (priceLevel !== undefined && ![1, 2, 3].includes(priceLevel)) throw badRequest('invalid_price_level');
+    return this.catalog.listVenues(cityId, {
+      q: (q.q ?? '').trim().slice(0, 100) || undefined,
+      free: free || undefined,
+      openNow: openNow || undefined,
+      minRating,
+      cuisine: cuisine.length ? cuisine : undefined,
+      priceLevel,
+      sort: sortRaw as 'recommended' | 'rating' | 'free_tables' | 'check_asc' | 'check_desc',
+      limit,
+      cursor: q.cursor || undefined,
+      bounds,
+    });
   }
 
   @Get('venues/:id')
@@ -140,7 +184,7 @@ export class CatalogController {
     }
     if (day.getTime() > now.getTime() + MAX_DAYS_OUT * 24 * 3600_000) throw badRequest('date_too_far');
 
-    const venues = await this.catalog.availability(cityId, { day, target, guests, durationMin, windowMin, limit, now });
-    return { venues, timezone: VENUE_TIME_ZONE };
+    const { venues, day_window } = await this.catalog.availability(cityId, { day, target, guests, durationMin, windowMin, limit, now });
+    return { venues, day_window, timezone: VENUE_TIME_ZONE };
   }
 }

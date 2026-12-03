@@ -90,6 +90,8 @@ export async function importGoState(db: Db, state: GoState, opts: ImportOptions 
       bookingIntervalMin: v.booking_interval_min ?? 0, holdMinutes: v.hold_minutes ?? 0, maxLateArrivalMin: v.max_late_arrival_min || null,
       visitDurationMin: v.visit_duration_min ?? 0, maxVisitDurationMin: v.max_visit_duration_min ?? 0, allowPreorder: !!v.allow_preorder,
       preorderLeadMin: v.preorder_lead_min || null, hoursText: v.hours_text ?? '',
+      // Demo terraces for the map chip (BACKEND_TASKS №71); real data comes from the owner profile.
+      features: v.features ?? (['venue-1', 'venue-3', 'venue-5'].includes(v.id) ? ['terrace', 'wifi'] : ['venue-2', 'venue-4'].includes(v.id) ? ['parking', 'wifi'] : []),
     })));
     await ins('tables', schema.tables, values(state.tables).map((x: any) => ({
       id: x.id, venueId: x.venue_id, number: x.number, seats: x.seats, status: x.status || 'FREE', x: x.x ?? 0, y: x.y ?? 0, zone: x.zone || 'hall',

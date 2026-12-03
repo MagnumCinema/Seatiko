@@ -24,6 +24,8 @@ export const openPlaces = pgTable(
     openingHours: text().notNull().default(''),
     phone: text().notNull().default(''),
     website: text().notNull().default(''),
+    /** Amenity flags from OSM tags (outdoor_seating=yes → terrace) — BACKEND_TASKS №71. */
+    features: textList('features'),
     osmId: text(),
     overtureId: text(),
     /** Which datasets describe it: osm, overture. */

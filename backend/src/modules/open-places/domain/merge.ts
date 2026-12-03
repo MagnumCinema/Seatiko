@@ -17,6 +17,8 @@ export type SourcePlace = {
   openingHours: string;
   phone: string;
   website: string;
+  /** Amenity flags (terrace, parking, wifi…) from OSM tags — BACKEND_TASKS №71. */
+  features?: string[];
   /** Overture confidence; 1 for OSM (surveyed by people). */
   confidence: number;
 };
