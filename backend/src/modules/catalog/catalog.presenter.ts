@@ -1,6 +1,7 @@
 // Database rows → the JSON the Go API returns (same field names, omitempty fields left out).
 import type { LocalizedString } from '../../database/schema/columns.js';
 import { formatDbTime } from '../../core/time/time.js';
+import { type MenuLang, orderMenu, textIn, withFallback } from '../menu/domain/menu-rules.js';
 import type { ApplicationRecord, CityRecord, MenuItemRecord, TableRecord, VenueRecord } from './catalog.repository.js';
 import {
   DEFAULT_BOOKING_INTERVAL_MIN,
@@ -155,7 +156,7 @@ export function presentMenuItem(m: MenuItemRecord) {
     ingredients: m.ingredients ?? EMPTY,
     ...omitEmpty({ allergens: m.allergens }),
     price: m.price,
-    ...omitEmpty({ weight_g: m.weightG || undefined, volume_ml: m.volumeMl || undefined, image_url: m.imageUrl }),
+    ...omitEmpty({ weight_g: m.weightG || undefined, volume_ml: m.volumeMl || undefined, image_url: m.imageUrl, image_wide_url: m.imageWideUrl }),
     contains_alcohol: m.containsAlcohol,
     requires_age_18: m.requiresAge18,
     ...omitEmpty({ tags: m.tags, position: m.position || undefined }),
@@ -163,11 +164,32 @@ export function presentMenuItem(m: MenuItemRecord) {
   };
 }
 
-/** Seeded order first (by position), dishes added later after them, by id. */
-export function sortMenu<T extends { position: number; id: string }>(items: T[]): T[] {
-  return [...items].sort((a, b) => {
-    if ((a.position === 0) !== (b.position === 0)) return a.position === 0 ? 1 : -1;
-    if (a.position !== b.position) return a.position - b.position;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
+/**
+ * A dish as guests get it (BACKEND_TASKS №24): an untranslated language falls back to Russian, so
+ * no client shows a blank name, and `display` holds the texts in the asked language with the
+ * language the name really is in (`lang` ≠ asked = not translated yet).
+ */
+export function presentPublicMenuItem(m: MenuItemRecord, lang: MenuLang = 'ru') {
+  const base = presentMenuItem(m);
+  const ingredients = m.ingredients ?? EMPTY;
+  const nameLang = ([lang, 'ru', 'en', 'ro'] as const).find((l) => m.name[l]?.trim()) ?? lang;
+  return {
+    ...base,
+    category: withFallback(m.category),
+    name: withFallback(m.name),
+    description: withFallback(m.description),
+    ingredients: withFallback(ingredients),
+    display: {
+      lang: nameLang,
+      name: textIn(m.name, lang),
+      description: textIn(m.description, lang),
+      ingredients: textIn(ingredients, lang),
+      category: textIn(m.category, lang),
+    },
+  };
+}
+
+/** Display order: by position, each category one block in the order of its first dish (BACKEND_TASKS №46). */
+export function sortMenu<T extends { position: number; id: string; category: LocalizedString }>(items: T[]): T[] {
+  return orderMenu(items);
 }

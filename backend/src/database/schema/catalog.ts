@@ -118,8 +118,21 @@ export const menuItems = pgTable(
     tags: textList('tags'),
     position: integer().notNull().default(0),
     stopped: boolean().notNull().default(false),
+    /** The dish comes back by itself at this time (BACKEND_TASKS №48); null = until resumed by hand. */
+    stoppedUntil: ts('stopped_until'),
+    /** When and by whom it was stopped (user id and the name at that time). */
+    stoppedAt: ts('stopped_at'),
+    stoppedBy: text().notNull().default(''),
+    stoppedByName: text().notNull().default(''),
+    /** Wide photo for the dish card when the photo was uploaded (BACKEND_TASKS №26); image_url is the square one. */
+    imageWideUrl: text().notNull().default(''),
+    /** Storage keys of the uploaded photo files, removed with the photo. */
+    imageKeys: textList('image_keys'),
+    /** Bumped on every change: PATCH with If-Match / version fails with 409 on a stale copy (BACKEND_TASKS №47). */
+    version: integer().notNull().default(1),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
   },
-  (t) => [index().on(t.venueId)],
+  (t) => [index().on(t.venueId), index().on(t.stoppedUntil)],
 );
 
 export const collections = pgTable('collections', {

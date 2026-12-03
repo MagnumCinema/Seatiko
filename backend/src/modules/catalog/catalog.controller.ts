@@ -1,8 +1,10 @@
-import { Controller, Get, Header, Param, Query } from '@nestjs/common';
+import { Controller, Get, Header, Headers, Param, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { Public } from '../../core/auth/auth.decorators.js';
 import { badRequest } from '../../core/errors/domain-error.js';
 import { VENUE_TIME_ZONE, venueLocalTime } from '../../core/time/time.js';
 import { DEFAULT_CITY_ID } from '../../database/reference/cities.js';
+import { resolveLang } from '../menu/domain/menu-rules.js';
 import { CatalogService } from './catalog.service.js';
 import { DEFAULT_AVAILABILITY_WINDOW_MIN } from './domain/availability.js';
 
@@ -91,9 +93,13 @@ export class CatalogController {
     return { days: await this.catalog.availabilityDays(id, days, guests, durationMin), timezone: VENUE_TIME_ZONE };
   }
 
+  /** ?lang=ru|en|ro or Accept-Language: the language of `display` (BACKEND_TASKS №24). */
   @Get('venues/:id/menu')
-  async menu(@Param('id') id: string) {
-    return { menu: await this.catalog.listMenu(id) };
+  async menu(@Param('id') id: string, @Query('lang') lang: string | undefined, @Headers('accept-language') acceptLanguage: string | undefined, @Res({ passthrough: true }) res: Response) {
+    const chosen = resolveLang(lang, acceptLanguage);
+    res.setHeader('Content-Language', chosen);
+    res.setHeader('Vary', 'Accept-Language');
+    return { menu: await this.catalog.listMenu(id, chosen), lang: chosen };
   }
 
   @Get('venues/:id/waitlist/summary')

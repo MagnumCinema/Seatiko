@@ -57,3 +57,23 @@ export async function photoJpeg(data: Uint8Array, max = 1600): Promise<Uint8Arra
     throw unsupported();
   }
 }
+
+/** JPEG of exactly `width`×`height` (centre crop, never upscaled past the source), EXIF dropped: dish photos (BACKEND_TASKS №26). */
+export async function coverJpeg(data: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+  if (data.length > MAX_IMAGE_BYTES) throw tooLarge();
+  if (!sniffImage(data)) throw unsupported();
+  try {
+    const { default: sharp } = await import('sharp');
+    const img = sharp(data, { limitInputPixels: MAX_PIXELS, failOn: 'error' });
+    const meta = await img.metadata();
+    if (!meta.width || !meta.height) throw unsupported();
+    // Smaller sources keep their own size in the same aspect ratio.
+    const scale = Math.min(1, meta.width / width, meta.height / height);
+    const w = Math.max(1, Math.round(width * scale));
+    const h = Math.max(1, Math.round(height * scale));
+    return new Uint8Array(await img.rotate().resize(w, h, { fit: 'cover', position: 'attention' }).flatten({ background: '#ffffff' }).jpeg({ quality: 84 }).toBuffer());
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw unsupported();
+  }
+}

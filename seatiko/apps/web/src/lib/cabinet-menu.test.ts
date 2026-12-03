@@ -70,15 +70,15 @@ describe("translations", () => {
     expect(textIn({ ru: "", en: "", ro: "Borș" }, "ru")).toBe("Borș");
   });
 
-  it("keeps real translations and fills empty languages on save", () => {
+  it("keeps real translations and leaves empty languages empty on save", () => {
     const initial = { ru: "Борщ", en: "Borscht", ro: "Borș" };
     expect(finalizeText(initial, { ru: "Зелёный борщ", en: "Borscht", ro: "Borș" })).toEqual({
       ru: "Зелёный борщ",
       en: "Borscht",
       ro: "Borș",
     });
-    expect(finalizeText(emptyText(), { ru: " Борщ ", en: "", ro: "" })).toEqual({ ru: "Борщ", en: "Борщ", ro: "Борщ" });
-    expect(finalizeText(emptyText(), { ru: "", en: "", ro: "Borș" })).toEqual({ ru: "Borș", en: "Borș", ro: "Borș" });
+    expect(finalizeText(emptyText(), { ru: " Борщ ", en: "", ro: "" })).toEqual({ ru: "Борщ", en: "", ro: "" });
+    expect(finalizeText(emptyText(), { ru: "", en: "", ro: "Borș" })).toEqual({ ru: "", en: "", ro: "Borș" });
   });
 
   it("lets untouched Russian copies follow a new Russian text", () => {
@@ -194,7 +194,7 @@ describe("dish form", () => {
   it("saves a new category, reusing a same-named existing one", () => {
     const categories = menuCategories([wine]);
     const typed = { ...emptyDraft(NEW_CATEGORY, { ru: "Десерты", en: "Desserts", ro: "" }), name: { ru: "Торт", en: "", ro: "" }, price: "50" };
-    expect(draftToPayload(typed, typed, categories).category).toEqual({ ru: "Десерты", en: "Desserts", ro: "Десерты" });
+    expect(draftToPayload(typed, typed, categories).category).toEqual({ ru: "Десерты", en: "Desserts", ro: "" });
     const same = { ...typed, newCategory: { ru: "", en: "drinks", ro: "" } };
     expect(draftToPayload(same, same, categories).category).toEqual(drinks);
   });
@@ -210,6 +210,7 @@ describe("dish form", () => {
     expect(validateDraft({ ...base, price: "45", portion: "2,5" }).portion).toBe("notWhole");
     expect(validateDraft({ ...base, price: "45", portion: "0" }).portion).toBe("tooLow");
     expect(validateDraft({ ...base, price: "45", imageUrl: "photo.jpg" }).imageUrl).toBe("badUrl");
+    expect(validateDraft({ ...base, price: "45", imageUrl: "http://cdn.example.com/a.jpg" }).imageUrl).toBe("badUrl");
     expect(validateDraft({ ...base, price: "45", imageUrl: "https://cdn.example.com/a.jpg" })).toEqual({});
     expect(validateDraft({ ...base, price: "45", imageUrl: "/uploads/menu/a.jpg" })).toEqual({});
   });

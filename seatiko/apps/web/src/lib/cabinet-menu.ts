@@ -35,7 +35,7 @@ export const PORTION_MAX = 10_000;
 /** Category picker value for «new category». */
 export const NEW_CATEGORY = "__new__";
 
-/** Body of POST / PATCH `/restaurant/venues/:id/menu[/:itemId]`. PATCH replaces the dish, so every field is sent. */
+/** Body of POST `/restaurant/venues/:id/menu`; PATCH sends only the changed fields (see `changedFields`). */
 export type MenuItemPayload = {
   category: LocalizedString;
   name: LocalizedString;
@@ -154,9 +154,9 @@ export function textIn(value: Partial<LocalizedString> | undefined, locale: Loca
 }
 
 /**
- * Text to save. Untouched English / Romanian copies of the Russian text follow
- * a new Russian text, and empty languages get the first filled one, so other
- * apps never show a blank name. Real translations are never overwritten.
+ * Text to save. Untouched English / Romanian copies of the Russian text (older
+ * dishes) follow a new Russian text. Empty languages stay empty: the server
+ * shows guests the Russian text there and marks the dish as not translated.
  */
 export function finalizeText(initial: LocalizedString, draft: LocalizedString): LocalizedString {
   const before = trimText(initial);
@@ -166,8 +166,6 @@ export function finalizeText(initial: LocalizedString, draft: LocalizedString): 
     const wasCopy = before[locale] !== "" && before[locale] === before.ru && hasCyrillic(before[locale]);
     if (untouched && wasCopy && out.ru !== before.ru && out.ru) out[locale] = out.ru;
   }
-  const fallback = out.ru || out.en || out.ro;
-  for (const locale of MENU_LOCALES) if (!out[locale]) out[locale] = fallback;
   return out;
 }
 
@@ -302,7 +300,8 @@ export function parseWholeNumber(raw: string): number | null | "notWhole" {
   return Number(value);
 }
 
-const URL_RE = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+/** The server takes https links and its own uploads only. */
+const URL_RE = /^https:\/\/[^\s/$.?#].[^\s]*$/i;
 
 export function validateDraft(draft: DishDraft): DraftErrors {
   const errors: DraftErrors = {};
@@ -378,6 +377,19 @@ export function itemToPayload(item: MenuItem, overrides: Partial<MenuItemPayload
     stopped: !!item.stopped,
     ...overrides,
   };
+}
+
+/**
+ * Only what the editor changed, for a partial PATCH: a dish edited elsewhere in
+ * the meantime keeps its other fields (and the server refuses a stale version).
+ */
+export function changedFields(payload: MenuItemPayload, item: MenuItem): Partial<MenuItemPayload> {
+  const before = itemToPayload(item);
+  const out: Partial<MenuItemPayload> = {};
+  for (const key of Object.keys(payload) as (keyof MenuItemPayload)[]) {
+    if (JSON.stringify(payload[key]) !== JSON.stringify(before[key])) (out as Record<string, unknown>)[key] = payload[key];
+  }
+  return out;
 }
 
 /** A menu item built from a payload, for the guest-menu preview. */

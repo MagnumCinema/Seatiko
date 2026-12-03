@@ -42,8 +42,11 @@ type Props = {
   venueId: string;
   /** Another dialog is open on top (delete confirmation): the editor lets it keep focus. */
   suspended?: boolean;
-  /** `next`: the owner wants to add another dish right after this one. */
-  onSave: (payload: MenuItemPayload, next?: boolean) => Promise<boolean>;
+  /**
+   * `next`: the owner wants to add another dish right after this one; `photo`: a picked file to upload
+   * once the dish is saved. Resolves true when saved, or an error text to show (false = generic error).
+   */
+  onSave: (payload: MenuItemPayload, next?: boolean, photo?: File | null) => Promise<boolean | string>;
   onClose: () => void;
   onDelete?: () => void;
   onDuplicate?: () => void;
@@ -93,9 +96,34 @@ export function CabinetDishEditor({
   const [discardThen, setDiscardThen] = useState<null | "close" | "duplicate">(null);
   const discardOpen = discardThen !== null;
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  /** A photo file picked for upload on save, its local preview and a pick error. */
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [previewView, setPreviewView] = useState<"list" | "card">("list");
 
-  const dirty = !draftsEqual(draft, initial);
+  const dirty = !draftsEqual(draft, initial) || photoFile !== null;
+
+  const photoPreview = useMemo(() => (photoFile ? URL.createObjectURL(photoFile) : null), [photoFile]);
+  useEffect(() => () => {
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+  }, [photoPreview]);
+
+  function pickPhoto(file: File | undefined) {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) setPhotoError(m.photoBadType);
+    else if (file.size > 5 * 1024 * 1024) setPhotoError(m.photoTooBig);
+    else {
+      setPhotoError(null);
+      setPhotoFile(file);
+    }
+  }
+
+  function removePhoto() {
+    setPhotoFile(null);
+    setPhotoError(null);
+    patch({ imageUrl: "" });
+  }
   const errors: DraftErrors = validateDraft(draft);
   const visibleErrors: DraftErrors = showErrors ? errors : {};
   const imageUrl = draft.imageUrl.trim();
@@ -222,18 +250,21 @@ export function CabinetDishEditor({
     }
     setSaving(true);
     setSaveError(null);
-    const ok = await onSave(draftToPayload(draft, initial, categories), next);
-    if (!ok) {
+    const ok = await onSave(draftToPayload(draft, initial, categories), next, photoFile);
+    if (ok !== true) {
       setSaving(false);
-      setSaveError(m.saveFailed);
+      setSaveError(typeof ok === "string" ? ok : m.saveFailed);
+    } else if (next) {
+      setPhotoFile(null);
     }
   }
 
   const preview = useMemo(() => {
     const payload = draftToPayload(draft, initial, categories);
     if (isBlankText(draft.name)) payload.name = { ru: m.previewName, en: m.previewName, ro: m.previewName };
+    if (photoPreview) payload.image_url = photoPreview;
     return previewItem(payload, venueId);
-  }, [draft, initial, categories, venueId, m.previewName]);
+  }, [draft, initial, categories, venueId, m.previewName, photoPreview]);
 
   const title = textIn(draft.name, locale) || (mode === "new" ? m.newDishTitle : m.editDishTitle);
   const tagChips: { tag: string; label: string; icon?: ReactNode }[] = [
@@ -552,7 +583,10 @@ export function CabinetDishEditor({
               <label htmlFor={fieldId("photo")}>{m.photoLabel}</label>
               <div className="cm-photo">
                 <div className="cm-photo-thumb" aria-hidden="true">
-                  {imageUrl && !errors.imageUrl && !photoBroken ? (
+                  {photoPreview ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- local preview of the picked file
+                    <img src={photoPreview} alt="" />
+                  ) : imageUrl && !errors.imageUrl && !photoBroken ? (
                     // eslint-disable-next-line @next/next/no-img-element -- owner-provided remote link
                     <img
                       key={imageUrl}
@@ -576,14 +610,33 @@ export function CabinetDishEditor({
                     onChange={(event) => patch({ imageUrl: event.target.value })}
                     aria-invalid={visibleErrors.imageUrl ? true : undefined}
                   />
-                  {imageUrl ? (
-                    <button type="button" className="btn btn--link cm-link-btn" onClick={() => patch({ imageUrl: "" })}>
-                      {m.photoRemove}
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    hidden
+                    onChange={(event) => {
+                      pickPhoto(event.target.files?.[0]);
+                      event.target.value = "";
+                    }}
+                  />
+                  <div className="cm-photo-actions">
+                    <button type="button" className="btn btn--link cm-link-btn" onClick={() => fileRef.current?.click()}>
+                      {m.photoUpload}
                     </button>
-                  ) : null}
+                    {imageUrl || photoFile ? (
+                      <button type="button" className="btn btn--link cm-link-btn" onClick={removePhoto}>
+                        {m.photoRemove}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               </div>
-              {errorText("imageUrl") ? (
+              {photoError ? (
+                <p className="cm-error">{photoError}</p>
+              ) : photoFile ? (
+                <p className="cm-hint">{m.photoPending}</p>
+              ) : errorText("imageUrl") ? (
                 <p className="cm-error">{errorText("imageUrl")}</p>
               ) : photoBroken ? (
                 <p className="cm-warn">{m.photoBroken}</p>

@@ -429,6 +429,16 @@ export type MenuItem = {
   tags?: string[];
   position?: number;
   stopped?: boolean;
+  /** 1200×800 photo for the dish card when the photo was uploaded (`image_url` is then the 600×600 one). */
+  image_wide_url?: string;
+  /** Owner menu: languages with no own name / description yet. */
+  missing_translations?: LocaleCode[];
+  /** Owner menu, stopped dishes: when it comes back by itself (null = until resumed by hand). */
+  stopped_until?: string | null;
+  stopped_at?: string | null;
+  stopped_by?: { id: string; name: string } | null;
+  /** Owner menu: sent back with PATCH so a dish changed elsewhere is not overwritten (409). */
+  version?: number;
 };
 
 export type OrderItem = {
@@ -561,7 +571,7 @@ export function pickLocale(
 /** Prefix relative upload URLs with API origin when needed. */
 export function mediaUrl(url: string): string {
   if (!url) return "";
-  if (/^https?:\/\//i.test(url)) return url;
+  if (/^(https?:\/\/|blob:|data:)/i.test(url)) return url;
   const base = API_URL.replace(/\/$/, "");
   return `${base}${url.startsWith("/") ? url : `/${url}`}`;
 }
@@ -1586,12 +1596,93 @@ export async function stopOwnerMenuItem(
   venueId: string,
   itemId: string,
   stopped = true,
+  until?: "end_of_day" | string | null,
 ): Promise<MenuItem> {
   const data = await apiFetch<{ item: MenuItem }>(
     `/api/v1/restaurant/venues/${venueId}/menu/${itemId}/stop`,
-    { method: "POST", body: { stopped } },
+    { method: "POST", body: until === undefined ? { stopped } : { stopped, until } },
   );
   return data.item;
+}
+
+export type MenuBulkResult = { id: string; ok: boolean; changed?: boolean; error?: string };
+
+/** One action for many dishes in one transaction; returns the result per dish and the whole menu. */
+export async function bulkOwnerMenu(
+  venueId: string,
+  body: {
+    action: "stop" | "resume" | "move" | "delete";
+    item_ids: string[];
+    /** move: an existing category key, or names. */
+    category?: string | Partial<LocalizedString>;
+    until?: "end_of_day" | string | null;
+  },
+): Promise<{ results: MenuBulkResult[]; menu: MenuItem[] }> {
+  const data = await apiFetch<{ results?: MenuBulkResult[]; menu?: MenuItem[] }>(
+    `/api/v1/restaurant/venues/${venueId}/menu/bulk`,
+    { method: "POST", body },
+  );
+  return { results: data.results ?? [], menu: data.menu ?? [] };
+}
+
+/** Renames a category (by its key) in the languages given, on every dish of it. */
+export async function renameOwnerMenuCategory(
+  venueId: string,
+  key: string,
+  name: Partial<LocalizedString>,
+): Promise<MenuItem[]> {
+  const data = await apiFetch<{ menu?: MenuItem[] }>(
+    `/api/v1/restaurant/venues/${venueId}/menu/categories`,
+    { method: "PATCH", body: { key, name } },
+  );
+  return data.menu ?? [];
+}
+
+/** Deletes a category with its dishes, or moves them to `moveTo` (another category key) first. */
+export async function deleteOwnerMenuCategory(venueId: string, key: string, moveTo?: string): Promise<MenuItem[]> {
+  const query = new URLSearchParams({ key });
+  if (moveTo) query.set("move_to", moveTo);
+  const data = await apiFetch<{ menu?: MenuItem[] }>(
+    `/api/v1/restaurant/venues/${venueId}/menu/categories?${query.toString()}`,
+    { method: "DELETE" },
+  );
+  return data.menu ?? [];
+}
+
+/** Order of categories and dishes: `[{ key, item_ids }]`. */
+export async function reorderOwnerMenu(
+  venueId: string,
+  categories: { key: string; item_ids: string[] }[],
+): Promise<MenuItem[]> {
+  const data = await apiFetch<{ menu?: MenuItem[] }>(
+    `/api/v1/restaurant/venues/${venueId}/menu/order`,
+    { method: "PUT", body: { categories } },
+  );
+  return data.menu ?? [];
+}
+
+/** Uploads a dish photo (JPEG/PNG/WebP ≤ 5 MB); the server keeps a square and a wide JPEG. */
+export async function uploadOwnerMenuPhoto(venueId: string, itemId: string, file: File): Promise<MenuItem> {
+  const token = getToken();
+  const form = new FormData();
+  form.append("photo", file);
+  const url = new URL(`${API_URL}/api/v1/restaurant/venues/${venueId}/menu/${itemId}/photo`, window.location.origin);
+  const res = await fetch(url.toString(), {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: form,
+  });
+  if (!res.ok) {
+    let code = `http_${res.status}`;
+    try {
+      const err = (await res.json()) as { error?: string };
+      if (err.error) code = err.error;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(res.status, code);
+  }
+  return ((await res.json()) as { item: MenuItem }).item;
 }
 
 export async function listVenueQR(venueId: string): Promise<Table[]> {

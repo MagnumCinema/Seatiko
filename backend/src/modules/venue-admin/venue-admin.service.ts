@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { badRequest, forbidden, notFound } from '../../core/errors/domain-error.js';
+import { badRequest, notFound } from '../../core/errors/domain-error.js';
 import { randomQr } from '../../core/qr/qr-token.js';
 import { Clock, formatDbTime, VENUE_TIME_ZONE } from '../../core/time/time.js';
-import type { LocalizedString } from '../../database/schema/columns.js';
-import { presentMenuItem, presentTable, presentVenue, sortMenu } from '../catalog/catalog.presenter.js';
+import { presentTable, presentVenue } from '../catalog/catalog.presenter.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
@@ -12,27 +11,11 @@ import { normalizeZone } from '../waitlist/waitlist.service.js';
 import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import type { Capability } from '../venue-roles/domain/role-presets.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
-import { ageRestricted, clampX, clampY, validBookingRules } from './domain/venue-rules.js';
+import { clampX, clampY, validBookingRules } from './domain/venue-rules.js';
 import { DEFAULT_VISIT_MIN, encodeReservationCursor, guestPhone, type ReservationListInput } from './domain/reservation-list.js';
 import { type TableRow, VenueAdminRepository } from './venue-admin.repository.js';
 
 export type TableInput = { number: number; seats: number; x: number; y: number; zone?: string };
-export type MenuInput = {
-  id?: string;
-  category: LocalizedString;
-  name: LocalizedString;
-  description: LocalizedString;
-  ingredients?: LocalizedString;
-  allergens?: string[];
-  price: number;
-  weight_g?: number;
-  volume_ml?: number;
-  image_url?: string;
-  contains_alcohol?: boolean;
-  requires_age_18?: boolean;
-  tags?: string[];
-  stopped?: boolean;
-};
 export type RulesInput = Partial<{
   booking_interval_min: number;
   hold_minutes: number;
@@ -61,7 +44,7 @@ export type RulesInput = Partial<{
 /** Owner table view: includes the QR token printed on the table. */
 const ownerTable = (t: TableRow) => ({ ...presentTable(t), qr_token: t.qrToken });
 
-/** The owner's cabinet for a published venue: floor plan, menu, QR codes, booking rules, analytics. */
+/** The owner's cabinet for a published venue: floor plan, QR codes, booking rules, analytics (the menu: MenuModule). */
 @Injectable()
 export class VenueAdminService {
   constructor(
@@ -131,84 +114,6 @@ export class VenueAdminService {
       await this.journal.record(tx, { venueId, actorId: ownerId, action: 'QR_REISSUED', target: { type: 'qr', label: `${all.length}` } });
     });
     return (await this.repo.tablesOf(venueId)).map(ownerTable);
-  }
-
-  async menu(ownerId: string, id: string) {
-    const venueId = await this.owned(ownerId, id, 'venue.menu_edit', 'venue.menu_stop');
-    return sortMenu(await this.repo.menuOf(venueId)).map(presentMenuItem);
-  }
-
-  /** Create (no id) or replace a dish; unspecified extras keep their values; alcohol is always 18+. */
-  async saveMenuItem(ownerId: string, id: string, input: MenuInput) {
-    const venueId = await this.owned(ownerId, id, 'venue.menu_edit');
-    const n = input.name;
-    if (!(n.ru.trim() || n.en.trim() || n.ro.trim()) || input.price < 0) throw badRequest('bad_request');
-    const itemId = input.id?.trim() || randomUUID();
-    const cur = input.id ? await this.repo.menuItem(itemId) : undefined;
-    if (cur && cur.venueId !== venueId) throw forbidden();
-    const containsAlcohol = input.contains_alcohol ?? false;
-    const saved = await this.repo.saveMenuItem({
-      id: itemId,
-      venueId,
-      category: input.category,
-      name: input.name,
-      description: input.description,
-      ingredients: input.ingredients ?? cur?.ingredients ?? null,
-      allergens: input.allergens ?? cur?.allergens ?? [],
-      price: input.price,
-      weightG: input.weight_g !== undefined ? Math.max(0, input.weight_g) : (cur?.weightG ?? 0),
-      volumeMl: input.volume_ml !== undefined ? Math.max(0, input.volume_ml) : (cur?.volumeMl ?? 0),
-      imageUrl: input.image_url !== undefined ? input.image_url.trim() : (cur?.imageUrl ?? ''),
-      containsAlcohol,
-      requiresAge18: ageRestricted({ containsAlcohol, requiresAge18: input.requires_age_18 ?? false }),
-      tags: input.tags ?? cur?.tags ?? [],
-      position: cur?.position ?? 0,
-      stopped: input.stopped ?? false,
-    });
-    const snapshot = (m: { name: { ru: string }; category: { ru: string }; price: number; stopped: boolean; containsAlcohol: boolean; requiresAge18: boolean }) => ({
-      name: m.name.ru,
-      category: m.category.ru,
-      price: m.price,
-      stopped: m.stopped,
-      contains_alcohol: m.containsAlcohol,
-      requires_age_18: m.requiresAge18,
-    });
-    const changes = cur ? changesOf(snapshot(cur), snapshot(saved)) : [];
-    if (!cur || changes.length) {
-      await this.journal.log({ venueId, actorId: ownerId, action: cur ? 'MENU_ITEM_UPDATED' : 'MENU_ITEM_CREATED', target: { type: 'menu_item', id: saved.id, label: saved.name.ru || saved.name.en }, changes });
-    }
-    return presentMenuItem(saved);
-  }
-
-  private async ownItem(venueId: string, itemId: string) {
-    const item = await this.repo.menuItem(itemId);
-    if (!item || item.venueId !== venueId) throw notFound('not_found');
-    return item;
-  }
-
-  async deleteMenuItem(ownerId: string, id: string, itemId: string) {
-    const venueId = await this.owned(ownerId, id, 'venue.menu_edit');
-    const item = await this.ownItem(venueId, itemId);
-    await this.repo.deleteMenuItem(itemId);
-    await this.journal.log({ venueId, actorId: ownerId, action: 'MENU_ITEM_DELETED', target: { type: 'menu_item', id: itemId, label: item.name.ru || item.name.en } });
-    return { ok: true };
-  }
-
-  /** Stop list: a stopped dish disappears from the guest menu. */
-  async setStopped(ownerId: string, id: string, itemId: string, stopped: boolean) {
-    const venueId = await this.owned(ownerId, id, 'venue.menu_stop', 'venue.menu_edit');
-    const item = await this.ownItem(venueId, itemId);
-    const saved = await this.repo.setStopped(itemId, stopped);
-    if (item.stopped !== stopped) {
-      await this.journal.log({
-        venueId,
-        actorId: ownerId,
-        action: stopped ? 'MENU_ITEM_STOPPED' : 'MENU_ITEM_RESUMED',
-        target: { type: 'menu_item', id: itemId, label: item.name.ru || item.name.en },
-        changes: [{ field: 'stopped', before: item.stopped, after: stopped }],
-      });
-    }
-    return presentMenuItem(saved);
   }
 
   async updateRules(ownerId: string, id: string, input: RulesInput) {

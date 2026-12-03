@@ -10,6 +10,10 @@ const api = vi.hoisted(() => ({
   updateOwnerMenuItem: vi.fn(),
   upsertOwnerMenuItem: vi.fn(),
   deleteOwnerMenuItem: vi.fn(),
+  bulkOwnerMenu: vi.fn(),
+  renameOwnerMenuCategory: vi.fn(),
+  deleteOwnerMenuCategory: vi.fn(),
+  uploadOwnerMenuPhoto: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), ...api }));
@@ -116,8 +120,8 @@ describe("CabinetMenuPanel", () => {
     expect(inputs).toEqual(["Супы", "Soups", "Supe"]);
   });
 
-  it("keeps a stopped dish stopped and every field when it is edited", async () => {
-    api.listOwnerMenu.mockResolvedValue([borsch]);
+  it("sends only the changed fields with the dish version", async () => {
+    api.listOwnerMenu.mockResolvedValue([{ ...borsch, version: 4 }]);
     api.updateOwnerMenuItem.mockImplementation(async (_venue: string, _id: string, body: object) => ({ ...borsch, ...body }));
     await mount();
     click(document.querySelector(".cm-row-name"));
@@ -129,17 +133,7 @@ describe("CabinetMenuPanel", () => {
     const [venueId, itemId, body] = api.updateOwnerMenuItem.mock.calls[0];
     expect(venueId).toBe("venue-1");
     expect(itemId).toBe("d1");
-    expect(body).toMatchObject({
-      price: 70,
-      stopped: true,
-      tags: ["popular", "house"],
-      allergens: ["milk"],
-      weight_g: 350,
-      volume_ml: 0,
-      name: borsch.name,
-      ingredients: borsch.ingredients,
-      category: borsch.category,
-    });
+    expect(body).toEqual({ price: 70, version: 4 });
     expect(document.querySelector(".cm-editor")).toBeNull();
     expect(text()).toContain("«Борщ» сохранено");
   });
@@ -157,7 +151,7 @@ describe("CabinetMenuPanel", () => {
     expect(api.upsertOwnerMenuItem).toHaveBeenCalledWith(
       "venue-1",
       expect.objectContaining({
-        name: { ru: "Солянка", en: "Солянка", ro: "Солянка" },
+        name: { ru: "Солянка", en: "", ro: "" },
         category: borsch.category,
         price: 70,
         stopped: false,
@@ -205,6 +199,39 @@ describe("CabinetMenuPanel", () => {
     expect(api.stopOwnerMenuItem).toHaveBeenCalledWith("venue-1", "d1", true);
     expect(document.querySelector('.cm-row [role="switch"]')?.getAttribute("aria-checked")).toBe("true");
     expect(document.querySelector(".owner-notice.error")).not.toBeNull();
+  });
+
+  it("shows a conflict in the editor when the dish was changed elsewhere", async () => {
+    const { ApiError } = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+    api.listOwnerMenu.mockResolvedValue([{ ...borsch, version: 2 }]);
+    api.updateOwnerMenuItem.mockRejectedValueOnce(new ApiError(409, "menu_item_conflict"));
+    await mount();
+    click(document.querySelector(".cm-row-name"));
+    await flush();
+    type(document.querySelector(".cm-affix input"), "75");
+    click(document.querySelector(".cm-editor-foot button[type=submit]"));
+    await flush();
+    expect(document.querySelector(".cm-editor")).not.toBeNull();
+    expect(text()).toContain("Блюдо уже изменили в другом окне");
+  });
+
+  it("stops selected dishes with one batch request", async () => {
+    const cheese: MenuItem = { ...borsch, id: "d2", stopped: false, name: { ru: "Брынза", en: "Cheese", ro: "Brânză" } };
+    const soup: MenuItem = { ...borsch, stopped: false };
+    api.listOwnerMenu.mockResolvedValue([soup, cheese]);
+    api.bulkOwnerMenu.mockResolvedValue({
+      results: [{ id: "d1", ok: true }, { id: "d2", ok: true }],
+      menu: [{ ...soup, stopped: true }, { ...cheese, stopped: true, stopped_until: "2099-01-01T08:00:00Z", stopped_by: { id: "u1", name: "Анна" } }],
+    });
+    await mount();
+    click([...document.querySelectorAll("button")].find((b) => b.textContent === "Выбрать"));
+    for (const box of document.querySelectorAll<HTMLInputElement>(".cm-check input")) click(box);
+    click([...document.querySelectorAll(".cm-bulk-actions button")].find((b) => b.textContent === "В стоп-лист"));
+    await flush();
+    expect(api.bulkOwnerMenu).toHaveBeenCalledTimes(1);
+    expect(api.bulkOwnerMenu).toHaveBeenCalledWith("venue-1", { action: "stop", item_ids: ["d1", "d2"] });
+    expect(api.stopOwnerMenuItem).not.toHaveBeenCalled();
+    expect(text()).toContain("стоп: Анна");
   });
 
   it("filters by search, ignoring accents, and resets", async () => {

@@ -604,6 +604,10 @@ paths:
     get:
       operationId: ListMenu
       summary: List Menu
+      description: >-
+        Dishes on the menu (not stopped) in the owner's order (BACKEND_TASKS №46). A language without a translation
+        falls back to Russian in name / description / ingredients / category, and `display` holds the texts in the
+        asked language (?lang=, else Accept-Language, else ru) with the language the name really is in (BACKEND_TASKS №24).
       tags:
         - Map and venues
       parameters:
@@ -612,9 +616,11 @@ paths:
           required: true
           schema:
             type: string
+        - { name: lang, in: query, schema: { type: string, enum: [ru, en, ro] } }
+        - { name: Accept-Language, in: header, schema: { type: string } }
       responses:
         '200':
-          description: OK
+          description: OK (Content-Language = the chosen language)
           content:
             application/json:
               schema:
@@ -624,6 +630,9 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/MenuItem'
+                  lang:
+                    type: string
+                    enum: [ru, en, ro]
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/venues/{id}/waitlist/summary:
@@ -4070,6 +4079,7 @@ paths:
     get:
       operationId: ListVenueMenuOwner
       summary: List Venue Menu Owner
+      description: Every dish in display order, texts as stored (an empty language = not translated). Owner, admin or staff with venue.menu_edit / venue.menu_stop.
       tags:
         - Restaurant owner
       security:
@@ -4080,18 +4090,14 @@ paths:
           required: true
           schema:
             type: string
+        - { name: stopped, in: query, description: 'true = only the stop list, false = only dishes on the menu', schema: { type: boolean } }
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  menu:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/MenuItem'
+                $ref: '#/components/schemas/OwnerMenu'
         default:
           $ref: '#/components/responses/APIError'
     post:
@@ -4122,13 +4128,17 @@ paths:
                 type: object
                 properties:
                   item:
-                    $ref: '#/components/schemas/MenuItem'
+                    $ref: '#/components/schemas/MenuItemOwner'
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/menu/{itemId}:
     patch:
       operationId: UpdateVenueMenuItem
       summary: Update Venue Menu Item
+      description: >-
+        Partial edit (BACKEND_TASKS №47): only the fields sent change, and in texts only the languages sent; null clears
+        ingredients, allergens, portion, photo and tags. With If-Match "<version>" (or body.version) a dish changed since
+        gets 409 menu_item_conflict with the current `item`.
       tags:
         - Restaurant owner
       security:
@@ -4144,12 +4154,13 @@ paths:
           required: true
           schema:
             type: string
+        - { name: If-Match, in: header, schema: { type: string, example: '"3"' } }
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/MenuItemInput'
+              $ref: '#/components/schemas/MenuItemPatch'
       responses:
         '200':
           description: OK
@@ -4159,7 +4170,7 @@ paths:
                 type: object
                 properties:
                   item:
-                    $ref: '#/components/schemas/MenuItem'
+                    $ref: '#/components/schemas/MenuItemOwner'
         default:
           $ref: '#/components/responses/APIError'
     delete:
@@ -4220,6 +4231,12 @@ paths:
               properties:
                 stopped:
                   type: boolean
+                  description: Default true; false brings the dish back.
+                until:
+                  type: string
+                  nullable: true
+                  description: "'end_of_day' = the next opening of the venue, an RFC 3339 time (future, ≤ 14 days), or null = until resumed by hand. The dish returns by itself (BACKEND_TASKS №48)."
+                  example: end_of_day
       responses:
         '200':
           description: OK
@@ -4229,7 +4246,201 @@ paths:
                 type: object
                 properties:
                   item:
-                    $ref: '#/components/schemas/MenuItem'
+                    $ref: '#/components/schemas/MenuItemOwner'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/menu/bulk:
+    post:
+      operationId: BulkVenueMenu
+      summary: Bulk Venue Menu
+      description: >-
+        One action for many dishes in one transaction (BACKEND_TASKS №47): stop (with until) and resume need venue.menu_stop or venue.menu_edit, move and delete venue.menu_edit. Unknown ids get ok false, the rest is done.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venueId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, item_ids]
+              properties:
+                action: { type: string, enum: [stop, resume, move, delete] }
+                item_ids: { type: array, maxItems: 500, items: { type: string } }
+                category:
+                  description: move — an existing category key (string) or names (a same-named category is joined, else a new one goes last)
+                  oneOf:
+                    - { type: string }
+                    - { $ref: '#/components/schemas/LocalizedString' }
+                until: { type: string, nullable: true, description: stop — as in /stop }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/OwnerMenu'
+                  - type: object
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string }
+                            ok: { type: boolean }
+                            changed: { type: boolean }
+                            error: { type: string, example: not_found }
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/menu/order:
+    put:
+      operationId: ReorderVenueMenu
+      summary: Reorder Venue Menu
+      description: >-
+        Order of categories and of dishes in them, in one transaction (BACKEND_TASKS №46). A dish listed under another category moves there; categories and dishes left out keep their order after the listed ones. Category key = its Russian name (else English, else Romanian).
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venueId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [categories]
+              properties:
+                categories:
+                  type: array
+                  items:
+                    type: object
+                    required: [key]
+                    properties:
+                      key: { type: string }
+                      item_ids: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerMenu'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/menu/categories:
+    patch:
+      operationId: RenameVenueMenuCategory
+      summary: Rename Venue Menu Category
+      description: >-
+        Renames a category in the languages sent, on every dish of it (BACKEND_TASKS №47). 404 category_not_found, 409 category_exists when the new key is another category.
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venueId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name]
+              properties:
+                key: { type: string }
+                name: { $ref: '#/components/schemas/LocalizedStringPatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerMenu'
+        default:
+          $ref: '#/components/responses/APIError'
+    delete:
+      operationId: DeleteVenueMenuCategory
+      summary: Delete Venue Menu Category
+      description: >-
+        Deletes a category with its dishes, or with move_to moves the dishes to the end of that category first (BACKEND_TASKS №47).
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venueId, in: path, required: true, schema: { type: string } }
+        - { name: key, in: query, required: true, schema: { type: string } }
+        - { name: move_to, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerMenu'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/menu/{itemId}/photo:
+    post:
+      operationId: UploadVenueMenuPhoto
+      summary: Upload Venue Menu Photo
+      description: >-
+        Multipart field photo (or file): JPEG, PNG or WebP up to 5 MB (413 / 415 otherwise), stored as a 600×600 JPEG (image_url) and a 1200×800 one for the dish card (image_wide_url), EXIF dropped; the previous uploaded photo is removed (BACKEND_TASKS №26).
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venueId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                photo: { type: string, format: binary }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  item: { $ref: '#/components/schemas/MenuItemOwner' }
+        default:
+          $ref: '#/components/responses/APIError'
+    delete:
+      operationId: DeleteVenueMenuPhoto
+      summary: Delete Venue Menu Photo
+      description: >-
+        Removes the photo of the dish (an uploaded one from storage too).
+      tags:
+        - Restaurant owner
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: venueId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  item: { $ref: '#/components/schemas/MenuItemOwner' }
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/restaurant/venues/{venueId}/qr/regenerate:
@@ -6423,6 +6634,71 @@ components:
           type: integer
         stopped:
           type: boolean
+        image_wide_url:
+          type: string
+          description: 1200×800 photo for the dish card when the photo was uploaded (image_url is then 600×600).
+        display:
+          type: object
+          description: Public menu only — texts in the asked language; `lang` is the language of the name (≠ asked = not translated yet).
+          properties:
+            lang: { type: string, enum: [ru, en, ro] }
+            name: { type: string }
+            description: { type: string }
+            ingredients: { type: string }
+            category: { type: string }
+    MenuItemOwner:
+      allOf:
+        - $ref: '#/components/schemas/MenuItem'
+        - type: object
+          properties:
+            missing_translations:
+              type: array
+              description: Languages with an empty name (or an empty description while another language has one).
+              items: { type: string, enum: [ru, en, ro] }
+            stopped_until: { type: string, format: date-time, nullable: true, description: 'Stopped dishes: when it returns by itself; null = until resumed' }
+            stopped_at: { type: string, format: date-time, nullable: true }
+            stopped_by:
+              type: object
+              nullable: true
+              properties:
+                id: { type: string }
+                name: { type: string }
+            version: { type: integer, description: 'Send as If-Match (or body.version) with PATCH' }
+            updated_at: { type: string, format: date-time }
+    OwnerMenu:
+      type: object
+      properties:
+        menu:
+          type: array
+          items: { $ref: '#/components/schemas/MenuItemOwner' }
+        can_edit:
+          type: boolean
+          description: false for staff who may only stop dishes (venue.menu_stop)
+    LocalizedStringPatch:
+      type: object
+      description: Some languages; the others keep their value.
+      properties:
+        ru: { type: string }
+        en: { type: string }
+        ro: { type: string }
+    MenuItemPatch:
+      type: object
+      description: Every field optional; texts merge per language; null clears.
+      properties:
+        category: { $ref: '#/components/schemas/LocalizedStringPatch' }
+        name: { $ref: '#/components/schemas/LocalizedStringPatch' }
+        description: { $ref: '#/components/schemas/LocalizedStringPatch' }
+        ingredients: { allOf: [{ $ref: '#/components/schemas/LocalizedStringPatch' }], nullable: true }
+        allergens: { type: array, nullable: true, items: { type: string, enum: [gluten, milk, eggs, fish, crustaceans, molluscs, soy, nuts, peanuts, celery, mustard, sesame, sulphites] } }
+        price: { type: integer, minimum: 1, maximum: 100000 }
+        weight_g: { type: integer, nullable: true, minimum: 0, maximum: 10000 }
+        volume_ml: { type: integer, nullable: true, minimum: 0, maximum: 10000 }
+        image_url: { type: string, nullable: true, description: 'https://…, /uploads/… or our media URL' }
+        contains_alcohol: { type: boolean }
+        requires_age_18: { type: boolean }
+        tags: { type: array, nullable: true, maxItems: 10, items: { type: string, maxLength: 30 } }
+        stopped: { type: boolean }
+        version: { type: integer }
     MenuItemInput:
       type: object
       properties:
