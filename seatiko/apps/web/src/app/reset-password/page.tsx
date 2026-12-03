@@ -9,6 +9,7 @@ import { useLocale } from "@/components/locale-provider";
 import { forgotPassword, redirectPathForRole, resetPassword } from "@/lib/api";
 import { apiErrorKey, apiErrorParams } from "@/lib/api-error-message";
 import { ApiError } from "@/lib/api";
+import { usePageTitle } from "@/lib/use-document-title";
 import "../login/login.css";
 
 // Password reset (BACKEND_TASKS №13): without a token, ask for the email and send a link;
@@ -140,6 +141,7 @@ function ResetForm() {
 }
 
 export default function ResetPasswordPage() {
+  usePageTitle("resetPassword");
   return (
     <div className="auth-page login-page">
       <SiteHeader />

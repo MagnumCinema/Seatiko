@@ -7,6 +7,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { useLocale } from "@/components/locale-provider";
 import { fetchMe, getToken, redirectPathForRole, verifyEmail } from "@/lib/api";
 import { apiErrorKey, apiErrorParams } from "@/lib/api-error-message";
+import { usePageTitle } from "@/lib/use-document-title";
 import "../../login/login.css";
 
 // Opened from the confirmation email (BACKEND_TASKS №16): /auth/verify-email?token=…
@@ -15,6 +16,7 @@ import "../../login/login.css";
 type State = { kind: "checking" } | { kind: "done"; email: string } | { kind: "error"; text: string };
 
 export default function VerifyEmailPage() {
+  usePageTitle("verifyEmail");
   const { t } = useLocale();
   const [state, setState] = useState<State>({ kind: "checking" });
   /** Where a signed-in person continues (their role's home); null when signed out. */

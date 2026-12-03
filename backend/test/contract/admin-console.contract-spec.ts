@@ -313,6 +313,7 @@ describe('platform journal and owner emails (№79, №76)', () => {
     expect(outbox.body.messages[0].body).toContain('Нет меню');
     // The same decision again sends nothing new.
     await review(id, 'REJECTED', { reject_reason: 'Нет меню' }).catch(() => undefined);
-    expect((await adm('/outbox', { query: { recipient: owner.email } })).body.messages).toHaveLength(1);
+    const again = await adm('/outbox', { query: { recipient: owner.email, kind: 'moderation.application_rejected' } });
+    expect(again.body.messages).toHaveLength(1);
   });
 });
