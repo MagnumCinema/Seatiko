@@ -83,7 +83,6 @@ async function main() {
       // QR print sheet (BACKEND_TASKS №27): pdfkit reads its font data files and the DejaVu font
       // from node_modules at run time, so they stay packages there.
       'pdfkit',
-      'qrcode',
       'dejavu-fonts-ttf',
     ],
   });

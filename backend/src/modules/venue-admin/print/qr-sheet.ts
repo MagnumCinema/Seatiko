@@ -1,7 +1,7 @@
 // Printable QR codes of a venue's tables, with an optional floor plan (BACKEND_TASKS №27):
 // A4 PDF (pdfkit, vector QR codes, DejaVu Sans for Cyrillic and Romanian) or an HTML page to print.
 import { readFileSync } from 'node:fs';
-import PDFDocument from 'pdfkit';
+import type PDFDocumentType from 'pdfkit';
 import QRCode from 'qrcode';
 import type { FloorLayout, FloorRect } from '../../../database/schema/index.js';
 
@@ -133,7 +133,9 @@ function drawPlan(doc: PDFKit.PDFDocument, input: SheetInput) {
 }
 
 /** A4 PDF: the floor plan first when asked, then QR cards, six per page (2 × 3), cut lines between them. */
-export function qrSheetPdf(input: SheetInput): Promise<Buffer> {
+export async function qrSheetPdf(input: SheetInput): Promise<Buffer> {
+  // Loaded on first use: on Vercel pdfkit stays outside the bundle, so a top-level import would stop the whole API from starting.
+  const { default: PDFDocument } = (await import('pdfkit')) as { default: typeof PDFDocumentType };
   const doc = new PDFDocument({ size: 'A4', margin: 0, font: dejaVu() as unknown as string, info: { Title: `${input.venueName} — QR`, Producer: 'Seatiko' } });
   const chunks: Buffer[] = [];
   const done = new Promise<Buffer>((resolve, reject) => {
