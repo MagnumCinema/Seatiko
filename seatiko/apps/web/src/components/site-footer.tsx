@@ -58,9 +58,9 @@ export function SiteFooter() {
   const statusTone = status === "error" || status === null ? "unknown" : status.status;
   const statusLabel =
     statusTone === "ok" ? copy.systemStatus
-    : statusTone === "degraded" ? (copy.systemStatusDegraded ?? copy.systemStatus)
-    : statusTone === "down" ? (copy.systemStatusDown ?? copy.systemStatus)
-    : (copy.systemStatusUnknown ?? "…");
+    : statusTone === "degraded" ? copy.systemStatusDegraded
+    : statusTone === "down" ? copy.systemStatusDown
+    : copy.systemStatusUnknown;
 
   const handleClose = useCallback(() => {
     setActiveDocId(null);

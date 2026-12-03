@@ -200,7 +200,7 @@ export function QuickBookSearch() {
               free_tables: api.free_tables ?? 0,
               table_count: 0,
               bookable: api.bookable ?? true,
-              booking_disabled_reason: null,
+              booking_disabled_reason: undefined,
               image_url: api.image_url ?? "",
               photo_urls: api.photo_urls ?? [],
               hours_text: api.hours_text,
