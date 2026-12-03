@@ -172,3 +172,12 @@ export function changeText(value: unknown): string {
   }
   return String(value);
 }
+
+/** Action codes whose localized label (or code) contains the search string. */
+export function matchingActivityActions(query: string, labels: Record<string, string>): string[] {
+  const q = normalizeSearch(query);
+  if (!q) return [];
+  return Object.entries(labels)
+    .filter(([code, label]) => normalizeSearch(label).includes(q) || normalizeSearch(code).includes(q))
+    .map(([code]) => code);
+}

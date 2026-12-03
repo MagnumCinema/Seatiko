@@ -125,7 +125,23 @@ export class VenueActivityService {
         ${q.type ? sql`and action like ${`${q.type.toUpperCase()}%`}` : sql``}
         ${q.targetType ? sql`and target_type = ${q.targetType}` : sql``}
         ${q.targetId ? sql`and target_id = ${q.targetId}` : sql``}
-        ${q.q ? sql`and (target_label ilike ${`%${q.q}%`} or note ilike ${`%${q.q}%`} or actor_name ilike ${`%${q.q}%`})` : sql``}
+        ${
+          q.q || q.actions?.length
+            ? sql`and (
+                false
+                ${
+                  q.q
+                    ? sql`or target_label ilike ${`%${q.q}%`}
+                      or note ilike ${`%${q.q}%`}
+                      or actor_name ilike ${`%${q.q}%`}
+                      or action ilike ${`%${q.q}%`}
+                      or changes::text ilike ${`%${q.q}%`}`
+                    : sql``
+                }
+                ${q.actions?.length ? sql`or action in ${q.actions}` : sql``}
+              )`
+            : sql``
+        }
         ${cursor ? sql`and (created_at::timestamptz, id) < (${cursor.at}::timestamptz, ${cursor.id})` : sql``}
       order by created_at::timestamptz desc, id desc
       limit ${limit + 1}`);
@@ -187,6 +203,8 @@ export type FeedQuery = {
   targetType?: string;
   targetId?: string;
   q?: string;
+  /** Exact action codes matched from localized labels on the client (OR'd with `q`). */
+  actions?: string[];
   cursor?: string;
   limit?: number;
 };
@@ -222,6 +240,10 @@ export class VenueActivityController {
   async feed(@CurrentUser() user: AuthUser, @Query() q: Record<string, string | undefined>) {
     const limit = q.limit === undefined ? undefined : Number(q.limit);
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) throw badRequest('invalid_limit');
+    const actions = (q.actions ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
     return this.activity.feed(user.id, {
       venueId: q.venue_id || undefined,
       from: q.from ? dayStart(q.from) : undefined,
@@ -231,6 +253,7 @@ export class VenueActivityController {
       targetType: q.target_type || undefined,
       targetId: q.target_id || undefined,
       q: q.q?.trim() || undefined,
+      ...(actions.length ? { actions } : {}),
       cursor: q.cursor || undefined,
       limit,
     });

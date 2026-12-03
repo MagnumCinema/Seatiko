@@ -934,11 +934,15 @@ export async function listApplicationActivity(
  * The venue journal, newest first: bookings, floor, menu, team, rules and the application journal in one
  * feed. `venue_id` takes a venue or its application id; `cursor` is next_cursor of the previous page.
  */
-export async function listVenueActivity(params: { venue_id?: string; cursor?: string; limit?: number } = {}): Promise<VenueActivityPage> {
+export async function listVenueActivity(
+  params: { venue_id?: string; cursor?: string; limit?: number; q?: string; actions?: string[] } = {},
+): Promise<VenueActivityPage> {
   const query = new URLSearchParams();
   if (params.venue_id) query.set("venue_id", params.venue_id);
   if (params.cursor) query.set("cursor", params.cursor);
   if (params.limit) query.set("limit", String(params.limit));
+  if (params.q?.trim()) query.set("q", params.q.trim());
+  if (params.actions?.length) query.set("actions", params.actions.join(","));
   const qs = query.toString();
   const data = await apiFetch<VenueActivityPage>(`/api/v1/restaurant/activity${qs ? `?${qs}` : ""}`);
   return { activity: data.activity ?? [], ...(data.next_cursor ? { next_cursor: data.next_cursor } : {}) };

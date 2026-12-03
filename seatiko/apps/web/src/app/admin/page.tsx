@@ -48,6 +48,7 @@ import {
   filterReservations,
   formatMoney,
   isAdminSection,
+  matchingActivityActions,
   personName,
   type AdminSection,
   type AppFilter,
@@ -252,12 +253,19 @@ export default function AdminPage() {
   const [openChangeId, setOpenChangeId] = useState<string | null>(null);
   const [openActivityId, setOpenActivityId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [activityQ, setActivityQ] = useState("");
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (section !== "activity") return;
+    const timer = window.setTimeout(() => setActivityQ(query.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [query, section]);
 
   useEffect(() => {
     if (!ok || error) return;
@@ -309,7 +317,15 @@ export default function AdminPage() {
       } else if (section === "changes") {
         setChanges(await adminListChangeRequests());
       } else if (section === "activity") {
-        const [page, changeRows] = await Promise.all([listVenueActivity({ limit: 50 }), adminListChangeRequests()]);
+        const actions = matchingActivityActions(activityQ, historyActions);
+        const [page, changeRows] = await Promise.all([
+          listVenueActivity({
+            limit: 50,
+            ...(activityQ ? { q: activityQ } : {}),
+            ...(actions.length ? { actions } : {}),
+          }),
+          adminListChangeRequests(),
+        ]);
         setActivity(page.activity);
         setActivityCursor(page.next_cursor);
         setChanges(changeRows);
@@ -321,7 +337,7 @@ export default function AdminPage() {
     } finally {
       setSectionLoading(false);
     }
-  }, [section, filter, copy.errors.load]);
+  }, [section, filter, copy.errors.load, activityQ, historyActions]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void boot(), 0);
@@ -374,6 +390,7 @@ export default function AdminPage() {
     setSection(id);
     storeSection(id);
     setQuery("");
+    setActivityQ("");
     setOk(null);
     setError(null);
     setRejectFor(null);
@@ -397,7 +414,13 @@ export default function AdminPage() {
     if (!activityCursor || busy) return;
     setBusy(true);
     try {
-      const page = await listVenueActivity({ limit: 50, cursor: activityCursor });
+      const actions = matchingActivityActions(activityQ, historyActions);
+      const page = await listVenueActivity({
+        limit: 50,
+        cursor: activityCursor,
+        ...(activityQ ? { q: activityQ } : {}),
+        ...(actions.length ? { actions } : {}),
+      });
       setActivity((prev) => [...prev, ...page.activity]);
       setActivityCursor(page.next_cursor);
     } catch (e) {
@@ -486,7 +509,12 @@ export default function AdminPage() {
     );
   }
 
-  const showSearch = section === "companies" || section === "people" || section === "reservations" || section === "orders";
+  const showSearch =
+    section === "companies" ||
+    section === "people" ||
+    section === "reservations" ||
+    section === "orders" ||
+    section === "activity";
 
   return (
     <PanelShell title={copy.title} subtitle={copy.subtitle} email={user.email}>
@@ -576,8 +604,8 @@ export default function AdminPage() {
                   className="ad-search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={copy.search}
-                  aria-label={copy.search}
+                  placeholder={section === "activity" ? copy.activity.search : copy.search}
+                  aria-label={section === "activity" ? copy.activity.search : copy.search}
                 />
               )}
               <button type="button" className="btn btn--secondary btn--md" disabled={busy || sectionLoading} onClick={() => void loadSection()}>
@@ -1188,8 +1216,8 @@ export default function AdminPage() {
               <div className="ad-table-wrap" style={{ padding: "8px 16px 16px" }}>
                 {activity.length === 0 ? (
                   <div className="ad-empty">
-                    <strong>{copy.activity.emptyTitle}</strong>
-                    {copy.activity.emptyHint}
+                    <strong>{activityQ ? copy.activity.emptySearchTitle : copy.activity.emptyTitle}</strong>
+                    {activityQ ? copy.activity.emptySearchHint : copy.activity.emptyHint}
                   </div>
                 ) : (
                   <div className="ad-activity">

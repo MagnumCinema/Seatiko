@@ -9,6 +9,7 @@ import {
   filterReservations,
   formatMoney,
   isAdminSection,
+  matchingActivityActions,
   openChangeRequests,
   pendingApplications,
   personName,
@@ -181,5 +182,15 @@ describe("admin-console", () => {
     expect(changeText(["a", "b"])).toBe("a, b");
     expect(changeText({ ru: "Кафе", en: "Cafe" })).toBe("Кафе");
     expect(changeText({ lat: 47.76, lng: 27.91 })).toMatch(/47\.76000/);
+  });
+
+  it("matches localized activity actions for search", () => {
+    const labels = {
+      PROFILE_CHANGE_REQUESTED: "Отправлен запрос на изменение профиля",
+      RESERVATION_NO_SHOW: "Гость не пришёл",
+    };
+    expect(matchingActivityActions("запрос", labels)).toEqual(["PROFILE_CHANGE_REQUESTED"]);
+    expect(matchingActivityActions("NO_SHOW", labels)).toEqual(["RESERVATION_NO_SHOW"]);
+    expect(matchingActivityActions("xyz", labels)).toEqual([]);
   });
 });

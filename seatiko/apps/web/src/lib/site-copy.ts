@@ -486,6 +486,9 @@ const copy = {
       activity: {
         emptyTitle: "Записей пока нет",
         emptyHint: "Модерация, правки профиля и действия по заведениям появятся здесь.",
+        emptySearchTitle: "Ничего не найдено",
+        emptySearchHint: "Попробуйте другое имя, заведение или тип действия.",
+        search: "Заведение, человек, действие…",
         by: "{name} · {role}",
         venue: "Заведение",
         loadMore: "Показать ещё",
@@ -3299,6 +3302,9 @@ const copy = {
       activity: {
         emptyTitle: "No entries yet",
         emptyHint: "Moderation, profile edits and venue actions will appear here.",
+        emptySearchTitle: "No matches",
+        emptySearchHint: "Try another name, venue or action type.",
+        search: "Venue, person, action…",
         by: "{name} · {role}",
         venue: "Venue",
         loadMore: "Show more",
@@ -6107,6 +6113,9 @@ const copy = {
       activity: {
         emptyTitle: "Încă nu există înregistrări",
         emptyHint: "Moderarea, modificările de profil și acțiunile pe localuri apar aici.",
+        emptySearchTitle: "Nimic găsit",
+        emptySearchHint: "Încercați alt nume, local sau tip de acțiune.",
+        search: "Local, persoană, acțiune…",
         by: "{name} · {role}",
         venue: "Local",
         loadMore: "Arată mai mult",
