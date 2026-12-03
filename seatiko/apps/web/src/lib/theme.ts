@@ -25,7 +25,11 @@ export function writeStoredTheme(theme: Theme): void {
   }
 }
 
+/** Browser chrome colour (mobile address bar, installed app) per site theme: the page background. */
+export const THEME_COLOR: Record<Theme, string> = { dark: "#0f1410", light: "#f6f2ea" };
+
 export function applyThemeToDocument(theme: Theme): void {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[theme]);
 }
