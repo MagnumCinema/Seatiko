@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { notFound } from '../../core/errors/domain-error.js';
 import { Clock, dbDate, venueLocalTime } from '../../core/time/time.js';
 import { DEFAULT_CITY_ID } from '../../database/reference/cities.js';
+import type { MenuLang } from '../menu/domain/menu-rules.js';
 import { CatalogRepository, type Db, type TableRecord, type VenueRecord } from './catalog.repository.js';
-import { presentCity, presentMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
+import { presentCity, presentPublicMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
 import { type AvailabilityQuery, type AvailabilityTable, searchAvailability, venueAvailability } from './domain/availability.js';
 import { bookingDisabledReason, quotedWaitMinutes, turnoverBuffer, visitMinutes } from './domain/booking-rules.js';
 import { hoursOnWeekday, weekdayOf } from './domain/opening-hours.js';
@@ -93,9 +94,10 @@ export class CatalogService {
     return (await this.repo.listTables(venueId)).map(presentTable);
   }
 
-  async listMenu(venueId: string) {
+  /** The guest menu in the owner's order, texts in `lang` with fallbacks (BACKEND_TASKS №24, №46). */
+  async listMenu(venueId: string, lang: MenuLang = 'ru') {
     await this.requireVenue(venueId);
-    return sortMenu(await this.repo.listMenu(venueId)).map(presentMenuItem);
+    return sortMenu(await this.repo.listMenu(venueId)).map((m) => presentPublicMenuItem(m, lang));
   }
 
   async listCollections() {
