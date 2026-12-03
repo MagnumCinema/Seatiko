@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { CabinetConfirmDialog } from "@/components/cabinet-confirm-dialog";
 import { RoleBadge } from "@/components/cabinet-roles";
 import { useLocale } from "@/components/locale-provider";
 import {
@@ -11,10 +12,10 @@ import {
   ShiftDialog,
   ShiftHours,
   shiftWhen,
-  statusIcon,
   statusLabel,
 } from "@/components/shift-ui";
 import { StaffEmpty } from "@/components/staff-live";
+import { useToast } from "@/components/ui/toast-provider";
 import { respondStaffShift, type WorkShift } from "@/lib/api";
 import { pluralize } from "@/lib/cabinet-helpers";
 import {
@@ -41,6 +42,44 @@ function CalendarIcon() {
       <path d="M16 2v4M8 2v4M3 10h18" />
     </svg>
   );
+}
+
+const svg = (size: number, path: React.ReactNode) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {path}
+  </svg>
+);
+const BellIcon = () =>
+  svg(
+    20,
+    <>
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </>,
+  );
+const NoteIcon = () => svg(13, <path d="M4 6h16M4 12h16M4 18h10" />);
+const ClashIcon = () =>
+  svg(
+    13,
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m5.7 5.7 12.6 12.6" />
+    </>,
+  );
+const RestIcon = () =>
+  svg(
+    13,
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>,
+  );
+/** The shift's status as a line icon, in the panel's style (the cabinet keeps its glyphs). */
+function StatusIcon({ status }: { status: WorkShift["status"] }) {
+  if (status === "CONFIRMED") return svg(12, <path d="M20 6 9 17l-5-5" />);
+  if (status === "PENDING") return <RestIcon />;
+  if (status === "SWAP_REQUESTED") return svg(12, <path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />);
+  return svg(12, <path d="M18 6 6 18M6 6l12 12" />);
 }
 
 /**
@@ -72,6 +111,8 @@ export function StaffShiftsPanel({
   const [showPast, setShowPast] = useState(false);
   const [swapShift, setSwapShift] = useState<WorkShift | null>(null);
   const [swapReason, setSwapReason] = useState("");
+  const [declineShift, setDeclineShift] = useState<WorkShift | null>(null);
+  const toast = useToast();
   const today = todayInZone(new Date(now));
 
   async function respond(shift: WorkShift, status: "CONFIRMED" | "DECLINED" | "SWAP_REQUESTED", reason?: string) {
@@ -80,9 +121,16 @@ export function StaffShiftsPanel({
     try {
       await respondStaffShift(shift.id, status, reason);
       setSwapShift(null);
+      toast.show({
+        tone: "success",
+        message: status === "CONFIRMED" ? s.accepted : status === "DECLINED" ? s.declined : s.swapSent,
+      });
     } catch {
+      // The dialogs cover the inline notice: say it in a toast as well.
       setError(true);
+      toast.show({ tone: "error", message: p.respondError });
     } finally {
+      setDeclineShift(null);
       await onReload();
       setBusyId(null);
     }
@@ -122,8 +170,10 @@ export function StaffShiftsPanel({
         await respondStaffShift(x.id, "CONFIRMED");
         done.push({ ...x, status: "CONFIRMED" });
       }
+      toast.show({ tone: "success", message: fill(s.acceptedAll, { n: done.length }) });
     } catch {
       setError(true);
+      toast.show({ tone: "error", message: p.respondError });
     } finally {
       await onReload();
       setBusyId(null);
@@ -143,15 +193,15 @@ export function StaffShiftsPanel({
           title={clash ? fill(p.ownOverlap, { when: shiftWhen(clash, today, locale, copy) }) : undefined}
           onClick={() => void respond(shift, "CONFIRMED")}
         >
-          {copy.staffShiftsAccept}
+          {s.accept}
         </button>
         <button
           type="button"
           className="btn btn--danger-outline btn--sm staff-shift-decline-btn"
           disabled={busyId !== null}
-          onClick={() => void respond(shift, "DECLINED")}
+          onClick={() => setDeclineShift(shift)}
         >
-          {copy.staffShiftsDecline}
+          {s.decline}
         </button>
       </div>
     );
@@ -163,12 +213,12 @@ export function StaffShiftsPanel({
       <>
         {overlap.map((o) => (
           <p key={`o-${o.id}`} className="shift-card-issue">
-            ⛔ {fill(p.ownOverlap, { when: `${shiftWhen(o, today, locale, copy)}${many ? ` · ${venueName(o.venue_id)}` : ""}` })}
+            <ClashIcon /> {fill(p.ownOverlap, { when: `${shiftWhen(o, today, locale, copy)}${many ? ` · ${venueName(o.venue_id)}` : ""}` })}
           </p>
         ))}
         {rest.map((r) => (
           <p key={`r-${r.shift.id}`} className="shift-card-issue warn">
-            ⏱ {fill(p.ownRest, { when: shiftWhen(r.shift, today, locale, copy), rest: formatDuration(r.restMinutes, p) })}
+            <RestIcon /> {fill(p.ownRest, { when: shiftWhen(r.shift, today, locale, copy), rest: formatDuration(r.restMinutes, p) })}
           </p>
         ))}
       </>
@@ -195,7 +245,7 @@ export function StaffShiftsPanel({
             </div>
             {shift.note && (
               <p className="cabinet-schedule-item-note">
-                <span aria-hidden="true">📍</span> {shift.note}
+                <NoteIcon /> {shift.note}
               </p>
             )}
             {shift.status === "SWAP_REQUESTED" && shift.reason && <p className="cabinet-schedule-item-note">{shift.reason}</p>}
@@ -204,7 +254,7 @@ export function StaffShiftsPanel({
         </div>
         <div className="cabinet-schedule-item-right">
           <span className={`cabinet-shift-status-badge ${shift.status.toLowerCase()}`}>
-            <span className="shift-badge-icon">{statusIcon(shift.status)}</span> {statusLabel(shift.status, copy)}
+            <StatusIcon status={shift.status} /> {statusLabel(shift.status, copy)}
           </span>
           {!over && shift.status === "CONFIRMED" && (
             <button
@@ -236,8 +286,8 @@ export function StaffShiftsPanel({
 
       {pending.length > 0 && (
         <section className="owner-card staff-shifts-alert-card" role="status">
-          <div className="staff-shifts-alert-icon" aria-hidden="true">
-            🔔
+          <div className="staff-shifts-alert-icon sf-alert-icon" aria-hidden="true">
+            <BellIcon />
           </div>
           <div className="staff-shifts-alert-content">
             <div className="staff-shifts-alert-head">
@@ -256,8 +306,8 @@ export function StaffShiftsPanel({
       )}
 
       <section className="owner-card staff-shifts-section">
-        <div className="owner-card-head sf-shifts-head">
-          <p className="cabinet-ops-sub">
+        <div className="sf-shifts-head">
+          <p>
             {weekTotals.shifts > 0
               ? fill(s.week, {
                   shifts: `${weekTotals.shifts} ${pluralize(weekTotals.shifts, s.shiftsForms, locale)}`,
@@ -279,6 +329,24 @@ export function StaffShiftsPanel({
         )}
         {showPast && past.length > 0 && <ul className="cabinet-schedule-list staff-past-list">{past.map((x) => item(x, true))}</ul>}
       </section>
+
+      <CabinetConfirmDialog
+        open={Boolean(declineShift)}
+        tone="danger"
+        title={s.declineTitle}
+        text={
+          declineShift
+            ? fill(s.declineBody, { when: `${dayLabel(declineShift.date, today, locale, copy)} · ${declineShift.start_time}–${declineShift.end_time}` })
+            : ""
+        }
+        confirmLabel={s.declineConfirm}
+        cancelLabel={s.keep}
+        busy={busyId !== null}
+        onCancel={() => setDeclineShift(null)}
+        onConfirm={() => {
+          if (declineShift) void respond(declineShift, "DECLINED");
+        }}
+      />
 
       {swapShift && (
         <ShiftDialog

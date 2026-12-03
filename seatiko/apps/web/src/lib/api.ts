@@ -1449,6 +1449,11 @@ export async function staffSeatWaitlist(
   return data.entry;
 }
 
+/** Free a table or send it to cleaning (BACKEND_TASKS №54); freeing closes the guest's session. */
+export async function staffSetTableStatus(id: string, status: "FREE" | "CLEANING"): Promise<void> {
+  await apiFetch(`/api/v1/staff/tables/${id}/status`, { method: "POST", body: { status } });
+}
+
 export async function staffCloseWaitlist(
   id: string,
   status: "LEFT" | "EXPIRED" = "LEFT",

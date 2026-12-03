@@ -131,7 +131,6 @@ export function StaffBookingsTab({
             })}
           </b>
         </span>
-        <span>{bcopy.timezoneNote}</span>
       </div>
 
       {live.length > 0 ? (
