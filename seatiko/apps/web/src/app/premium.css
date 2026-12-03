@@ -108,7 +108,7 @@ html[data-theme="light"] {
 .site-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
   white-space: nowrap;
   color: var(--site-fg, #f5ead8);
@@ -123,20 +123,46 @@ html[data-theme="light"] {
   opacity: 0.92;
 }
 
+/* Logo (components/brand-logo.tsx): gold tile + forest drawing by default; the radii mirror the
+   SVG tile (18/64 and 6/64) so the glow follows its shape. */
 .site-brand-mark {
+  --brand-mark-tile: #e9b96e;
+  --brand-mark-ink: #18392d;
   width: 34px;
   height: 34px;
-  display: inline-grid;
-  place-items: center;
+  display: block;
   flex: 0 0 auto;
-  border-radius: 11px 11px 11px 4px;
-  color: #18392d;
-  background: #e9b96e;
-  font-family: var(--font-display), serif;
-  font-size: 1.15rem;
-  font-weight: 700;
+  border-radius: 28% 28% 28% 9.4%;
   box-shadow: 0 8px 24px rgba(233, 185, 110, 0.2);
   transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 260ms ease;
+}
+
+.site-brand-mark .brand-mark-tile { fill: var(--brand-mark-tile); }
+.site-brand-mark .brand-mark-ink { stroke: var(--brand-mark-ink); }
+.site-brand-mark .brand-mark-table { fill: var(--brand-mark-ink); }
+
+/* 0.9em keeps the brand as wide as the old text logo, so the nav keeps its room. */
+.site-brand-word {
+  --brand-dot: #e9b96e;
+  display: block;
+  height: 0.9em;
+  width: auto;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.site-brand-word .brand-word-dot { fill: var(--brand-dot); }
+
+/* Light theme, solid header: forest tile with a gold drawing; the transparent header sits on the
+   always-dark hero and keeps the gold tile. */
+html[data-theme="light"] .site-header:not(.transparent) .site-brand-mark {
+  --brand-mark-tile: #18392d;
+  --brand-mark-ink: #e9b96e;
+  box-shadow: 0 8px 22px rgba(24, 57, 45, 0.18);
+}
+
+html[data-theme="light"] .site-header:not(.transparent) .site-brand-word {
+  --brand-dot: #c08a3e;
 }
 
 .site-brand:hover .site-brand-mark {
@@ -1327,6 +1353,11 @@ html[data-theme="light"] {
   opacity: 0.9;
 }
 
+/* Beat `.landing-footer a` (gold links): the wordmark is cream so its gold i-dot shows. */
+.landing-footer .footer-brand {
+  color: #f5ead8;
+}
+
 .footer-tagline {
   margin: 8px 0 12px;
   font-size: 0.84rem;
@@ -1694,8 +1725,6 @@ html[data-theme="light"] {
   .site-brand-mark {
     width: 30px;
     height: 30px;
-    border-radius: 9px 9px 9px 3px;
-    font-size: 1rem;
   }
   .site-nav-primary > span:not(.site-nav-online-dot) { display: none;
 }
@@ -1977,7 +2006,7 @@ html[data-theme="light"] {
   border-radius: 50%;
   background: #48d58a;
 }
-.dashboard-topbar .site-brand-mark { width: 26px; height: 26px; border-radius: 8px 8px 8px 3px; font-size: 0.85rem; }
+.dashboard-topbar .site-brand-mark { width: 26px; height: 26px; }
 .dashboard-body { min-height: 456px; display: grid; grid-template-columns: 146px 1fr; }
 .dashboard-body aside {
   display: flex;
@@ -3554,6 +3583,12 @@ html[data-theme="light"] .owner-card {
   font-size: 1.5rem;
   font-weight: 700;
 }
+
+.owner-empty-mark svg {
+  width: 38px;
+  height: 38px;
+}
+
 .owner-empty-state h2,
 .owner-section-empty h3 {
   margin: 10px 0;

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useCallback } from "react";
+import { BrandMark, BrandWordmark } from "@/components/brand-logo";
 import { useLocale } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
@@ -66,8 +67,8 @@ export function SiteFooter() {
             {/* Col 1: Brand & Identity */}
             <div className="footer-brand-col">
               <Link href="/" className="footer-brand">
-                <span className="site-brand-mark" aria-hidden="true">S</span>
-                <span>Seatiko</span>
+                <BrandMark />
+                <BrandWordmark />
               </Link>
               <p className="footer-tagline">{copy.tagline}</p>
               

@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
+import { BrandMark } from "@/components/brand-logo";
 import { VenueMap } from "@/components/venue-map";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { getSiteCopy } from "@/lib/site-copy";
 import { AUTH_CHANGE_EVENT } from "@/lib/header-auth";
 import { fetchMe, getToken } from "@/lib/api";
+import { usePageTitle } from "@/lib/use-document-title";
 
 /* Mini SVG icons matching the redesigned owner cabinet */
 function HomeIcon() {
@@ -280,6 +282,7 @@ function useIsOwner() {
 }
 
 export default function BusinessPage() {
+  usePageTitle("business");
   const { locale } = useLocale();
   const copy = getSiteCopy(locale).business;
   const mock = DASHBOARD_MOCK[locale] ?? DASHBOARD_MOCK.ru;
@@ -329,7 +332,7 @@ export default function BusinessPage() {
           <div className="dashboard-preview" role="region" aria-label={mock.previewAria}>
             <div className="dashboard-topbar">
               <div>
-                <span className="site-brand-mark">S</span>
+                <BrandMark />
                 <b>Seatiko</b>
                 <span className="dashboard-topbar-role">{mock.workspaceLabel}</span>
               </div>

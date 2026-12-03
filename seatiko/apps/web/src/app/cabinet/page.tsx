@@ -12,6 +12,7 @@ import { CabinetShiftsPlanner } from "@/components/cabinet-shifts";
 import { CabinetStaffPanel } from "@/components/cabinet-staff";
 import { useLocale } from "@/components/locale-provider";
 import { StatusBadge } from "@/components/status-badge";
+import { BrandGlyph } from "@/components/brand-logo";
 import { CabinetConfirmDialog } from "@/components/cabinet-confirm-dialog";
 import { CabinetBookingsPanel } from "@/components/cabinet-bookings";
 import { CabinetHistoryPanel } from "@/components/cabinet-history";
@@ -46,6 +47,7 @@ import {
 import "./bookings.css";
 import "./history.css";
 import "./overview.css";
+import { usePageTitle } from "@/lib/use-document-title";
 
 const SECTIONS = ["overview", "profile", "floor", "menu", "rules", "staff", "shifts", "reservations", "activity"] as const;
 type Section = (typeof SECTIONS)[number];
@@ -235,6 +237,7 @@ function initials(user: User) {
 }
 
 export default function CabinetPage() {
+  usePageTitle("cabinet");
   const router = useRouter();
   const { locale } = useLocale();
   const siteCopy = useMemo(() => getSiteCopy(locale), [locale]);
@@ -656,7 +659,7 @@ export default function CabinetPage() {
 
           {!selected ? (
             <section className="owner-empty-state">
-              <span className="owner-empty-mark">S</span>
+              <span className="owner-empty-mark"><BrandGlyph /></span>
               <span className="owner-kicker">{ui.firstStep}</span>
               <h2>{cabinetCopy.emptyVenuesTitle}</h2>
               <p>{cabinetCopy.emptyVenuesBody}</p>
