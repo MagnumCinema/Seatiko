@@ -53,3 +53,18 @@ export function emptyKind(input: {
   }
   return null;
 }
+
+/** Start times still ahead for the chosen day (past ones are dropped for today). */
+export function upcomingTimes(options: string[], dayOffset: number, now: Date): string[] {
+  if (dayOffset !== 0) return options;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  return options.filter((opt) => {
+    const [h, m] = opt.split(":").map(Number);
+    return h * 60 + m > nowMin;
+  });
+}
+
+/** The time actually searched: a start that already passed today falls back to "asap". */
+export function effectiveTime(time: string, options: string[]): string {
+  return time === "asap" || options.includes(time) ? time : "asap";
+}

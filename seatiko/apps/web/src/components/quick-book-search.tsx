@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   fetchAvailability,
@@ -15,7 +15,12 @@ import {
 import { addLocalDays, startOfLocalDay } from "@/lib/booking-slots";
 import { venueBookingHref } from "@/lib/booking-link";
 import { matchesVenueQuery } from "@/lib/venue-filters";
-import { emptyKind, partitionQuickBookResults } from "@/lib/quick-book-partition";
+import {
+  effectiveTime,
+  emptyKind,
+  partitionQuickBookResults,
+  upcomingTimes,
+} from "@/lib/quick-book-partition";
 import { fromApiAvailability } from "@/lib/venue-availability";
 import { getSiteCopy } from "@/lib/site-copy";
 import { BookingPopup } from "@/components/booking-popup";
@@ -24,7 +29,9 @@ import { QuickBookFilters } from "@/components/quick-book-filters";
 import { QuickBookFind } from "@/components/quick-book-find";
 import { QuickBookResultCard } from "@/components/quick-book-result-card";
 import { useLocale } from "@/components/locale-provider";
+import { useToast } from "@/components/ui/toast-provider";
 
+const CITY_ID = "city-balti";
 const DAYS_AHEAD = 7;
 const MAX_GUESTS = 20;
 const DURATIONS = [60, 90, 120, 180];
@@ -35,7 +42,7 @@ const TIME_OPTIONS = Array.from({ length: 27 }, (_, i) => {
 const REFRESH_MS = 60_000;
 
 type Query = { guests: number; day: number; time: string; duration: number; text: string };
-type PopupState = { venue: Venue; time: string | null; durationMin: number; nonce: number };
+type PopupState = { venue: Venue; tables: Table[]; time: string | null; durationMin: number; nonce: number };
 
 function readQuery(p: Pick<URLSearchParams, "get">): Query {
   const fallback: Query = { guests: 2, day: 0, time: "asap", duration: 90, text: "" };
@@ -66,28 +73,33 @@ function writeQuery(q: Query) {
 /** /book — "where is a table free for N guests at this time?" across all venues. */
 export function QuickBookSearch() {
   const { locale, t } = useLocale();
+  const toast = useToast();
   const cuisineLabels: Record<string, string> = getSiteCopy(locale).catalog.cuisines;
   const searchParams = useSearchParams();
   const [query, setQuery] = useState<Query>(() => readQuery(searchParams));
   const [now, setNow] = useState(() => new Date());
-  const [venues, setVenues] = useState<Venue[]>([]);
+  // null until the first answer; a failed background refresh keeps the last good list.
+  const [venues, setVenues] = useState<Venue[] | null>(null);
+  const [venuesFailed, setVenuesFailed] = useState(false);
   const [found, setFound] = useState<ApiVenueAvailability[]>([]);
-  const [tablesByVenue, setTablesByVenue] = useState<Record<string, Table[]>>({});
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  /** Search the current `found` answers, and the search whose request failed. */
+  const [foundKey, setFoundKey] = useState<string | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [popup, setPopup] = useState<PopupState | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const tablesCache = useRef<Record<string, Table[]>>({});
 
   useEffect(() => {
     let alive = true;
-    fetchVenues("city-balti")
+    fetchVenues(CITY_ID)
       .then((list) => {
         if (!alive) return;
         setVenues(list);
-        setNow(new Date());
+        setVenuesFailed(false);
       })
       .catch(() => {
-        if (alive) setFailed(true);
+        if (alive) setVenuesFailed(true);
       });
     return () => {
       alive = false;
@@ -95,7 +107,10 @@ export function QuickBookSearch() {
   }, [reloadKey]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setReloadKey((key) => key + 1), REFRESH_MS);
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+      setReloadKey((key) => key + 1);
+    }, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -105,42 +120,47 @@ export function QuickBookSearch() {
     writeQuery(next);
   }
 
+  const timeOptions = useMemo(() => upcomingTimes(TIME_OPTIONS, query.day, now), [query.day, now]);
+  const time = effectiveTime(query.time, timeOptions);
   const searchDay = useMemo(() => addLocalDays(startOfLocalDay(now), query.day), [now, query.day]);
   const target = useMemo(() => {
-    if (query.time === "asap") return null;
-    const [h, m] = query.time.split(":").map(Number);
+    if (time === "asap") return null;
+    const [h, m] = time.split(":").map(Number);
     return new Date(searchDay.getFullYear(), searchDay.getMonth(), searchDay.getDate(), h, m);
-  }, [searchDay, query.time]);
+  }, [searchDay, time]);
 
   const date = `${searchDay.getFullYear()}-${String(searchDay.getMonth() + 1).padStart(2, "0")}-${String(searchDay.getDate()).padStart(2, "0")}`;
   const targetMs = target ? target.getTime() : null;
+  const searchKey = `${date}|${targetMs ?? "asap"}|${query.guests}|${query.duration}`;
 
   // One server call answers the whole search (GET /availability); refetched when the query changes.
   useEffect(() => {
     const controller = new AbortController();
     const at = targetMs === null ? null : new Date(targetMs);
     fetchAvailability(
-      { cityId: "city-balti", at, date, guests: query.guests, durationMin: query.duration },
+      { cityId: CITY_ID, at, date, guests: query.guests, durationMin: query.duration },
       controller.signal,
     )
       .then((list) => {
         setFound(list);
-        setFailed(false);
+        setFoundKey(searchKey);
+        setFailedKey(null);
       })
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          console.error(err);
-          setFailed(true);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (controller.signal.aborted) return;
+        console.error(err);
+        setFailedKey(searchKey);
       });
     return () => controller.abort();
-  }, [date, targetMs, query.guests, query.duration, reloadKey]);
+  }, [searchKey, date, targetMs, query.guests, query.duration, reloadKey]);
+
+  // A failed refresh of the search already on screen keeps it; a failed new search is an error.
+  const failed = (venuesFailed && venues === null) || (failedKey === searchKey && foundKey !== searchKey);
+  const loading = !failed && (venues === null || (foundKey === null && failedKey === null));
+  const updating = !loading && !failed && foundKey !== searchKey;
 
   const results = useMemo(() => {
-    const byId = new Map(venues.map((venue) => [venue.id, venue]));
+    const byId = new Map((venues ?? []).map((venue) => [venue.id, venue]));
     return found.flatMap((api, index) => {
       const venue = byId.get(api.venue_id);
       if (!venue) return [];
@@ -148,12 +168,36 @@ export function QuickBookSearch() {
     });
   }, [venues, found, target]);
 
-  function openPopup(next: Omit<PopupState, "nonce">) {
-    setPopup((prev) => ({ ...next, nonce: (prev?.nonce ?? 0) + 1 }));
-    if (tablesByVenue[next.venue.id]) return;
-    fetchTables(next.venue.id)
-      .catch(() => [] as Table[])
-      .then((tables) => setTablesByVenue((prev) => ({ ...prev, [next.venue.id]: tables })));
+  function showPopup(venue: Venue, tables: Table[], next: Pick<PopupState, "time" | "durationMin">) {
+    if (tables.length === 0) {
+      toast.show({ message: t("venue.booking_soon_title") });
+      return;
+    }
+    setPopup((prev) => ({ venue, tables, ...next, nonce: (prev?.nonce ?? 0) + 1 }));
+  }
+
+  function openPopup(venue: Venue, next: Pick<PopupState, "time" | "durationMin">) {
+    const cached = tablesCache.current[venue.id];
+    if (cached) {
+      showPopup(venue, cached, next);
+      return;
+    }
+    if (openingId) return;
+    setOpeningId(venue.id);
+    fetchTables(venue.id)
+      .then((tables) => {
+        tablesCache.current[venue.id] = tables;
+        showPopup(venue, tables, next);
+      })
+      .catch(() => toast.show({ message: t("common.error"), tone: "error" }))
+      .finally(() => setOpeningId(null));
+  }
+
+  function retry() {
+    setVenuesFailed(false);
+    setFailedKey(null);
+    setNow(new Date());
+    setReloadKey((k) => k + 1);
   }
 
   const searching = query.text.trim().length > 0;
@@ -209,11 +253,12 @@ export function QuickBookSearch() {
       <QuickBookFilters
         guests={query.guests}
         day={query.day}
-        time={query.time}
+        time={time}
         duration={query.duration}
+        maxGuests={MAX_GUESTS}
         daysAhead={DAYS_AHEAD}
         durations={DURATIONS}
-        timeOptions={TIME_OPTIONS}
+        timeOptions={timeOptions}
         dayLabel={dayLabel}
         durationLabel={durationLabel}
         clock={clock}
@@ -225,13 +270,17 @@ export function QuickBookSearch() {
           <h2>
             {loading
               ? t("qb.searching")
-              : searching
-                ? matched.length
-                  ? t("qb.found_text", { count: matched.length, text: query.text.trim() })
-                  : t("qb.nothing_text", { text: query.text.trim() })
-                : available.length
-                  ? t("qb.found", { count: available.length })
-                  : t("qb.none_title")}
+              : failed
+                ? t("qb.error_title")
+                : searching
+                  ? matched.length
+                    ? t("qb.found_text", { count: matched.length, text: query.text.trim() })
+                    : t("qb.nothing_text", { text: query.text.trim() })
+                  : available.length
+                    ? t("qb.found", { count: available.length })
+                    : kind === "too-small-all"
+                      ? t("qb.card_small", { guests: query.guests })
+                      : t("qb.none_title")}
           </h2>
           <p>{summary}</p>
         </div>
@@ -247,43 +296,42 @@ export function QuickBookSearch() {
           ))}
         </div>
       ) : (
-        <>
+        <div className={`qb-results${updating ? " is-updating" : ""}`} aria-busy={updating || undefined}>
           <QuickBookEmpty
             kind={kind}
             failed={failed}
             guests={query.guests}
-            timeIsAsap={query.time === "asap"}
+            timeIsAsap={time === "asap"}
             canNextDay={query.day < DAYS_AHEAD - 1}
-            onRetry={() => {
-              setLoading(true);
-              setFailed(false);
-              setReloadKey((k) => k + 1);
-            }}
+            onRetry={retry}
             onClearSearch={() => update({ text: "" })}
             onTryAsap={() => update({ time: "asap" })}
             onTryNextDay={() => update({ day: query.day + 1 })}
           />
 
-          <div className="qb-grid">
-            {cards.map((row) => (
-              <QuickBookResultCard
-                key={row.venue.id}
-                venue={row.venue}
-                availability={row.availability}
-                laterToday={row.laterToday}
-                guests={query.guests}
-                durationMin={query.duration}
-                dayLabel={dayLabel(query.day)}
-                target={target}
-                cuisineLabels={cuisineLabels}
-                onPickSlot={(time, durationMin) => openPopup({ venue: row.venue, time, durationMin })}
-                onPickOtherDay={(durationMin) => openPopup({ venue: row.venue, time: null, durationMin })}
-              />
-            ))}
-          </div>
+          {!failed && cards.length ? (
+            <div className="qb-grid">
+              {cards.map((row) => (
+                <QuickBookResultCard
+                  key={row.venue.id}
+                  venue={row.venue}
+                  availability={row.availability}
+                  laterToday={row.laterToday}
+                  guests={query.guests}
+                  durationMin={query.duration}
+                  dayLabel={dayLabel(query.day)}
+                  target={target}
+                  cuisineLabels={cuisineLabels}
+                  opening={openingId === row.venue.id}
+                  onPickSlot={(slotTime, durationMin) => openPopup(row.venue, { time: slotTime, durationMin })}
+                  onPickOtherDay={(durationMin) => openPopup(row.venue, { time: null, durationMin })}
+                />
+              ))}
+            </div>
+          ) : null}
 
-          {!searching && (unavailable.length || tooSmall.length) ? (
-            <details className="qb-others">
+          {!failed && !searching && (unavailable.length || tooSmall.length) ? (
+            <details className="qb-others" open={kind === "too-small-all"}>
               <summary>{t("qb.others", { count: unavailable.length + tooSmall.length })}</summary>
               <ul>
                 {unavailable.map(({ venue }) => (
@@ -304,15 +352,15 @@ export function QuickBookSearch() {
               </ul>
             </details>
           ) : null}
-        </>
+        </div>
       )}
 
-      {popup && tablesByVenue[popup.venue.id] ? (
+      {popup ? (
         <BookingPopup
           key={`${popup.venue.id}-${popup.nonce}`}
           venue={popup.venue}
           table={null}
-          tables={tablesByVenue[popup.venue.id]}
+          tables={popup.tables}
           open
           onClose={() => setPopup(null)}
           onBooked={() => setReloadKey((key) => key + 1)}
