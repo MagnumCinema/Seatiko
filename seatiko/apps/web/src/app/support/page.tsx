@@ -6,6 +6,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { SupportForm, type SupportContext } from "@/components/support-form";
 import type { SupportTopic } from "@/lib/api";
+import { usePageTitle } from "@/lib/use-document-title";
 
 const TOPICS = new Set(["BOOKING", "COMPLAINT", "VENUE", "ACCOUNT", "OTHER"]);
 
@@ -23,6 +24,7 @@ function SupportPageBody() {
 }
 
 export default function SupportPage() {
+  usePageTitle("support");
   return (
     <div className="account-page">
       <SiteHeader />

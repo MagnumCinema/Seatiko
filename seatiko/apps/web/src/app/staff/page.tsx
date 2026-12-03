@@ -67,6 +67,7 @@ import { getSiteCopy } from "@/lib/site-copy";
 import { addDays, shiftSpan, todayInZone } from "@/lib/shift-schedule";
 import { shiftRoleLabel } from "@/lib/venue-roles";
 import "./staff.css";
+import { usePageTitle } from "@/lib/use-document-title";
 
 type PanelRole = "staff" | "restaurant" | "admin";
 type StaffVenue = {
@@ -196,6 +197,7 @@ function AlertIcon() {
 /* ---------- Page ---------- */
 
 export default function StaffPage() {
+  usePageTitle("staff");
   const router = useRouter();
   const { locale } = useLocale();
   const site = getSiteCopy(locale);

@@ -7,6 +7,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { QuickBookSearch } from "@/components/quick-book-search";
 import { useLocale } from "@/components/locale-provider";
 import { venueBookingHref } from "@/lib/booking-link";
+import { usePageTitle } from "@/lib/use-document-title";
 
 /** Old `/book?venue=<id>` links open quick booking on the venue page instead. */
 function BookInner() {
@@ -23,6 +24,7 @@ function BookInner() {
 }
 
 export default function BookPage() {
+  usePageTitle("book");
   const { t } = useLocale();
   return (
     <div className="venue-page book-page">

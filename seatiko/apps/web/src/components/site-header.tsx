@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useCurrency } from "@/components/currency-provider";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { useTheme } from "@/components/theme-provider";
+import { BrandMark, BrandWordmark } from "@/components/brand-logo";
 import { NotificationsBell } from "@/components/notifications-bell";
 import { ApiError, fetchMe, getToken } from "@/lib/api";
 import {
@@ -365,8 +366,8 @@ export function SiteHeader({ variant = "solid" }: Props) {
     <header className={`site-header ${variant}${mobileOpen ? " mobile-nav-open" : ""}`}>
       <div className="site-header-inner">
         <Link href="/" className="site-brand" onClick={() => setMobileOpen(false)}>
-          <span className="site-brand-mark" aria-hidden>S</span>
-          <span>Seatiko</span>
+          <BrandMark />
+          <BrandWordmark />
         </Link>
         <nav className="site-nav" aria-label={copy.nav}>
           <Link

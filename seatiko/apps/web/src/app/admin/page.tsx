@@ -77,6 +77,7 @@ import {
   SlaBadge,
 } from "./admin-parts";
 import "./admin.css";
+import { usePageTitle } from "@/lib/use-document-title";
 
 const fill = (template: string, values: Record<string, string | number>) =>
   template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
@@ -244,6 +245,7 @@ function ChangeDiff({
 }
 
 export default function AdminPage() {
+  usePageTitle("admin");
   const router = useRouter();
   const { locale } = useLocale();
   const site = getSiteCopy(locale);

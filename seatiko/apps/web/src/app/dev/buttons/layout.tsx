@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Button System · Seatiko Dev",
+  title: { absolute: "Button System · Seatiko Dev" },
   robots: {
     index: false,
     follow: false,

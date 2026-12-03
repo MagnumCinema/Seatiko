@@ -51,6 +51,7 @@ import {
   type CatalogView,
 } from "@/lib/catalog-view";
 import { AUTH_CHANGE_EVENT } from "@/lib/header-auth";
+import { usePageTitle } from "@/lib/use-document-title";
 
 const SORT_IDS = [
   "recommended",
@@ -700,6 +701,7 @@ function VenuesCatalogContent() {
 }
 
 export default function VenuesCatalogPage() {
+  usePageTitle("venues");
   return (
     <Suspense
       fallback={
