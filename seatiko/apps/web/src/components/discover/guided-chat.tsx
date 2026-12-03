@@ -3,14 +3,22 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type AnimationEvent } from "react";
 import { discoverAi, pickLocale, type DiscoverResult } from "@/lib/api";
+import {
+  decodePreferences,
+  formatBudgetAmount,
+  type DiscoverPreferences,
+} from "@/lib/discover-preferences";
+import { fillTemplate } from "@/lib/soft-advance";
 import { getSiteCopy } from "@/lib/site-copy";
+import { useCurrency } from "@/components/currency-provider";
 import { useLocale } from "@/components/locale-provider";
 
 type Msg = {
   role: "assistant" | "user";
   text: string;
   venues?: { id: string; name: string }[];
-  mapHref?: string;
+  /** Filters the assistant understood; "Show on map" applies them on this page. */
+  prefs?: DiscoverPreferences;
   pending?: boolean;
 };
 
@@ -18,19 +26,21 @@ type Msg = {
 function summarize(
   result: DiscoverResult,
   chips: Record<string, string>,
-  budgetLabel: (min: number, max: number) => string,
+  budgetLabel: (max: number) => string,
 ): string {
   const p = result.prefs;
   if (!p) return "";
   const ids = [...p.cuisine, ...p.restaurant_type, ...p.occasion, ...p.practical];
   const parts = ids.map((id) => chips[id] ?? id);
-  if (p.budget) parts.push(budgetLabel(p.budget.min, p.budget.max));
+  if (p.budget) parts.push(budgetLabel(p.budget.max));
   return parts.join(", ");
 }
 
 type Props = {
   /** Prefer true to avoid SSR/client matchMedia mismatches; expand via toggle or CSS. */
   collapsedDefault?: boolean;
+  /** Applies the understood filters to the stepper and the map below. */
+  onApply?: (prefs: DiscoverPreferences) => void;
 };
 
 type BlurbIconId = "personal" | "faster" | "easy" | "map";
@@ -85,17 +95,17 @@ function scrollToFilters() {
   });
 }
 
-export function GuidedChat({ collapsedDefault = true }: Props) {
+export function GuidedChat({ collapsedDefault = true, onApply }: Props) {
   const { locale, t } = useLocale();
+  const { currency } = useCurrency();
   const copy = getSiteCopy(locale).discover;
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(!collapsedDefault);
   const [closing, setClosing] = useState(false);
   const [draft, setDraft] = useState("");
   const [examplesVisible, setExamplesVisible] = useState(true);
-  const [messages, setMessages] = useState<Msg[]>(() => [
-    { role: "assistant", text: copy.chatStubIntro },
-  ]);
+  // The greeting is rendered from the current copy, so it follows a language switch.
+  const [messages, setMessages] = useState<Msg[]>([]);
   const logRef = useRef<HTMLDivElement | null>(null);
   const shellVisible = open || closing;
 
@@ -135,8 +145,11 @@ export function GuidedChat({ collapsedDefault = true }: Props) {
     let reply: Msg;
     try {
       const result = await discoverAi({ query: trimmed, locale, city_id: "city-balti" });
-      const summary = summarize(result, copy.chips as Record<string, string>, (min, max) =>
-        t("discover_ai.budget", { min, max }),
+      const summary = summarize(result, copy.chips as Record<string, string>, (max) =>
+        fillTemplate(copy.budgetMaxReadout, {
+          max: formatBudgetAmount(max, currency),
+          currency: copy.budgetCurrencies[currency],
+        }),
       );
       if (!summary) {
         reply = { role: "assistant", text: t("discover_ai.not_understood") };
@@ -149,7 +162,10 @@ export function GuidedChat({ collapsedDefault = true }: Props) {
           role: "assistant",
           text: result.exact === false ? `${explanation} ${t("discover_ai.approx")}` : explanation,
           venues: result.venues.slice(0, 3).map((v) => ({ id: v.id, name: pickLocale(v.name, locale) })),
-          mapHref: result.query_string ? `/?${result.query_string}#map` : "/#map",
+          prefs: {
+            ...decodePreferences(result.query_string ?? ""),
+            budgetCurrency: currency,
+          },
         };
       }
     } catch {
@@ -218,7 +234,7 @@ export function GuidedChat({ collapsedDefault = true }: Props) {
           </header>
 
           <div className="discover-chat-log" ref={logRef} aria-live="polite">
-            {messages.map((msg, i) => (
+            {[{ role: "assistant", text: copy.chatStubIntro } as Msg, ...messages].map((msg, i) => (
               <div key={i} className={`discover-chat-row ${msg.role}`}>
                 {msg.role === "assistant" ? (
                   <span className="discover-chat-avatar sm" aria-hidden>
@@ -239,10 +255,14 @@ export function GuidedChat({ collapsedDefault = true }: Props) {
                       </ul>
                     </>
                   ) : null}
-                  {msg.mapHref ? (
-                    <Link className="btn btn--link discover-chat-map-link" href={msg.mapHref}>
+                  {msg.prefs && onApply ? (
+                    <button
+                      type="button"
+                      className="btn btn--link discover-chat-map-link"
+                      onClick={() => onApply(msg.prefs!)}
+                    >
                       {t("discover_ai.show_map")} →
-                    </Link>
+                    </button>
                   ) : null}
                 </div>
               </div>
@@ -293,7 +313,7 @@ export function GuidedChat({ collapsedDefault = true }: Props) {
                 placeholder={copy.chatPlaceholder}
                 aria-label={copy.chatPlaceholder}
               />
-              <button type="submit" className="btn btn--primary btn--md discover-chat-send" disabled={busy}>
+              <button type="submit" className="btn btn--primary btn--md discover-chat-send" disabled={busy || !draft.trim()}>
                 {copy.chatSend}
               </button>
             </form>
