@@ -98,6 +98,11 @@ services:
       GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
       # Sign in with Google (web client ID first); empty = no Google button.
       GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
+      # Email: outbox = stored only, read at /api/v1/admin/outbox; smtp = delivered through SMTP_URL.
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-outbox}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-Seatiko <no-reply@seatiko.md>}
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-http://localhost}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       TWENTY_BASE_URL: http://twenty-server:3000

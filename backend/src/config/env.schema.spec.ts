@@ -12,6 +12,12 @@ describe('env', () => {
     expect(() => validateEnv({ JWT_SECRET: 'short' })).toThrow(/JWT_SECRET[\s\S]*DATABASE_URL/);
   });
 
+  it('mail: outbox by default, smtp needs SMTP_URL', () => {
+    expect(validateEnv(base)).toMatchObject({ MAIL_TRANSPORT: 'outbox', MAIL_FROM: 'Seatiko <no-reply@seatiko.md>', PUBLIC_SITE_URL: 'http://localhost' });
+    expect(() => validateEnv({ ...base, MAIL_TRANSPORT: 'smtp' })).toThrow(/SMTP_URL/);
+    expect(validateEnv({ ...base, MAIL_TRANSPORT: 'smtp', SMTP_URL: 'smtps://u:p@smtp.example.md:465' }).MAIL_TRANSPORT).toBe('smtp');
+  });
+
   it('reads Go style ADDR, PORT wins', () => {
     expect(listenAddress({ ADDR: ':8080' })).toEqual({ host: undefined, port: 8080 });
     expect(listenAddress({ ADDR: '127.0.0.1:18090' })).toEqual({ host: '127.0.0.1', port: 18090 });
