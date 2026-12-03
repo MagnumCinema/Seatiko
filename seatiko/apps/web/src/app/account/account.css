@@ -1,0 +1,404 @@
+/* /account — guest profile. Builds on the guest-* styles in premium.css. */
+
+.guest-profile-page {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Hero: avatar, role, name, email */
+.acc-hero .guest-hero-top {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+.acc-hero .guest-hero-info {
+  min-width: 0;
+}
+.acc-hero .guest-hero-name,
+.acc-hero .guest-hero-contact {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guest-avatar-interactive:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.acc-role-banner .btn {
+  flex-shrink: 0;
+}
+
+/* Main tabs */
+.acc-tabs .guest-nav-tab {
+  position: relative;
+  white-space: nowrap;
+}
+
+/* Sub-tabs row with "Clear history" on the right */
+.acc-subtabs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.acc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.acc-section + .acc-list {
+  margin-top: 6px;
+}
+.acc-section-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 750;
+  color: var(--site-fg);
+}
+
+.acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Booking / request card */
+.acc-booking {
+  gap: 12px;
+}
+.acc-booking.is-focused {
+  border-color: var(--site-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--site-accent) 30%, transparent);
+}
+.acc-booking.is-history.is-cancelled {
+  opacity: 0.85;
+}
+.acc-booking-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.acc-booking-top .guest-status-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.acc-booking-venue {
+  font-family: var(--font-display, inherit);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--site-fg);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.acc-booking-venue:hover {
+  color: var(--site-accent);
+}
+.acc-inquiry-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.acc-kicker {
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--site-accent);
+}
+
+.acc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--site-fg);
+}
+.acc-meta li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.acc-meta svg {
+  color: var(--site-muted);
+  flex-shrink: 0;
+}
+.acc-note,
+.acc-hint {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--site-muted);
+  overflow-wrap: anywhere;
+}
+.acc-error {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #ef4444;
+}
+
+.acc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.acc-actions .btn {
+  white-space: nowrap;
+}
+.acc-actions .acc-cancel,
+.acc-actions .acc-remove {
+  margin-left: auto;
+}
+
+/* Skeletons */
+.acc-skeleton {
+  height: 168px;
+  border-radius: 16px;
+  border: 1px solid var(--site-border);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--site-fg) 4%, transparent) 0%,
+    color-mix(in srgb, var(--site-fg) 9%, transparent) 50%,
+    color-mix(in srgb, var(--site-fg) 4%, transparent) 100%
+  );
+  background-size: 200% 100%;
+  animation: acc-shimmer 1.4s ease-in-out infinite;
+}
+.acc-page-skeleton {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.acc-skeleton-hero {
+  height: 132px;
+  border-radius: 22px;
+}
+.acc-skeleton-tabs {
+  height: 48px;
+}
+.acc-skeleton-panel {
+  height: 360px;
+  border-radius: 22px;
+}
+@keyframes acc-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .acc-skeleton {
+    animation: none;
+  }
+}
+
+/* Profile tab: sign-in rows */
+.acc-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.acc-rows .guest-setting-meta {
+  min-width: 0;
+}
+.acc-rows .guest-setting-meta strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.acc-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.guest-settings-row .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.guest-age-status-badge.is-verified {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.4);
+}
+.field input[aria-invalid="true"] {
+  border-color: #ef4444;
+}
+
+/* Favorites: catalog cards */
+.acc-fav-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+}
+.acc-fav-missing {
+  justify-content: space-between;
+}
+
+/* Dialogs */
+.acc-dialog-form {
+  display: contents;
+}
+.acc-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.acc-edit-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.acc-time-chips {
+  display: flex;
+  gap: 8px;
+}
+.acc-time-chips .chip {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.acc-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+.acc-stepper output {
+  min-width: 96px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--site-fg);
+}
+.acc-counter {
+  align-self: flex-end;
+  font-size: 0.78rem;
+  color: var(--site-muted);
+}
+
+.acc-ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.acc-ticket-code {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px dashed color-mix(in srgb, var(--site-accent) 55%, var(--site-border));
+  background: color-mix(in srgb, var(--site-accent) 8%, transparent);
+}
+.acc-ticket-code span {
+  font-size: 0.82rem;
+  color: var(--site-muted);
+}
+.acc-ticket-code strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.35rem;
+  letter-spacing: 0.12em;
+  color: var(--site-fg);
+}
+.acc-ticket-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.acc-ticket-grid div {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--site-border);
+}
+.acc-ticket-grid dt {
+  font-size: 0.76rem;
+  color: var(--site-muted);
+}
+.acc-ticket-grid dd {
+  margin: 2px 0 0;
+  font-weight: 700;
+  color: var(--site-fg);
+  white-space: nowrap;
+}
+.acc-ticket-foot .mshell-foot-actions {
+  flex-wrap: wrap;
+}
+
+/* Signed-out card */
+.acc-welcome-actions {
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .acc-booking-venue {
+    font-size: 1.1rem;
+  }
+  .acc-actions .btn {
+    flex: 1 1 auto;
+  }
+  .acc-actions .acc-cancel,
+  .acc-actions .acc-remove {
+    margin-left: 0;
+  }
+  .acc-subtabs-row .seg {
+    flex: 1 1 auto;
+  }
+}
+
+/* Phones: five equal tabs, icon over a short label. */
+@media (max-width: 560px) {
+  .seg.guest-nav-tabs.acc-tabs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    overflow: visible;
+    gap: 2px;
+    padding: 4px;
+  }
+  .acc-tabs .guest-nav-tab {
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px 2px;
+    min-height: 54px;
+    font-size: 0.66rem;
+    line-height: 1.1;
+  }
+  .acc-tabs .guest-nav-tab > span:not(.guest-tab-count) {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .acc-tabs .guest-tab-count {
+    position: absolute;
+    top: 3px;
+    right: 4px;
+    min-width: 16px;
+    height: 16px;
+    font-size: 0.62rem;
+    padding: 0 4px;
+  }
+  .acc-booking-top {
+    flex-direction: column;
+    gap: 8px;
+  }
+}
