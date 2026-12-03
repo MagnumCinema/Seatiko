@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Patch, Post, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Ip, Patch, Post, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
@@ -6,17 +6,34 @@ import { z } from 'zod';
 import { type AuthUser, CurrentUser, Public } from '../../core/auth/auth.decorators.js';
 import { badRequest, DomainError } from '../../core/errors/domain-error.js';
 import { MAX_IMAGE_BYTES } from '../../integrations/storage/image.js';
-import { AccountsService } from './accounts.service.js';
+import { AccountsService, NAME_MAX, PASSWORD_MAX_BYTES } from './accounts.service.js';
 
+/** Emails arrive trimmed and lower-cased; at most 254 characters (RFC 5321). */
+const email = z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.email().max(254));
+const name = z.string().trim().max(NAME_MAX, 'name_too_long').optional();
+/** 6+ characters (400 invalid_body as before), at most 72 bytes: bcrypt would cut the rest. */
+const newPassword = z
+  .string()
+  .min(6)
+  .max(256, 'password_too_long')
+  .refine((p) => Buffer.byteLength(p, 'utf8') <= PASSWORD_MAX_BYTES, 'password_too_long');
+/** The site sends terms_accepted: true from the forms that show the terms; the version is the documents' date. */
+const terms = { terms_accepted: z.boolean().optional(), terms_version: z.string().trim().max(32).optional() };
 const registerBody = z.object({
-  email: z.email(),
-  password: z.string().min(6),
-  first_name: z.string().optional(),
-  last_name: z.string().optional(),
-  locale: z.string().optional(),
+  email,
+  password: newPassword,
+  first_name: name,
+  last_name: name,
+  locale: z.string().max(8).optional(),
   role: z.string().optional(),
+  ...terms,
 });
-const loginBody = z.object({ email: z.email(), password: z.string().min(1) });
+const loginBody = z.object({ email, password: z.string().min(1).max(256) });
+const forgotBody = z.object({ email });
+/** A link token is 43 base64url characters. */
+const linkToken = z.string('token_invalid').min(1, 'token_invalid').max(128, 'token_invalid');
+const resetBody = z.object({ token: linkToken, new_password: newPassword });
+const verifyBody = z.object({ token: linkToken });
 const profileBody = z.object({
   first_name: z.string().optional(),
   last_name: z.string().optional(),
@@ -28,14 +45,14 @@ const profileBody = z.object({
 });
 const emailBody = z.object({ email: z.string('invalid_email').min(1, 'invalid_email') }, 'invalid_email');
 // old_password: not for an account created with Google that sets its first password.
-const passwordBody = z.object({ old_password: z.string().optional(), new_password: z.string().min(6) });
+const passwordBody = z.object({ old_password: z.string().max(256).optional(), new_password: newPassword });
 // password: required for accounts that have one (checked by the service).
 const deleteBody = z.object({ password: z.string('password_required').optional() }, 'password_required');
 // A Google ID token as Google's sign-in libraries hand it over (a signed JWT, ~1 KB).
 const credential = z.string().min(1).max(4096);
 // nonce: the one the site put in this sign-in's request to Google; the token must carry it.
 const nonce = z.string().min(16).max(128).optional();
-const googleBody = z.object({ credential, nonce, role: z.string().optional(), locale: z.string().optional() });
+const googleBody = z.object({ credential, nonce, role: z.string().optional(), locale: z.string().optional(), ...terms });
 const connectGoogleBody = z.object({ credential, nonce, password: z.string().max(128).optional() });
 
 /** Sign-in limit per client address, as the Go API (40 per minute). */
@@ -45,6 +62,8 @@ const AUTH_LIMIT = { default: { limit: 40, ttl: 60_000 } };
  * stolen token could guess the password (and each bcrypt check costs ~70 ms of CPU).
  */
 const ACCOUNT_SECURITY_LIMIT = { default: { limit: 10, ttl: 15 * 60_000 } };
+/** Routes that send an email: 10 per 15 minutes per client address (each account also waits a minute between links). */
+const LINK_LIMIT = { default: { limit: 10, ttl: 15 * 60_000 } };
 
 @Controller('api/v1')
 export class AccountsController {
@@ -61,8 +80,43 @@ export class AccountsController {
   @Throttle(AUTH_LIMIT)
   @Post('auth/login')
   @HttpCode(200)
-  login(@Body({ schema: loginBody }) body: z.infer<typeof loginBody>) {
-    return this.accounts.login(body.email, body.password);
+  login(@Body({ schema: loginBody }) body: z.infer<typeof loginBody>, @Ip() ip: string) {
+    return this.accounts.login(body.email, body.password, ip);
+  }
+
+  /** Emails a reset link (1 hour) when the address has an account; always 200, so it reveals nothing. */
+  @Public()
+  @Throttle(LINK_LIMIT)
+  @Post('auth/forgot-password')
+  @HttpCode(200)
+  forgotPassword(@Body({ schema: forgotBody }) body: z.infer<typeof forgotBody>) {
+    return this.accounts.forgotPassword(body.email);
+  }
+
+  /** New password from the emailed link; signs in (answers like /auth/login) and ends older sessions. */
+  @Public()
+  @Throttle(AUTH_LIMIT)
+  @Post('auth/reset-password')
+  @HttpCode(200)
+  resetPassword(@Body({ schema: resetBody }) body: z.infer<typeof resetBody>) {
+    return this.accounts.resetPassword(body.token, body.new_password);
+  }
+
+  /** Emails the signed-in user a link that confirms their address (24 hours). */
+  @Throttle(LINK_LIMIT)
+  @Post('auth/send-verification')
+  @HttpCode(200)
+  sendVerification(@CurrentUser() user: AuthUser) {
+    return this.accounts.sendVerification(user.id);
+  }
+
+  /** Confirms the address from the emailed link; works without signing in (another device). */
+  @Public()
+  @Throttle(AUTH_LIMIT)
+  @Post('auth/verify-email')
+  @HttpCode(200)
+  verifyEmail(@Body({ schema: verifyBody }) body: z.infer<typeof verifyBody>) {
+    return this.accounts.verifyEmail(body.token);
   }
 
   /** Which sign-in buttons the site and the app show (Google client ID). */

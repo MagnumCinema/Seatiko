@@ -62,7 +62,7 @@ describe('ownership transfer (№21)', () => {
     const journal = (await api('GET', '/api/v1/restaurant/activity', { token: heir.token, query: { venue_id: venue.venueId, type: 'OWNERSHIP' } })).body.activity;
     expect(journal.map((e: any) => e.action)).toEqual(expect.arrayContaining(['OWNERSHIP_TRANSFERRED', 'OWNERSHIP_TRANSFER_CANCELLED', 'OWNERSHIP_TRANSFER_OFFERED']));
     expect(journal.find((e: any) => e.action === 'OWNERSHIP_TRANSFERRED').changes).toEqual([
-      { field: 'owner', before: 'Owner', after: 'Test Guest' },
+      { field: 'owner', before: 'Owner Test', after: 'Test Guest' },
       { field: 'previous_owner_role', before: null, after: 'co_owner' },
     ]);
   });

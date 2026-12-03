@@ -107,6 +107,17 @@ export const envSchema = z.object({
   /** The public site, for links in messages (reset password, verify email, invites). */
   PUBLIC_SITE_URL: z.url().default('http://localhost'),
 
+  /**
+   * Demo sign-in buttons on the site (GET /auth/providers → demo_login). auto: when the seed's
+   * demo accounts exist in the database, in any APP_ENV (the owner keeps them on the live site).
+   */
+  DEMO_LOGIN: z.enum(['auto', 'true', 'false']).default('auto'),
+  /**
+   * An owner confirms their email before sending a venue to review (BACKEND_TASKS №16).
+   * Default: on, except in production without SMTP, where the link could not reach them.
+   */
+  REQUIRE_EMAIL_VERIFICATION: z.stringbool().optional(),
+
   /** Google's signing keys; only tests change it. */
   GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
 })

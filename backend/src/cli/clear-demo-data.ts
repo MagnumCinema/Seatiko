@@ -22,7 +22,7 @@ async function main() {
       TRUNCATE reservation_tables, reservations, table_watches, waitlist_entries, event_inquiries,
         order_items, orders, waiter_calls, sessions, notifications, adult_permission_log,
         work_shifts, staff_members, ownership_transfers, crm_links, profile_change_requests, application_notes, application_activities, applications,
-        menu_items, tables, collections, user_identities, users, app_meta`);
+        menu_items, tables, collections, auth_tokens, login_failures, user_identities, users, app_meta`);
     await db.execute(sql`DELETE FROM venues`);
     console.log('demo data removed; cities and open places kept');
   } finally {

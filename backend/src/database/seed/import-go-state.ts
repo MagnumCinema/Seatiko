@@ -60,7 +60,7 @@ export async function importGoState(db: Db, state: GoState, opts: ImportOptions 
       await run.execute(sql`UPDATE open_places SET venue_id = NULL`);
       await run.execute(sql`TRUNCATE notifications, adult_permission_log, order_items, orders, waiter_calls, sessions,
         reservation_tables, reservations, table_watches, waitlist_entries, event_inquiries, work_shifts, staff_members, venue_roles,
-        ownership_transfers, crm_links, profile_change_requests, application_notes, application_activities, applications, menu_items, tables, collections, user_identities, users, app_meta`);
+        ownership_transfers, crm_links, profile_change_requests, application_notes, application_activities, applications, menu_items, tables, collections, auth_tokens, login_failures, user_identities, users, app_meta`);
       await run.execute(sql`DELETE FROM venues`);
       await run.execute(sql`DELETE FROM cities`);
     }

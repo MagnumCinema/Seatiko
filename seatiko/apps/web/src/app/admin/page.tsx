@@ -16,6 +16,7 @@ import {
   adminListCompanies,
   adminListOrders,
   adminListPeople,
+  adminUpdatePerson,
   adminListReservations,
   adminOverview,
   adminPublishApplication,
@@ -68,6 +69,7 @@ import {
 } from "@/lib/admin-console";
 import { intlLocale, VENUE_TIME_ZONE } from "@/lib/cabinet-bookings";
 import { getSiteCopy } from "@/lib/site-copy";
+import { apiErrorKey, apiErrorParams } from "@/lib/api-error-message";
 import {
   APP_FILTER_QUEUE,
   AdminDateMenu,
@@ -247,7 +249,7 @@ function ChangeDiff({
 export default function AdminPage() {
   usePageTitle("admin");
   const router = useRouter();
-  const { locale } = useLocale();
+  const { locale, t: tr } = useLocale();
   const site = getSiteCopy(locale);
   const copy = site.admin;
   const historyActions = site.cabinet.history.actions as Record<string, string>;
@@ -453,6 +455,22 @@ export default function AdminPage() {
       }
     } catch (e) {
       setError(e instanceof ApiError ? e.code : copy.errors.action);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Platform role / block of one person (PATCH /admin/people/:id); the row updates in place. */
+  async function updatePerson(person: AdminPerson, patch: { role?: string; blocked?: boolean }) {
+    setBusy(true);
+    setError(null);
+    setOk(null);
+    try {
+      const updated = await adminUpdatePerson(person.id, patch);
+      setPeople((current) => current.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)));
+      setOk(tr("admin.people.saved", { name: personName(updated) }));
+    } catch (e) {
+      setError(tr(apiErrorKey(e), apiErrorParams(e)));
     } finally {
       setBusy(false);
     }
@@ -1171,6 +1189,7 @@ export default function AdminPage() {
                         <th>{copy.people.name}</th>
                         <th>{copy.people.email}</th>
                         <th>{copy.people.role}</th>
+                        <th>{tr("admin.people.access")}</th>
                         <th>{copy.people.phone}</th>
                         <th>{copy.people.crm}</th>
                       </tr>
@@ -1183,7 +1202,38 @@ export default function AdminPage() {
                           </td>
                           <td>{p.email}</td>
                           <td>
-                            <span className={`ad-pill${p.role === "admin" ? " is-role-admin" : ""}`}>{roleLabel(p.role)}</span>
+                            {p.id === user?.id || p.deleted_at ? (
+                              <span className={`ad-pill${p.role === "admin" ? " is-role-admin" : ""}`}>{roleLabel(p.role)}</span>
+                            ) : (
+                              <SelectMenu
+                                value={p.role}
+                                onChange={(value) => {
+                                  if (value !== p.role) void updatePerson(p, { role: value });
+                                }}
+                                options={roleOptions.filter((o) => o.value)}
+                                ariaLabel={`${tr("admin.people.role_change")}: ${personName(p)}`}
+                                size="compact"
+                                fullWidth={false}
+                                disabled={busy}
+                              />
+                            )}
+                          </td>
+                          <td>
+                            {p.id === user?.id || p.deleted_at ? (
+                              <span className="ad-muted">—</span>
+                            ) : (
+                              <div className="ad-access">
+                                {p.blocked && <span className="ad-pill is-blocked">{tr("admin.people.blocked")}</span>}
+                                <button
+                                  type="button"
+                                  className="btn btn--secondary btn--sm"
+                                  disabled={busy}
+                                  onClick={() => void updatePerson(p, { blocked: !p.blocked })}
+                                >
+                                  {p.blocked ? tr("admin.people.unblock") : tr("admin.people.block")}
+                                </button>
+                              </div>
+                            )}
                           </td>
                           <td className="ad-muted">{p.phone || "—"}</td>
                           <td>

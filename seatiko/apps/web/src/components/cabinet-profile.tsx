@@ -186,7 +186,7 @@ export function CabinetProfilePanel({
   onDelete,
   deleteBusy = false,
 }: CabinetProfilePanelProps) {
-  const { locale } = useLocale();
+  const { locale, t: tr } = useLocale();
   const copy = getSiteCopy(locale);
   const cabinet = copy.cabinet;
   const ui = cabinet.ui;
@@ -374,6 +374,7 @@ export function CabinetProfilePanel({
   function apiProblem(error: unknown, fallback: string) {
     if (error instanceof ApiError) {
       if (error.code === "invalid_fields") return ui.invalidFields;
+      if (error.code === "email_not_verified") return tr("error.email_not_verified");
       if (error.code === "incomplete") return fill(t.missing, { list: missingList(completenessErrors(draftRef.current, photoCount)) });
       if (error.status === 409) {
         void getApplication(application.id).then(onApplicationChange).catch(() => {});

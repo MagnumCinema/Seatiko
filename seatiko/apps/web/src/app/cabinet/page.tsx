@@ -10,6 +10,7 @@ import {
 import { CabinetMenuPanel } from "@/components/cabinet-menu";
 import { CabinetShiftsPlanner } from "@/components/cabinet-shifts";
 import { CabinetStaffPanel } from "@/components/cabinet-staff";
+import { CabinetEmailVerify } from "@/components/cabinet-email-verify";
 import { useLocale } from "@/components/locale-provider";
 import { StatusBadge } from "@/components/status-badge";
 import { BrandGlyph } from "@/components/brand-logo";
@@ -239,7 +240,7 @@ function initials(user: User) {
 export default function CabinetPage() {
   usePageTitle("cabinet");
   const router = useRouter();
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const siteCopy = useMemo(() => getSiteCopy(locale), [locale]);
   const cabinetCopy = siteCopy.cabinet;
   const ui = cabinetCopy.ui;
@@ -434,6 +435,10 @@ export default function CabinetPage() {
     }
     if (value instanceof ApiError && value.code === "invalid_fields") {
       setError(ui.invalidFields);
+      return;
+    }
+    if (value instanceof ApiError && value.code === "email_not_verified") {
+      setError(t("error.email_not_verified"));
       return;
     }
     setError(fallback);
@@ -639,6 +644,7 @@ export default function CabinetPage() {
           aria-labelledby={`tab-${section}`}
           tabIndex={0}
         >
+          <CabinetEmailVerify user={user} />
           {(msg || error) && (
             <div className={`owner-notice ${error ? "error" : "success"}`} role={error ? "alert" : "status"} aria-live="polite">
               <span>{error ? "!" : <CheckIcon />}</span>

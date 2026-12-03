@@ -137,11 +137,24 @@ export const VENUE_PROFILE = {
   hours_text: 'Пн–Вс 10:00–22:00',
 };
 
-/** Registers a restaurant owner. */
+/**
+ * The token of the newest link of a kind (password_reset, email_verification) sent to an
+ * address, read from the admin outbox (the API under test runs with MAIL_TRANSPORT=outbox).
+ */
+export async function outboxToken(email: string, kind: string): Promise<string | undefined> {
+  const admin = await login(DEMO.admin.email, DEMO.admin.password);
+  const res = await api('GET', '/api/v1/admin/outbox', { token: admin, query: { recipient: email, kind, limit: 1 } });
+  const body: string = res.body?.messages?.[0]?.body ?? '';
+  return /token=([A-Za-z0-9_-]+)/.exec(body)?.[1];
+}
+
+/** Registers a restaurant owner and confirms the email (needed to send a venue to review, №16). */
 export async function newOwner(): Promise<{ token: string; user: any; email: string }> {
   const email = `owner-${Date.now()}-${process.pid}-${++counter}@contract.test`;
-  const res = await api('POST', '/api/v1/auth/register', { body: { email, password: 'secret123', first_name: 'Owner', role: 'restaurant' } });
+  const res = await api('POST', '/api/v1/auth/register', { body: { email, password: 'secret123', first_name: 'Owner', last_name: 'Test', role: 'restaurant' } });
   if (res.status !== 201) throw new Error(`register owner: ${res.status} ${JSON.stringify(res.body)}`);
+  const token = await outboxToken(email, 'email_verification');
+  if (token) await api('POST', '/api/v1/auth/verify-email', { body: { token } });
   return { token: res.body.token, user: res.body.user, email };
 }
 

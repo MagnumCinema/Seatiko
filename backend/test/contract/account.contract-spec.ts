@@ -132,7 +132,7 @@ describe('Sign in with Google', () => {
   it('GET /auth/providers says whether the Google button is on', async () => {
     const res = await api('GET', '/api/v1/auth/providers');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ google: { enabled: expect.any(Boolean), client_id: expect.any(String) } });
+    expect(res.body).toEqual({ google: { enabled: expect.any(Boolean), client_id: expect.any(String) }, demo_login: expect.any(Boolean) });
     expect(Boolean(res.body.google.client_id)).toBe(res.body.google.enabled);
   });
 

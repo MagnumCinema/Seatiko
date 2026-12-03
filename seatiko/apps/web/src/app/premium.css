@@ -3313,6 +3313,30 @@ html[data-theme="light"] .owner-support a {
   background: #bd5b49;
 }
 
+.owner-notice.owner-verify {
+  grid-template-columns: 24px 1fr auto;
+  color: #9a6a16;
+  background: rgba(212, 160, 60, .14);
+  border: 1px solid rgba(212, 160, 60, .35);
+}
+.owner-notice.owner-verify > span {
+  color: #fff;
+  background: #c08a2a;
+}
+.owner-notice.owner-verify .owner-verify-btn {
+  font-size: .78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.owner-notice.owner-verify .owner-verify-btn:disabled { opacity: .6; cursor: default; }
+.owner-verify-note { font-style: normal; font-weight: 700; }
+@media (max-width: 560px) {
+  .owner-notice.owner-verify { grid-template-columns: 24px 1fr; }
+  .owner-notice.owner-verify .owner-verify-btn { grid-column: 2; justify-self: start; padding: 0; }
+}
+
 .owner-overview-hero {
   min-height: 208px;
   display: flex;

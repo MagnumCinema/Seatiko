@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, exists, gt, inArray, ne, or, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, asc, count, eq, exists, gt, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import {
+  authTokens,
   eventInquiries,
+  loginFailures,
   notifications,
   orders,
   reservations,
@@ -16,6 +19,8 @@ import {
 } from '../../database/schema/index.js';
 
 export type UserRecord = typeof users.$inferSelect;
+export type TokenPurpose = 'password_reset' | 'email_verification';
+export type AuthTokenRecord = typeof authTokens.$inferSelect;
 export type ConnectedAccount = { provider: string; email: string; createdAt: string };
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -113,6 +118,102 @@ export class AccountsRepository {
       .where(and(eq(userIdentities.userId, userId), eq(userIdentities.provider, provider), exists(hasPassword)))
       .returning({ provider: userIdentities.provider });
     return removed.length > 0;
+  }
+
+  // ── One-time links (password reset, email verification) ───────────────────
+
+  /** A new link; the user's older unused links of the same purpose stop working. */
+  async createToken(row: { userId: string; purpose: TokenPurpose; tokenHash: string; email: string; expiresAt: string; createdAt: string }): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(authTokens)
+        .set({ usedAt: row.createdAt })
+        .where(and(eq(authTokens.userId, row.userId), eq(authTokens.purpose, row.purpose), isNull(authTokens.usedAt)));
+      await tx.insert(authTokens).values({ id: randomUUID(), ...row });
+    });
+  }
+
+  /** When the user's newest link of this purpose was created (to space out emails). */
+  async lastTokenAt(userId: string, purpose: TokenPurpose): Promise<string | undefined> {
+    const [row] = await this.db
+      .select({ at: sql<string>`max(${authTokens.createdAt})` })
+      .from(authTokens)
+      .where(and(eq(authTokens.userId, userId), eq(authTokens.purpose, purpose)));
+    return row?.at ?? undefined;
+  }
+
+  async tokenByHash(tokenHash: string): Promise<AuthTokenRecord | undefined> {
+    const [row] = await this.db.select().from(authTokens).where(eq(authTokens.tokenHash, tokenHash));
+    return row;
+  }
+
+  /** Uses the link once: false when another request used it first or it expired meanwhile. */
+  async useToken(tx: Tx, id: string, at: string): Promise<boolean> {
+    const used = await tx
+      .update(authTokens)
+      .set({ usedAt: at })
+      .where(and(eq(authTokens.id, id), isNull(authTokens.usedAt), gt(authTokens.expiresAt, at)))
+      .returning({ id: authTokens.id });
+    return used.length > 0;
+  }
+
+  // ── Failed sign-ins ────────────────────────────────────────────────────────
+
+  /** Failed sign-ins of an address since `since`, overall and from one IP, and the oldest of each. */
+  async failures(email: string, ip: string, since: string): Promise<{ total: number; fromIp: number; oldest?: string; oldestFromIp?: string }> {
+    const [row] = await this.db
+      .select({
+        total: count(),
+        fromIp: sql<number>`count(*) filter (where ${loginFailures.ip} = ${ip})::int`,
+        oldest: sql<string | null>`min(${loginFailures.createdAt})`,
+        oldestFromIp: sql<string | null>`min(${loginFailures.createdAt}) filter (where ${loginFailures.ip} = ${ip})`,
+      })
+      .from(loginFailures)
+      .where(and(eq(loginFailures.email, email), gte(loginFailures.createdAt, since)));
+    return { total: row?.total ?? 0, fromIp: row?.fromIp ?? 0, oldest: row?.oldest ?? undefined, oldestFromIp: row?.oldestFromIp ?? undefined };
+  }
+
+  /** Records a failed sign-in and prunes rows older than `pruneBefore`. */
+  async addFailure(email: string, ip: string, at: string, pruneBefore: string): Promise<void> {
+    await this.db.insert(loginFailures).values({ id: randomUUID(), email, ip, createdAt: at });
+    await this.db.delete(loginFailures).where(lt(loginFailures.createdAt, pruneBefore));
+  }
+
+  async clearFailures(email: string): Promise<void> {
+    await this.db.delete(loginFailures).where(eq(loginFailures.email, email));
+  }
+
+  // ── Admin: role and block ──────────────────────────────────────────────────
+
+  /**
+   * Locks every active admin row and the target for the rest of the transaction, so two admins
+   * demoting each other at once cannot leave the platform without one. Returns the admins left
+   * besides the target.
+   */
+  async lockAdmins(tx: Tx, targetId: string): Promise<{ target?: UserRecord; otherAdmins: number }> {
+    const rows = await tx
+      .select()
+      .from(users)
+      .where(or(eq(users.id, targetId), and(eq(users.role, 'admin'), isNull(users.deletedAt))))
+      .orderBy(asc(users.id))
+      .for('update');
+    const target = rows.find((r) => r.id === targetId);
+    const otherAdmins = rows.filter((r) => r.id !== targetId && r.role === 'admin' && !r.deletedAt && !r.blockedAt).length;
+    return { target, otherAdmins };
+  }
+
+  async updateIn(tx: Tx, id: string, patch: Partial<typeof users.$inferInsert>): Promise<UserRecord> {
+    const [row] = await tx.update(users).set(patch).where(eq(users.id, id)).returning();
+    return row;
+  }
+
+  /** Whether all four demo accounts of the seed exist with a password (a demo database). */
+  async demoAccountsPresent(emails: string[]): Promise<boolean> {
+    const [row] = await this.db
+      .select({ n: count() })
+      .from(users)
+      .where(and(inArray(users.email, emails), ne(users.passwordHash, ''), isNull(users.deletedAt), isNull(users.blockedAt)));
+    return (row?.n ?? 0) === emails.length;
   }
 
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {

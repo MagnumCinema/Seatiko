@@ -26,6 +26,7 @@ export class HttpErrorFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const res = host.switchToHttp().getResponse<Response>();
     if (exception instanceof DomainError) {
+      for (const [name, value] of Object.entries(exception.headers ?? {})) res.setHeader(name, value);
       res.status(exception.status).json({ error: exception.code, ...exception.extra });
       return;
     }
@@ -36,7 +37,9 @@ export class HttpErrorFilter implements ExceptionFilter {
         typeof body === 'object' && body !== null && typeof (body as { error?: unknown }).error === 'string' && /^[a-z0-9_]+$/.test((body as { error: string }).error)
           ? (body as { error: string }).error
           : (STATUS_CODES[status] ?? 'error');
-      res.status(status).json({ error: code });
+      // The rate limiter sets Retry-After (seconds); repeat it in the body for clients that cannot read headers.
+      const retryAfter = status === HttpStatus.TOO_MANY_REQUESTS ? Number(res.getHeader('Retry-After')) : NaN;
+      res.status(status).json({ error: code, ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { retry_after: retryAfter } : {}) });
       return;
     }
     this.logger.error(exception instanceof Error ? (exception.stack ?? exception.message) : String(exception));

@@ -7,6 +7,7 @@ import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import {
   ApiError,
+  fetchAuthProviders,
   fetchMe,
   getToken,
   googleSignIn,
@@ -18,7 +19,7 @@ import {
 } from "@/lib/api";
 import { useLocale } from "@/components/locale-provider";
 import { GoogleSignInButton } from "@/components/google-sign-in-button";
-import { apiErrorKey, googleErrorKey } from "@/lib/api-error-message";
+import { apiErrorKey, apiErrorParams, googleErrorKey } from "@/lib/api-error-message";
 import { getSiteCopy } from "@/lib/site-copy";
 import { usePageTitle } from "@/lib/use-document-title";
 import "./login.css";
@@ -434,7 +435,22 @@ function LoginForm() {
   const [busyPreset, setBusyPreset] = useState<PresetKey | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
-  const [showForgot, setShowForgot] = useState(false);
+  // Demo buttons only where the server has the demo accounts (GET /auth/providers → demo_login).
+  const [demoLogin, setDemoLogin] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    fetchAuthProviders()
+      .then((p) => {
+        if (alive) setDemoLogin(p.demo_login !== false);
+      })
+      .catch(() => {
+        /* no server: no demo buttons */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Active Session Detection: until it is known, show a loading card instead of
   // flashing the sign-in form for a guest who is already signed in.
@@ -470,11 +486,10 @@ function LoginForm() {
   const errorText = (err: unknown) =>
     err instanceof ApiError && (err.code === "invalid_credentials" || err.code === "user_not_found")
       ? copy.invalid
-      : t(apiErrorKey(err));
+      : t(apiErrorKey(err), apiErrorParams(err));
 
   const handleQuickDemo = async (type: PresetKey) => {
     setError(null);
-    setShowForgot(false);
     setSocialNotice(null);
     setIsRegisteringGuest(false);
 
@@ -614,15 +629,17 @@ function LoginForm() {
             </button>
           </div>
 
-          <div className="login-quick-switch-section">
-            <DemoAccess
-              copy={copy}
-              title={copy.quickSwitchTitle}
-              busy={busy}
-              busyPreset={busyPreset}
-              onSelect={(k) => void handleQuickDemo(k)}
-            />
-          </div>
+          {demoLogin && (
+            <div className="login-quick-switch-section">
+              <DemoAccess
+                copy={copy}
+                title={copy.quickSwitchTitle}
+                busy={busy}
+                busyPreset={busyPreset}
+                onSelect={(k) => void handleQuickDemo(k)}
+              />
+            </div>
+          )}
         </div>
       </div>
     );
@@ -783,14 +800,12 @@ function LoginForm() {
           <div className="field-label-row">
             <label htmlFor="password">{copy.password}</label>
             {!isRegisteringGuest && (
-              <button
-                type="button"
+              <Link
+                href={email.trim() ? `/reset-password?email=${encodeURIComponent(email.trim())}` : "/reset-password"}
                 className="btn btn--link btn-forgot-link"
-                aria-expanded={showForgot}
-                onClick={() => setShowForgot(!showForgot)}
               >
                 {copy.forgotPassword}
-              </button>
+              </Link>
             )}
           </div>
 
@@ -836,27 +851,6 @@ function LoginForm() {
           )}
         </div>
 
-        {/* Forgot Password Helper Box */}
-        {showForgot && (
-          <div className="login-forgot-hint" role="status">
-            <InfoIcon />
-            <span>
-              {copy.forgotPasswordModal}{" "}
-              <Link href="/support" className="login-forgot-support">
-                {copy.forgotSupportLink}
-              </Link>
-            </span>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm btn--icon login-forgot-hint-x"
-              aria-label={t("common.close")}
-              onClick={() => setShowForgot(false)}
-            >
-              ×
-            </button>
-          </div>
-        )}
-
         {/* Error Alert */}
         {error && (
           <div className="auth-error" role="alert">
@@ -886,7 +880,7 @@ function LoginForm() {
       </form>
 
       {/* 1-Click demo accounts (4 roles) with their logins behind a toggle */}
-      {!isRegisteringGuest && (
+      {!isRegisteringGuest && demoLogin && (
         <DemoAccess
           copy={copy}
           title={copy.demoTitle}
@@ -925,7 +919,6 @@ function LoginForm() {
                 onClick={() => {
                   setIsRegisteringGuest(true);
                   setError(null);
-                  setShowForgot(false);
                   setSocialNotice(null);
                 }}
               >

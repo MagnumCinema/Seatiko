@@ -21,7 +21,7 @@ export class AdminBootstrap implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    const email = this.config.get('SEATIKO_ADMIN_EMAIL', { infer: true })?.trim();
+    const email = this.config.get('SEATIKO_ADMIN_EMAIL', { infer: true })?.trim().toLowerCase();
     const password = this.config.get('SEATIKO_ADMIN_PASSWORD', { infer: true });
     if (!email || !password || (await this.repo.byEmail(email))) return;
     const now = this.clock.now().toISOString();
