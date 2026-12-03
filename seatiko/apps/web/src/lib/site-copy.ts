@@ -2433,6 +2433,8 @@ const copy = {
       summaryHint: "Карта ниже обновляется по выбранным фильтрам.",
       reset: "Сбросить",
       steps: { cuisine: "Кухня", restaurantType: "Тип заведения", budget: "Бюджет", occasion: "Повод", practical: "Удобства" },
+      stepsAria: "Шаги подбора",
+      budgetMaxAria: "Максимум, {currency}",
       chips: {
         moldovan: "Молдавская", italian: "Итальянская", asian: "Азиатская", european: "Европейская",
         japanese: "Японская", chinese: "Китайская", mexican: "Мексиканская", seafood: "Морепродукты",
@@ -5462,6 +5464,8 @@ const copy = {
       summaryHint: "The map below updates as you pick filters.",
       reset: "Reset",
       steps: { cuisine: "Cuisine", restaurantType: "Restaurant type", budget: "Budget", occasion: "Occasion", practical: "Amenities" },
+      stepsAria: "Discover steps",
+      budgetMaxAria: "Maximum, {currency}",
       chips: {
         moldovan: "Moldovan", italian: "Italian", asian: "Asian", european: "European",
         japanese: "Japanese", chinese: "Chinese", mexican: "Mexican", seafood: "Seafood",
@@ -8491,6 +8495,8 @@ const copy = {
       summaryHint: "Harta de mai jos se actualizează pe măsură ce alegi filtre.",
       reset: "Resetează",
       steps: { cuisine: "Bucătărie", restaurantType: "Tip de local", budget: "Buget", occasion: "Ocazie", practical: "Facilități" },
+      stepsAria: "Pașii selecției",
+      budgetMaxAria: "Maxim, {currency}",
       chips: {
         moldovan: "Moldovenească", italian: "Italiană", asian: "Asiatică", european: "Europeană",
         japanese: "Japoneză", chinese: "Chineză", mexican: "Mexicană", seafood: "Fructe de mare",

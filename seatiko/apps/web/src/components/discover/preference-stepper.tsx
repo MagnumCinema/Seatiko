@@ -31,7 +31,8 @@ const STEPS = [
   "practical",
 ] as const;
 
-const CHIP_COLLAPSE_ROWS = 2;
+/** Only long lists fold: on a phone 2 rows hid half of the 8 options. */
+const CHIP_COLLAPSE_ROWS = 3;
 
 type StepKey = (typeof STEPS)[number];
 
@@ -259,7 +260,7 @@ export function PreferenceStepper({
 
   return (
     <div className="discover-stepper">
-      <ol className="discover-stepper-rail" aria-label="Steps">
+      <ol className="discover-stepper-rail" aria-label={copy.stepsAria}>
         {STEPS.map((key, i) => (
           <li key={key}>
             <button
@@ -271,16 +272,16 @@ export function PreferenceStepper({
                 .filter(Boolean)
                 .join(" ")}
               onClick={() => onStepChange(i)}
+              aria-current={i === stepIndex ? "step" : undefined}
+              aria-label={`${i + 1}. ${copy.steps[key]}`}
+              title={copy.steps[key]}
             >
               <span className="discover-stepper-num" aria-hidden>
-                {i + 1}
+                {i < stepIndex ? "✓" : i + 1}
               </span>
-              <span className="discover-stepper-rail-label">{copy.steps[key]}</span>
-              {i < stepIndex ? (
-                <span className="discover-stepper-check" aria-hidden>
-                  ✓
-                </span>
-              ) : null}
+              <span className="discover-stepper-rail-label" aria-hidden>
+                {copy.steps[key]}
+              </span>
             </button>
           </li>
         ))}
@@ -330,7 +331,9 @@ export function PreferenceStepper({
                     max={BUDGET_MDL_MAX}
                     step={BUDGET_MDL_STEP}
                     value={budgetMaxVal}
-                    aria-label={`Maximum (${budgetCurrencyLabel})`}
+                    aria-label={fillTemplate(copy.budgetMaxAria, {
+                      currency: budgetCurrencyLabel,
+                    })}
                     aria-valuetext={
                       prefs.budget == null
                         ? copy.budgetAny

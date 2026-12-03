@@ -185,6 +185,8 @@ type VenueMapProps = {
   onlyVenueIds?: ReadonlySet<string>;
   /** Catalog map: "Quick booking" on the cards opens the booking popup instead of the venue page. */
   onQuickBook?: (venueId: string) => void;
+  /** Discover page: the empty-state "relax" button updates the page's preferences instead of opening the home map. */
+  onPreferencesChange?: (preferences: DiscoverPreferences) => void;
 };
 type AreaStats = { shown: number; total: number; terrace: boolean; loading: boolean };
 
@@ -374,7 +376,7 @@ type AreaProps = VenueMapProps & {
 };
 
 function VenueMapArea({
-  compact = false, preferences, onlyVenueIds, onQuickBook, cityId, cityName, bounds, config, externalUrl, query, filters, saved,
+  compact = false, preferences, onlyVenueIds, onQuickBook, onPreferencesChange, cityId, cityName, bounds, config, externalUrl, query, filters, saved,
   comingSoon, onStats, onResetFilters, onShowDefaultCity,
 }: AreaProps) {
   const { locale, t } = useLocale();
@@ -1035,7 +1037,12 @@ function VenueMapArea({
                   type="button"
                   className="btn btn--primary btn--md"
                   onClick={() => {
-                    const next = encodePreferences(relaxPreference(preferences!, relax.filter));
+                    const relaxed = relaxPreference(preferences!, relax.filter);
+                    if (onPreferencesChange) {
+                      onPreferencesChange(relaxed);
+                      return;
+                    }
+                    const next = encodePreferences(relaxed);
                     router.replace(next ? `/?${next}#map` : "/#map", { scroll: false });
                   }}
                 >
