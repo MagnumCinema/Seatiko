@@ -7,12 +7,14 @@ import { googleSignIn, redirectPathForRole } from "@/lib/api";
 import { apiErrorKey, googleErrorKey } from "@/lib/api-error-message";
 import { postToOpener, takePending } from "@/lib/google-oauth";
 import { useLocale, type MessageKey } from "@/components/locale-provider";
+import { usePageTitle } from "@/lib/use-document-title";
 
 // Google sends the browser here after its account chooser, with the ID token in the URL
 // fragment (it never reaches a server log). In the popup, the token goes to the page that
 // opened it; after a full-page redirect (popup blocked), this page signs in itself.
 
 export default function GoogleCallbackPage() {
+  usePageTitle("googleAuth");
   const router = useRouter();
   const { t } = useLocale();
   const [errorKey, setErrorKey] = useState<MessageKey | null>(null);

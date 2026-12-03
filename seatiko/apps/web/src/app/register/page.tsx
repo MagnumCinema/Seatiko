@@ -21,6 +21,7 @@ import {
 import { GoogleLogo, GoogleSignInButton } from "@/components/google-sign-in-button";
 import { apiErrorKey, googleErrorKey } from "@/lib/api-error-message";
 import { getSiteCopy } from "@/lib/site-copy";
+import { usePageTitle } from "@/lib/use-document-title";
 import { LEGAL_DOCS } from "@/lib/legal-content";
 import {
   NAME_MAX,
@@ -203,6 +204,7 @@ const subscribeNothing = () => () => {};
 const FIELD_ORDER: OwnerField[] = ["first_name", "last_name", "email", "password"];
 
 export default function RegisterPage() {
+  usePageTitle("register");
   const router = useRouter();
   const { locale, t } = useLocale();
   const site = getSiteCopy(locale);

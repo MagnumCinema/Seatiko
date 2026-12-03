@@ -9,6 +9,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { GuestProfile } from "@/components/guest-profile";
 import { OwnershipOffers } from "@/components/ownership-offers";
 import { useLocale } from "@/components/locale-provider";
+import { usePageTitle } from "@/lib/use-document-title";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast-provider";
 import { getAccountCopy } from "@/lib/account-copy";
@@ -18,6 +19,7 @@ import { UserIcon } from "@/components/account/account-icons";
 type AuthState = { status: "loading" } | { status: "anon" } | { status: "error" } | { status: "user"; user: User };
 
 export default function AccountPage() {
+  usePageTitle("account");
   const router = useRouter();
   const { locale } = useLocale();
   const copy = getAccountCopy(locale);

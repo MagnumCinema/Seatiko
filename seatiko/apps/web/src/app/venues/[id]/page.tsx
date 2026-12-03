@@ -62,6 +62,8 @@ import {
   type Venue,
   type VenuePlaces,
 } from "@/lib/api";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { venueDocumentTitle } from "@/lib/page-titles";
 
 const TABLES_POLL_MS = 30_000;
 
@@ -104,6 +106,7 @@ export default function VenuePage() {
   const siteCopy = getSiteCopy(locale);
   const cuisineLabels: Record<string, string> = siteCopy.catalog.cuisines;
   const [venue, setVenue] = useState<Venue | null>(null);
+  useDocumentTitle(venue ? venueDocumentTitle(pickLocale(venue.name, locale)) : null);
   const [places, setPlaces] = useState<VenuePlaces | null>(null);
   const [tables, setTables] = useState<Table[]>([]);
   const [error, setError] = useState<LoadError | null>(null);

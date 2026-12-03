@@ -13,6 +13,7 @@ import {
   hasAnyPreference,
 } from "@/lib/discover-preferences";
 import { getSiteCopy } from "@/lib/site-copy";
+import { usePageTitle } from "@/lib/use-document-title";
 
 function HomeMapSection() {
   const { locale } = useLocale();
@@ -76,6 +77,7 @@ const FEATURE_ICONS = [
 ];
 
 export default function HomePage() {
+  usePageTitle("home");
   const { locale } = useLocale();
   const copy = getSiteCopy(locale).home;
 

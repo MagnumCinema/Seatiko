@@ -20,6 +20,7 @@ import { useLocale } from "@/components/locale-provider";
 import { GoogleSignInButton } from "@/components/google-sign-in-button";
 import { apiErrorKey, googleErrorKey } from "@/lib/api-error-message";
 import { getSiteCopy } from "@/lib/site-copy";
+import { usePageTitle } from "@/lib/use-document-title";
 import "./login.css";
 
 type LoginCopy = ReturnType<typeof getSiteCopy>["login"];
@@ -959,6 +960,7 @@ function LoginLoadingCard({ label }: { label: string }) {
 }
 
 export default function LoginPage() {
+  usePageTitle("login");
   const { locale } = useLocale();
   const copy = getSiteCopy(locale).login;
 

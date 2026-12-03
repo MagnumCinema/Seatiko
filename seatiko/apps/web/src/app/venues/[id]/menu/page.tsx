@@ -38,6 +38,8 @@ import {
   type MenuSelection,
 } from "@/lib/menu";
 import { getSiteCopy } from "@/lib/site-copy";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { venueMenuDocumentTitle } from "@/lib/page-titles";
 import { formatBudgetAmount } from "@/lib/discover-preferences";
 import "./menu.css";
 
@@ -56,6 +58,7 @@ export default function VenueMenuPage() {
   const siteCopy = getSiteCopy(locale);
   const cuisineLabels: Record<string, string> = siteCopy.catalog.cuisines;
   const [venue, setVenue] = useState<Venue | null>(null);
+  useDocumentTitle(venue ? venueMenuDocumentTitle(locale, pickLocale(venue.name, locale)) : null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [error, setError] = useState<"not_found" | "load_failed" | null>(null);
   // The venue loaded but its menu did not: show a retry instead of "no menu yet".
