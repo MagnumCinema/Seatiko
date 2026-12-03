@@ -151,6 +151,13 @@ export const orders = pgTable(
     paidAt: ts('paid_at'),
     /** The staff account that served or closed it, for pay on personal sales (BACKEND_TASKS №74). */
     servedBy: text().notNull().default(''),
+    /** When each stage was reached (BACKEND_TASKS №52); a skipped stage stays empty. */
+    preparingAt: ts('preparing_at'),
+    readyAt: ts('ready_at'),
+    servedAt: ts('served_at'),
+    cancelledAt: ts('cancelled_at'),
+    /** Why the venue cancelled it; the guest reads it. */
+    cancelReason: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
@@ -185,6 +192,10 @@ export const waiterCalls = pgTable(
     reason: text().notNull(),
     /** PENDING | ACCEPTED | DONE */
     status: text().notNull(),
+    /** Who is on the way and how long the table waited (BACKEND_TASKS №52). */
+    acceptedAt: ts('accepted_at'),
+    acceptedBy: text().notNull().default(''),
+    doneAt: ts('done_at'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [index().on(t.venueId, t.status)],

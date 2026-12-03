@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { menuItems, orderItems, orders, venues } from '../../database/schema/index.js';
 
@@ -39,6 +39,26 @@ export class OrdersRepository {
       const items = lines.filter((l) => l.orderId === order.id);
       return { ...order, items, venueName, unavailable: new Set(items.map((i) => i.menuItemId).filter((id) => !available.has(id))) };
     });
+  }
+
+  /**
+   * A venue's orders for the staff panel (BACKEND_TASKS №52): drafts never; `statuses` narrows them,
+   * `range` keeps those created or changed within it (one venue day).
+   */
+  forVenue(venueId: string, statuses?: string[], range?: { from: Date; to: Date }): Promise<OrderRecord[]> {
+    const touched = range
+      ? or(
+          and(gte(orders.createdAt, range.from.toISOString()), lt(orders.createdAt, range.to.toISOString())),
+          and(gte(orders.updatedAt, range.from.toISOString()), lt(orders.updatedAt, range.to.toISOString())),
+        )
+      : undefined;
+    return this.load(and(eq(orders.venueId, venueId), ne(orders.status, 'DRAFT'), statuses ? inArray(orders.status, statuses) : undefined, touched));
+  }
+
+  /** Locks the order row for a status change. */
+  async lock(db: Db, id: string): Promise<OrderRow | undefined> {
+    const [row] = await (db as Database).select().from(orders).where(eq(orders.id, id)).for('update');
+    return row;
   }
 
   async byId(id: string, db: Db = this.db): Promise<OrderRecord | undefined> {

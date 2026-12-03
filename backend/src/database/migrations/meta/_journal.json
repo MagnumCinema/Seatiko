@@ -169,6 +169,13 @@
       "when": 1796296797436,
       "tag": "0023_role_min_staffing",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796297803985,
+      "tag": "0024_staff_floor_stages",
+      "breakpoints": true
     }
   ]
 }

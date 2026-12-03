@@ -2901,6 +2901,9 @@ paths:
     get:
       operationId: StaffListReservations
       summary: Staff List Reservations
+      description: >-
+        Bookings of the venue for its staff panel, with the guest's name (BACKEND_TASKS №53); the phone stays in
+        the owner's list (№23). Roles with floor.tables or venue.reservations.
       tags:
         - Staff
       security:
@@ -2911,6 +2914,12 @@ paths:
           required: true
           schema:
             type: string
+        - name: day
+          in: query
+          description: YYYY-MM-DD, a venue day (Europe/Chisinau); only bookings starting that day. 400 invalid_date.
+          schema:
+            type: string
+            format: date
       responses:
         '200':
           description: OK
@@ -2922,7 +2931,13 @@ paths:
                   reservations:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Reservation'
+                      allOf:
+                        - $ref: '#/components/schemas/Reservation'
+                        - type: object
+                          properties:
+                            guest_name:
+                              type: string
+                              description: Display name, else first and last name; empty when the account has none.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/staff/reservations/{id}/adult-verification:
@@ -3501,7 +3516,8 @@ paths:
         The guest came without scanning the QR: a table session opens at the booking's main table (its other tables
         count as occupied with it), the booking is checked in and its preorder linked. From 3 h before the booking
         time (409 too_early) until its window is over; 409 table_occupied when someone else sits at one of its
-        tables. Owner of the venue or admin.
+        tables. Roles with venue.reservations, or floor.tables (a waiter seats the guest, BACKEND_TASKS №53); a no-show
+        stays with venue.reservations.
       tags:
         - Restaurant owner
       security:

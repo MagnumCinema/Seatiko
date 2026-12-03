@@ -160,3 +160,34 @@ describe('manual confirmation (№22: confirm / decline)', () => {
     expect((await rules({ confirm_min_guests: null })).body.venue.confirm_min_guests).toBeNull();
   });
 });
+
+describe('bookings for the staff panel (№53)', () => {
+  it('a waiter sees one venue day with the guests’ names, may seat but not mark a no-show', async () => {
+    const waiter = await newGuest('waiter-53');
+    const invited = await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: owner(), body: { email: waiter.email, role: 'waiter' } });
+    expect(invited.status, JSON.stringify(invited.body)).toBe(201);
+    const guest = await newGuest('named-53');
+    const day = await book(guest.token, venue.tables[3].id, localTime(5, '13:00'));
+    const other = await book((await newGuest('other-53')).token, venue.tables[3].id, localTime(6, '13:00'));
+
+    const list = await api('GET', '/api/v1/staff/reservations', { token: waiter.token, query: { venue_id: venue.venueId, day: chisinauDate(5) } });
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    const ids = list.body.reservations.map((r: any) => r.id);
+    expect(ids).toContain(day.id);
+    expect(ids).not.toContain(other.id);
+    // Only bookings starting that venue day (other tests book the same day too).
+    for (const r of list.body.reservations) expect(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Chisinau' }).format(new Date(r.reserved_for))).toBe(chisinauDate(5));
+    const mine = list.body.reservations.find((r: any) => r.id === day.id);
+    expect(mine).toMatchObject({ guest_name: 'Test Guest' });
+    expect(mine.guest_phone).toBeUndefined();
+    const all = await api('GET', '/api/v1/staff/reservations', { token: waiter.token, query: { venue_id: venue.venueId } });
+    expect(all.body.reservations.map((r: any) => r.id)).toEqual(expect.arrayContaining([day.id, other.id]));
+    expect((await api('GET', '/api/v1/staff/reservations', { token: waiter.token, query: { venue_id: venue.venueId, day: '5.12' } })).body.error).toBe('invalid_date');
+
+    // The waiter's role has the tables: seating is theirs (too early here, not forbidden); a no-show is the manager's.
+    expect((await api('POST', `/api/v1/restaurant/reservations/${day.id}/seat`, { token: waiter.token })).body.error).toBe('too_early');
+    const noShow = await api('POST', `/api/v1/restaurant/reservations/${day.id}/no-show`, { token: waiter.token });
+    expect(noShow.status).toBe(403);
+    expect(noShow.body.error).toBe('permission_required');
+  });
+});
