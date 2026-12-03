@@ -107,6 +107,42 @@ export function pendingApplications(apps: VenueApplication[]): VenueApplication[
   return apps.filter((a) => a.status === "SUBMITTED" || a.status === "UNDER_REVIEW");
 }
 
+/** Client filter for /admin Модерация: venue name, contacts, status, reject reason, owner. */
+export function filterApplications(
+  apps: VenueApplication[],
+  query: string,
+  nameOf: (a: VenueApplication) => string,
+  ownerNameOf?: (a: VenueApplication) => string,
+): VenueApplication[] {
+  const q = normalizeSearch(query);
+  if (!q) return apps;
+  return apps.filter((a) =>
+    normalizeSearch(
+      [
+        nameOf(a),
+        a.phone,
+        a.email,
+        a.status,
+        a.reject_reason ?? "",
+        a.address?.ru ?? "",
+        a.address?.en ?? "",
+        a.address?.ro ?? "",
+        ownerNameOf?.(a) ?? "",
+        a.owner_user_id,
+      ].join(" "),
+    ).includes(q),
+  );
+}
+
+export const VENUE_MODERATION_ACTIONS = new Set([
+  "APPLICATION_SUBMITTED",
+  "REVIEW_STARTED",
+  "APPLICATION_APPROVED",
+  "APPLICATION_REJECTED",
+  "APPLICATION_PUBLISHED",
+  "APPLICATION_WITHDRAWN",
+]);
+
 export function openChangeRequests(rows: ProfileChangeRequest[]): ProfileChangeRequest[] {
   return rows.filter((r) => r.status === "PENDING");
 }

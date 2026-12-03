@@ -9,10 +9,12 @@ import {
   filterReservations,
   formatMoney,
   isAdminSection,
+  filterApplications,
   matchingActivityActions,
   openChangeRequests,
   pendingApplications,
   personName,
+  VENUE_MODERATION_ACTIONS,
 } from "./admin-console";
 import type {
   AdminCompany,
@@ -192,5 +194,16 @@ describe("admin-console", () => {
     expect(matchingActivityActions("запрос", labels)).toEqual(["PROFILE_CHANGE_REQUESTED"]);
     expect(matchingActivityActions("NO_SHOW", labels)).toEqual(["RESERVATION_NO_SHOW"]);
     expect(matchingActivityActions("xyz", labels)).toEqual([]);
+  });
+
+  it("filters applications for moderation search", () => {
+    const apps = [
+      { id: "1", status: "SUBMITTED", phone: "+373 1", email: "a@x.md", name: { ru: "Cafe", en: "Cafe", ro: "Cafe" }, address: { ru: "", en: "", ro: "" }, owner_user_id: "u1" },
+      { id: "2", status: "REJECTED", phone: "", email: "b@x.md", name: { ru: "Bar", en: "Bar", ro: "Bar" }, address: { ru: "", en: "", ro: "" }, owner_user_id: "u2", reject_reason: "мало фото" },
+    ] as VenueApplication[];
+    expect(filterApplications(apps, "cafe", (a) => a.name.ru)).toHaveLength(1);
+    expect(filterApplications(apps, "мало", (a) => a.name.ru)).toHaveLength(1);
+    expect(filterApplications(apps, "REJECTED", (a) => a.name.ru)).toHaveLength(1);
+    expect(VENUE_MODERATION_ACTIONS.has("APPLICATION_APPROVED")).toBe(true);
   });
 });

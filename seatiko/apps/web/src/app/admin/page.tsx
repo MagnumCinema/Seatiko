@@ -42,6 +42,7 @@ import {
   attentionItems,
   changeText,
   crmHealth,
+  filterApplications,
   filterCompanies,
   filterOrders,
   filterPeople,
@@ -50,6 +51,7 @@ import {
   isAdminSection,
   matchingActivityActions,
   personName,
+  VENUE_MODERATION_ACTIONS,
   type AdminSection,
   type AppFilter,
   type ReservationFilter,
@@ -305,7 +307,9 @@ export default function AdminPage() {
         setOverview(stats);
         setCrm(crmStatus);
       } else if (section === "moderation") {
-        setApps(await adminListApplications(filter));
+        const [rows, peopleRows] = await Promise.all([adminListApplications(filter), adminListPeople()]);
+        setApps(rows);
+        setPeople(peopleRows);
       } else if (section === "companies") {
         setCompanies(await adminListCompanies());
       } else if (section === "people") {
@@ -318,17 +322,21 @@ export default function AdminPage() {
         setChanges(await adminListChangeRequests());
       } else if (section === "activity") {
         const actions = matchingActivityActions(activityQ, historyActions);
-        const [page, changeRows] = await Promise.all([
+        const [page, changeRows, appRows, peopleRows] = await Promise.all([
           listVenueActivity({
             limit: 50,
             ...(activityQ ? { q: activityQ } : {}),
             ...(actions.length ? { actions } : {}),
           }),
           adminListChangeRequests(),
+          adminListApplications(),
+          adminListPeople(),
         ]);
         setActivity(page.activity);
         setActivityCursor(page.next_cursor);
         setChanges(changeRows);
+        setApps(appRows);
+        setPeople(peopleRows);
       } else if (section === "crm") {
         setCrm(await adminCRMStatus());
       }
@@ -438,6 +446,15 @@ export default function AdminPage() {
     [locale],
   );
 
+  const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
+  const appsById = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
+  const ownerNameOf = useCallback(
+    (a: VenueApplication) => {
+      const owner = peopleById.get(a.owner_user_id);
+      return owner ? personName(owner) : "";
+    },
+    [peopleById],
+  );
   const filteredPeople = useMemo(() => filterPeople(people, query, roleFilter), [people, query, roleFilter]);
   const filteredCompanies = useMemo(
     () => filterCompanies(companies, query, (c) => nameOf(c)),
@@ -448,6 +465,10 @@ export default function AdminPage() {
     [reservations, query, resFilter, now, nameOf],
   );
   const filteredOrders = useMemo(() => filterOrders(orders, query, (o) => nameOf(o)), [orders, query, nameOf]);
+  const filteredApps = useMemo(
+    () => filterApplications(apps, query, (a) => nameOf(a), ownerNameOf),
+    [apps, query, nameOf, ownerNameOf],
+  );
   const attention = useMemo(() => attentionItems(overview, crm), [overview, crm]);
   const health = crmHealth(crm);
 
@@ -514,7 +535,14 @@ export default function AdminPage() {
     section === "people" ||
     section === "reservations" ||
     section === "orders" ||
-    section === "activity";
+    section === "activity" ||
+    section === "moderation";
+  const searchPlaceholder =
+    section === "activity"
+      ? copy.activity.search
+      : section === "moderation"
+        ? copy.moderation.search
+        : copy.search;
 
   return (
     <PanelShell title={copy.title} subtitle={copy.subtitle} email={user.email}>
@@ -600,15 +628,32 @@ export default function AdminPage() {
             </div>
             <div className="ad-toolbar-actions">
               {showSearch && (
-                <input
-                  className="ad-search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={section === "activity" ? copy.activity.search : copy.search}
-                  aria-label={section === "activity" ? copy.activity.search : copy.search}
-                />
+                <label className="ad-search-field">
+                  <svg className="ad-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="m20 20-3.5-3.5" />
+                  </svg>
+                  <input
+                    type="search"
+                    className="ad-search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={searchPlaceholder}
+                    aria-label={searchPlaceholder}
+                  />
+                  {query ? (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm btn--icon ad-search-clear"
+                      aria-label={copy.clearSearch}
+                      onClick={() => setQuery("")}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </label>
               )}
-              <button type="button" className="btn btn--secondary btn--md" disabled={busy || sectionLoading} onClick={() => void loadSection()}>
+              <button type="button" className="btn btn--secondary btn--md ad-toolbar-refresh" disabled={busy || sectionLoading} onClick={() => void loadSection()}>
                 {sectionLoading ? copy.refreshing : copy.refresh}
               </button>
             </div>
@@ -742,10 +787,11 @@ export default function AdminPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {apps.map((a) => (
+                      {filteredApps.map((a) => (
                         <tr key={a.id}>
                           <td>
                             <strong>{nameOf(a) || "—"}</strong>
+                            {ownerNameOf(a) && <div className="ad-muted">{ownerNameOf(a)}</div>}
                             <div className="ad-muted">{pickLocale(a.address, locale) || pickLocale(a.address, "ru")}</div>
                             {a.lat && a.lng ? (
                               <a href={googleMapCoordinates({ lat: a.lat, lng: a.lng })} target="_blank" rel="noreferrer">
@@ -856,10 +902,10 @@ export default function AdminPage() {
                       ))}
                     </tbody>
                   </table>
-                  {apps.length === 0 && (
+                  {filteredApps.length === 0 && (
                     <div className="ad-empty">
-                      <strong>{copy.moderation.emptyTitle}</strong>
-                      {copy.moderation.emptyHint}
+                      <strong>{query.trim() ? copy.moderation.emptySearchTitle : copy.moderation.emptyTitle}</strong>
+                      {query.trim() ? copy.moderation.emptySearchHint : copy.moderation.emptyHint}
                     </div>
                   )}
                 </div>
@@ -1226,18 +1272,62 @@ export default function AdminPage() {
                       const actorRole =
                         copy.activity.actor[actorKey as keyof typeof copy.activity.actor] ?? entry.actor.role;
                       const open = openActivityId === entry.id;
-                      const hasDiff =
-                        (entry.changes ?? []).length > 0 || Boolean(entry.note) || Boolean(entry.change_request_id);
+                      const isVenueModeration = VENUE_MODERATION_ACTIONS.has(entry.action);
                       const linked = entry.change_request_id
                         ? changes.find((c) => c.id === entry.change_request_id)
                         : undefined;
+                      const app =
+                        appsById.get(entry.target_id ?? "") ||
+                        [...appsById.values()].find((a) => a.id === entry.venue_id || a.venue_id === entry.venue_id);
+                      const related = activity.filter(
+                        (row) =>
+                          row.venue_id === entry.venue_id ||
+                          (entry.target_id && (row.target_id === entry.target_id || row.venue_id === entry.target_id)),
+                      );
+                      const submittedEntry = related.find((row) => row.action === "APPLICATION_SUBMITTED");
+                      const decidedEntry = related.find(
+                        (row) => row.action === "APPLICATION_APPROVED" || row.action === "APPLICATION_REJECTED",
+                      );
+                      const profileSnapshot = related.find(
+                        (row) => row.action === "PROFILE_UPDATED" && (row.changes?.length ?? 0) > 0,
+                      );
+                      const moderationChanges =
+                        (entry.changes?.length ? entry.changes : undefined) ||
+                        (isVenueModeration ? profileSnapshot?.changes : undefined) ||
+                        linked?.changes;
+                      const canOpen =
+                        (entry.changes?.length ?? 0) > 0 ||
+                        Boolean(entry.note) ||
+                        Boolean(entry.change_request_id) ||
+                        isVenueModeration;
+                      const submitterName =
+                        linked?.owner_name?.trim() ||
+                        submittedEntry?.actor.name ||
+                        (app ? ownerNameOf(app) : "") ||
+                        (entry.actor.role !== "admin" ? entry.actor.name : "");
+                      const moderatorName =
+                        linked?.reviewed_by_name?.trim() ||
+                        decidedEntry?.actor.name ||
+                        (entry.actor.role === "admin" ? entry.actor.name : "");
+                      const decisionStatus =
+                        linked?.status ||
+                        (entry.action === "APPLICATION_APPROVED" || entry.action === "APPLICATION_PUBLISHED"
+                          ? "APPROVED"
+                          : entry.action === "APPLICATION_REJECTED"
+                            ? "REJECTED"
+                            : entry.action === "REVIEW_STARTED"
+                              ? "UNDER_REVIEW"
+                              : entry.action === "APPLICATION_SUBMITTED"
+                                ? "SUBMITTED"
+                                : app?.status);
+                      const reasonText = linked?.note || entry.note || app?.reject_reason || "";
                       return (
                         <div key={entry.id} className={`ad-activity-row${open ? " is-open" : ""}`}>
                           <div className="ad-activity-when">{formatWhen(entry.created_at)}</div>
                           <div className="ad-activity-body">
                             <div className="ad-activity-title">
                               <strong>{historyActions[entry.action] ?? entry.action}</strong>
-                              {hasDiff && (
+                              {canOpen && (
                                 <button
                                   type="button"
                                   className="ad-history-toggle"
@@ -1264,49 +1354,80 @@ export default function AdminPage() {
                             </div>
                             {open && (
                               <div className="ad-history-detail ad-history-detail--nested">
-                                {linked && (
+                                {(linked || isVenueModeration) && (
                                   <dl className="ad-history-kv">
                                     <div>
                                       <dt>{copy.changes.kind}</dt>
-                                      <dd>{copy.changes.kindProfile}</dd>
+                                      <dd>{linked ? copy.changes.kindProfile : copy.activity.kindVenue}</dd>
                                     </div>
-                                    <div>
-                                      <dt>{copy.changes.submittedBy}</dt>
-                                      <dd>{linked.owner_name?.trim() || linked.owner_user_id.slice(0, 8)}</dd>
-                                    </div>
-                                    {(linked.reviewed_by_name || linked.reviewed_by) && (
+                                    {submitterName && (
                                       <div>
-                                        <dt>{copy.changes.moderatedBy}</dt>
-                                        <dd>{linked.reviewed_by_name?.trim() || linked.reviewed_by}</dd>
+                                        <dt>{copy.changes.submittedBy}</dt>
+                                        <dd>{submitterName}</dd>
                                       </div>
                                     )}
-                                    <div>
-                                      <dt>{copy.changes.decision}</dt>
-                                      <dd>
-                                        <StatusBadge status={linked.status} />
-                                      </dd>
-                                    </div>
-                                    {(linked.note || entry.note) && (
+                                    {moderatorName && (
+                                      <div>
+                                        <dt>{copy.changes.moderatedBy}</dt>
+                                        <dd>{moderatorName}</dd>
+                                      </div>
+                                    )}
+                                    {decisionStatus && (
+                                      <div>
+                                        <dt>{copy.changes.decision}</dt>
+                                        <dd>
+                                          <StatusBadge status={decisionStatus} />
+                                        </dd>
+                                      </div>
+                                    )}
+                                    {reasonText && (
                                       <div>
                                         <dt>{copy.changes.reason}</dt>
-                                        <dd>{linked.note || entry.note}</dd>
+                                        <dd>{reasonText}</dd>
                                       </div>
                                     )}
                                   </dl>
                                 )}
-                                {!linked && entry.note && (
+                                {!linked && !isVenueModeration && entry.note && (
                                   <p className="ad-activity-note">
                                     <b>{copy.changes.reason}:</b> {entry.note}
                                   </p>
                                 )}
                                 <div className="ad-history-diff">
                                   <h4>{copy.activity.fieldsTitle}</h4>
-                                  {(entry.changes?.length || linked?.changes?.length) ? (
+                                  {moderationChanges?.length || linked?.patch?.add_photos?.length || linked?.patch?.remove_photos?.length ? (
                                     <ChangeDiff
-                                      changes={entry.changes?.length ? entry.changes : linked?.changes}
+                                      changes={moderationChanges}
                                       patch={linked?.patch}
                                       copy={copy.changes}
                                     />
+                                  ) : app && isVenueModeration ? (
+                                    <div className="ad-diff">
+                                      <div>
+                                        <b>{copy.changes.fields.name}:</b> {nameOf(app) || "—"}
+                                      </div>
+                                      {app.phone && (
+                                        <div>
+                                          <b>{copy.changes.fields.phone}:</b> {app.phone}
+                                        </div>
+                                      )}
+                                      {app.email && (
+                                        <div>
+                                          <b>{copy.changes.fields.email}:</b> {app.email}
+                                        </div>
+                                      )}
+                                      {(pickLocale(app.address, locale) || pickLocale(app.address, "ru")) && (
+                                        <div>
+                                          <b>{copy.changes.fields.address}:</b>{" "}
+                                          {pickLocale(app.address, locale) || pickLocale(app.address, "ru")}
+                                        </div>
+                                      )}
+                                      {app.hours_text && (
+                                        <div>
+                                          <b>{copy.changes.fields.hours}:</b> {app.hours_text}
+                                        </div>
+                                      )}
+                                    </div>
                                   ) : (
                                     <span className="ad-muted">{copy.changes.noDiff}</span>
                                   )}
