@@ -604,26 +604,86 @@ html[data-theme="dark"] .panel-page:has(.ad-dashboard) .site-nav-primary.btn.btn
   }
 }
 
-.ad-toolbar--wrap {
+.ad-toolbar--wrap,
+.ad-toolbar--filters {
   justify-content: flex-start;
   align-items: flex-end;
+  gap: 8px 10px;
 }
 
-.ad-date-field {
+.ad-filter-field {
+  position: relative;
   display: grid;
   gap: 4px;
+  min-width: 0;
+}
+.ad-filter-label {
   font-size: 0.72rem;
   color: var(--site-muted);
   font-weight: 600;
+  line-height: 1.2;
 }
-.ad-date-field input[type="date"] {
+.ad-filter-field .select-menu,
+.ad-filter-field .select-menu-trigger {
+  min-width: 140px;
+}
+
+.ad-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 148px;
   height: 36px;
+  padding: 0 10px 0 12px;
   border-radius: 10px;
   border: 1px solid var(--site-border);
   background: color-mix(in srgb, var(--site-fg) 3%, var(--site-surface));
   color: var(--site-fg);
-  padding: 0 10px;
   font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+.ad-date-trigger.is-empty { color: var(--site-muted); }
+.ad-date-trigger.is-open,
+.ad-date-trigger:hover {
+  border-color: color-mix(in srgb, var(--site-accent, #e9b96e) 45%, var(--site-border));
+}
+.ad-date-popover {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  left: 0;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--site-border);
+  background: var(--site-surface);
+  box-shadow: 0 16px 40px color-mix(in srgb, #000 28%, transparent);
+  min-width: 280px;
+}
+.ad-date-cal .day-picker-cal-head {
+  margin-bottom: 8px;
+}
+.ad-date-clear {
+  margin-top: 8px;
+  width: 100%;
+  justify-content: center;
+}
+
+@media (max-width: 720px) {
+  .ad-toolbar--filters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .ad-toolbar--filters .ad-filter-field:nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .ad-filter-field .select-menu,
+  .ad-filter-field .select-menu-trigger,
+  .ad-date-trigger {
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 .ad-meta-row {

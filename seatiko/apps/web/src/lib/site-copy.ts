@@ -358,6 +358,8 @@ const copy = {
         actor: "Автор",
         venue: "Заведение",
         actionType: "Тип действия",
+        pickDate: "Выберите дату",
+        clearDate: "Сбросить",
       },
       roles: {
         guest: "Гость",
@@ -473,8 +475,9 @@ const copy = {
         paid: "оплачено",
         emptyTitle: "Заказов пока нет",
         emptyHint: "Заказы со столов и предзаказы появятся здесь.",
-        filterStatus: "Статус заказа",
+        filterStatus: "Статус",
         filterPaid: "Оплата",
+        search: "Поиск",
       },
       changes: {
         venue: "Заведение",
@@ -3345,6 +3348,8 @@ const copy = {
         actor: "Actor",
         venue: "Venue",
         actionType: "Action type",
+        pickDate: "Pick a date",
+        clearDate: "Clear",
       },
       roles: {
         guest: "Guest",
@@ -3460,8 +3465,9 @@ const copy = {
         paid: "paid",
         emptyTitle: "No orders yet",
         emptyHint: "Table orders and preorders will show up here.",
-        filterStatus: "Order status",
+        filterStatus: "Status",
         filterPaid: "Payment",
+        search: "Search",
       },
       changes: {
         venue: "Venue",
@@ -6327,6 +6333,8 @@ const copy = {
         actor: "Autor",
         venue: "Local",
         actionType: "Tip acțiune",
+        pickDate: "Alegeți data",
+        clearDate: "Resetează",
       },
       roles: {
         guest: "Oaspete",
@@ -6442,8 +6450,9 @@ const copy = {
         paid: "plătit",
         emptyTitle: "Încă nu există comenzi",
         emptyHint: "Comenzile de la mese și precomenzile apar aici.",
-        filterStatus: "Status comandă",
+        filterStatus: "Status",
         filterPaid: "Plată",
+        search: "Caută",
       },
       changes: {
         venue: "Local",

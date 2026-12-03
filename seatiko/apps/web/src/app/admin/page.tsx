@@ -70,6 +70,7 @@ import { intlLocale, VENUE_TIME_ZONE } from "@/lib/cabinet-bookings";
 import { getSiteCopy } from "@/lib/site-copy";
 import {
   APP_FILTER_QUEUE,
+  AdminDateMenu,
   ApplicationDetailModal,
   PhotoLightbox,
   RejectPresets,
@@ -705,7 +706,10 @@ export default function AdminPage() {
         ? copy.moderation.search
         : section === "changes"
           ? copy.changes.search
-          : copy.search;
+          : section === "orders"
+            ? copy.orders.search
+            : copy.search;
+  const cuisineLabels = site.catalog.cuisines as Record<string, string>;
 
   return (
     <PanelShell title={copy.title} subtitle={copy.subtitle} email={user.email}>
@@ -922,14 +926,17 @@ export default function AdminPage() {
             {section === "moderation" && (
               <>
                 <p className="ad-queue-hint">{copy.moderation.queueHint}</p>
-                <div className="ad-toolbar">
-                  <SelectMenu
-                    value={filter}
-                    onChange={(value) => setFilter(value as AppFilter)}
-                    options={appFilterOptions}
-                    ariaLabel={copy.heading.moderation}
-                    size="compact"
-                  />
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.moderation.status}</span>
+                    <SelectMenu
+                      value={filter}
+                      onChange={(value) => setFilter(value as AppFilter)}
+                      options={appFilterOptions}
+                      ariaLabel={copy.heading.moderation}
+                      size="compact"
+                    />
+                  </label>
                 </div>
                 <div className="ad-table-wrap">
                   <table className="ad-table">
@@ -949,13 +956,15 @@ export default function AdminPage() {
                             <strong>{nameOf(a) || "—"}</strong>
                             {ownerNameOf(a) && <div className="ad-muted">{ownerNameOf(a)}</div>}
                             <div className="ad-muted">{pickLocale(a.address, locale) || pickLocale(a.address, "ru")}</div>
-                            <div className="ad-meta-row">
-                              <SlaBadge
-                                iso={a.submitted_at || a.created_at}
-                                now={now}
-                                copy={copy.moderation}
-                              />
-                            </div>
+                            {(a.status === "SUBMITTED" || a.status === "UNDER_REVIEW") && (
+                              <div className="ad-meta-row">
+                                <SlaBadge
+                                  iso={a.submitted_at || a.created_at}
+                                  now={now}
+                                  copy={copy.moderation}
+                                />
+                              </div>
+                            )}
                             {a.lat && a.lng ? (
                               <a href={googleMapCoordinates({ lat: a.lat, lng: a.lng })} target="_blank" rel="noreferrer">
                                 {copy.moderation.mapCheck}
@@ -1257,24 +1266,29 @@ export default function AdminPage() {
 
             {section === "orders" && (
               <>
-                <div className="ad-toolbar">
-                  <SelectMenu
-                    value={orderStatusFilter}
-                    onChange={(value) => setOrderStatusFilter(value as OrderStatusFilter)}
-                    options={orderStatusOptions}
-                    ariaLabel={copy.orders.filterStatus}
-                    size="compact"
-                  />
-                  <SelectMenu
-                    value={orderPaidFilter}
-                    onChange={(value) => setOrderPaidFilter(value as OrderPaidFilter)}
-                    options={orderPaidOptions}
-                    ariaLabel={copy.orders.filterPaid}
-                    size="compact"
-                  />
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.orders.filterStatus}</span>
+                    <SelectMenu
+                      value={orderStatusFilter}
+                      onChange={(value) => setOrderStatusFilter(value as OrderStatusFilter)}
+                      options={orderStatusOptions}
+                      ariaLabel={copy.orders.filterStatus}
+                      size="compact"
+                    />
+                  </label>
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.orders.filterPaid}</span>
+                    <SelectMenu
+                      value={orderPaidFilter}
+                      onChange={(value) => setOrderPaidFilter(value as OrderPaidFilter)}
+                      options={orderPaidOptions}
+                      ariaLabel={copy.orders.filterPaid}
+                      size="compact"
+                    />
+                  </label>
                 </div>
               <div className="ad-table-wrap">
-                <p className="ad-note">{copy.orders.note}</p>
                 <table className="ad-table">
                   <thead>
                     <tr>
@@ -1321,14 +1335,17 @@ export default function AdminPage() {
 
             {section === "changes" && (
               <>
-                <div className="ad-toolbar">
-                  <SelectMenu
-                    value={changeStatusFilter}
-                    onChange={(value) => setChangeStatusFilter(value as ChangeStatusFilter)}
-                    options={changeFilterOptions}
-                    ariaLabel={copy.changes.status}
-                    size="compact"
-                  />
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.changes.status}</span>
+                    <SelectMenu
+                      value={changeStatusFilter}
+                      onChange={(value) => setChangeStatusFilter(value as ChangeStatusFilter)}
+                      options={changeFilterOptions}
+                      ariaLabel={copy.changes.status}
+                      size="compact"
+                    />
+                  </label>
                 </div>
               <div className="ad-table-wrap" style={{ padding: "8px 12px 16px" }}>
                 {filteredChanges.length === 0 ? (
@@ -1362,7 +1379,9 @@ export default function AdminPage() {
                                 {summaryCount > 0 && (
                                   <span>{fill(copy.changes.fieldsCount, { count: summaryCount })}</span>
                                 )}
-                                <SlaBadge iso={c.created_at} now={now} copy={copy.changes} />
+                                {c.status === "PENDING" && (
+                                  <SlaBadge iso={c.created_at} now={now} copy={copy.changes} />
+                                )}
                               </div>
                             </div>
                             <div className="ad-history-side">
@@ -1493,40 +1512,53 @@ export default function AdminPage() {
 
             {section === "activity" && (
               <>
-                <div className="ad-toolbar ad-toolbar--wrap">
-                  <label className="ad-date-field">
-                    <span>{copy.filters.from}</span>
-                    <input
-                      type="date"
-                      value={activityFrom}
-                      onChange={(e) => setActivityFrom(e.target.value)}
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <AdminDateMenu
+                    label={copy.filters.from}
+                    value={activityFrom}
+                    onChange={setActivityFrom}
+                    locale={locale}
+                    placeholder={copy.filters.pickDate}
+                    clearLabel={copy.filters.clearDate}
+                  />
+                  <AdminDateMenu
+                    label={copy.filters.to}
+                    value={activityTo}
+                    onChange={setActivityTo}
+                    locale={locale}
+                    placeholder={copy.filters.pickDate}
+                    clearLabel={copy.filters.clearDate}
+                  />
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.activity.filterActor}</span>
+                    <SelectMenu
+                      value={activityActor}
+                      onChange={setActivityActor}
+                      options={activityActorOptions}
+                      ariaLabel={copy.activity.filterActor}
+                      size="compact"
                     />
                   </label>
-                  <label className="ad-date-field">
-                    <span>{copy.filters.to}</span>
-                    <input type="date" value={activityTo} onChange={(e) => setActivityTo(e.target.value)} />
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.activity.filterVenue}</span>
+                    <SelectMenu
+                      value={activityVenue}
+                      onChange={setActivityVenue}
+                      options={activityVenueOptions}
+                      ariaLabel={copy.activity.filterVenue}
+                      size="compact"
+                    />
                   </label>
-                  <SelectMenu
-                    value={activityActor}
-                    onChange={setActivityActor}
-                    options={activityActorOptions}
-                    ariaLabel={copy.activity.filterActor}
-                    size="compact"
-                  />
-                  <SelectMenu
-                    value={activityVenue}
-                    onChange={setActivityVenue}
-                    options={activityVenueOptions}
-                    ariaLabel={copy.activity.filterVenue}
-                    size="compact"
-                  />
-                  <SelectMenu
-                    value={activityType}
-                    onChange={setActivityType}
-                    options={activityTypeOptions}
-                    ariaLabel={copy.activity.filterType}
-                    size="compact"
-                  />
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.activity.filterType}</span>
+                    <SelectMenu
+                      value={activityType}
+                      onChange={setActivityType}
+                      options={activityTypeOptions}
+                      ariaLabel={copy.activity.filterType}
+                      size="compact"
+                    />
+                  </label>
                 </div>
               <div className="ad-table-wrap" style={{ padding: "8px 16px 16px" }}>
                 {activity.length === 0 ? (
@@ -1799,10 +1831,33 @@ export default function AdminPage() {
         locale={locale}
         intl={intl}
         copy={copy}
+        cuisineLabels={cuisineLabels}
         ownerName={detailApp ? ownerNameOf(detailApp) : ""}
+        busy={busy}
         onClose={() => setDetailAppId(null)}
         onLightbox={(index) =>
           setLightbox({ urls: detailApp?.photo_urls ?? [], index })
+        }
+        onTake={(id) =>
+          void run(
+            () => adminReviewApplication(id, { status: "UNDER_REVIEW" }).then(() => undefined),
+            copy.moderation.taken,
+          )
+        }
+        onApprove={(id) =>
+          void run(
+            () => adminReviewApplication(id, { status: "APPROVED" }).then(() => undefined),
+            copy.moderation.approved,
+          )
+        }
+        onReject={(id, reason) =>
+          void run(async () => {
+            await adminReviewApplication(id, { status: "REJECTED", reject_reason: reason });
+            setDetailAppId(null);
+          }, copy.moderation.rejected)
+        }
+        onPublish={(id) =>
+          void run(() => adminPublishApplication(id).then(() => undefined), copy.moderation.published)
         }
       />
       <PhotoLightbox

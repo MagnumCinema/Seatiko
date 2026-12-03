@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId } from "react";
-import { ModalBody, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
 import {
   DAY_MS,
   formatMoney,
@@ -9,6 +9,17 @@ import {
   slaLevel,
   type AppFilter,
 } from "@/lib/admin-console";
+import {
+  ROLLING_WEEKS,
+  calendarView,
+  dayCellState,
+  dayKey,
+  parseDayKey,
+  shiftWeeks,
+  startOfDay,
+  weekRangeTitle,
+  weekdayHeads,
+} from "@/lib/date-picker";
 import { googleMapCoordinates } from "@/lib/google-map";
 import { mediaUrl, pickLocale, type VenueApplication } from "@/lib/api";
 import { getSiteCopy } from "@/lib/site-copy";
@@ -57,6 +68,167 @@ export function RejectPresets({
           {preset}
         </button>
       ))}
+    </div>
+  );
+}
+
+export function cuisineNames(
+  codes: string[] | undefined,
+  labels: Record<string, string>,
+): string {
+  if (!codes?.length) return "";
+  return codes.map((code) => labels[code] ?? code).join(", ");
+}
+
+/** Compact custom day field (SelectMenu-style trigger + calendar popover). */
+export function AdminDateMenu({
+  label,
+  value,
+  onChange,
+  locale,
+  placeholder,
+  clearLabel,
+  min,
+  max,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  locale: Locale;
+  placeholder: string;
+  clearLabel: string;
+  min?: Date;
+  max?: Date;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const selected = value ? parseDayKey(value) : null;
+  const today = useMemo(() => startOfDay(new Date()), []);
+  const rangeMin = min ?? new Date(today.getFullYear() - 2, 0, 1);
+  const rangeMax = max ?? today;
+  const [anchor, setAnchor] = useState<Date>(() => selected ?? today);
+  const view = calendarView(rangeMin, rangeMax, anchor, ROLLING_WEEKS);
+  const heads = useMemo(() => weekdayHeads(locale), [locale]);
+  const display = selected
+    ? selected.toLocaleDateString(locale, { day: "2-digit", month: "2-digit", year: "numeric" })
+    : placeholder;
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="ad-filter-field" ref={rootRef}>
+      <span className="ad-filter-label">{label}</span>
+      <button
+        type="button"
+        className={`ad-date-trigger${open ? " is-open" : ""}${value ? "" : " is-empty"}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => {
+          if (!open && selected) setAnchor(selected);
+          setOpen(!open);
+        }}
+      >
+        <span>{display}</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" aria-hidden="true">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      {open && (
+        <div className="ad-date-popover" role="dialog" aria-label={label}>
+          <div className="day-picker-cal ad-date-cal">
+            <div className="day-picker-cal-head">
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm btn--icon"
+                disabled={!view.canPrev}
+                onClick={() => setAnchor(shiftWeeks(view, -1))}
+              >
+                ‹
+              </button>
+              <strong>{weekRangeTitle(view.from, view.to, locale)}</strong>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm btn--icon"
+                disabled={!view.canNext}
+                onClick={() => setAnchor(shiftWeeks(view, 1))}
+              >
+                ›
+              </button>
+            </div>
+            <div className="day-picker-grid" role="grid">
+              <div className="day-picker-row is-heads" role="row">
+                {heads.map((head) => (
+                  <span key={head} role="columnheader" className="day-picker-wd">
+                    {head}
+                  </span>
+                ))}
+              </div>
+              {view.weeks.map((week) => (
+                <div key={dayKey(week[0])} className="day-picker-row" role="row">
+                  {week.map((day) => {
+                    const cell = dayCellState({
+                      date: day,
+                      min: rangeMin,
+                      max: rangeMax,
+                      today,
+                      selected,
+                      isClosed: () => false,
+                    });
+                    return (
+                      <span key={cell.key} role="gridcell" className="day-picker-cell-wrap">
+                        <button
+                          type="button"
+                          className={[
+                            "day-picker-cell",
+                            cell.outside ? "is-outside" : "",
+                            cell.today ? "is-today" : "",
+                            cell.selected ? "is-active" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          disabled={!cell.enabled}
+                          onClick={() => {
+                            onChange(dayKey(day));
+                            setOpen(false);
+                          }}
+                        >
+                          {day.getDate()}
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+            {value ? (
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm ad-date-clear"
+                onClick={() => {
+                  onChange("");
+                  setOpen(false);
+                }}
+              >
+                {clearLabel}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -132,28 +304,95 @@ export function ApplicationDetailModal({
   locale,
   intl,
   copy,
+  cuisineLabels,
   ownerName,
+  busy,
   onClose,
   onLightbox,
+  onTake,
+  onApprove,
+  onReject,
+  onPublish,
 }: {
   app: VenueApplication | null;
   locale: Locale;
   intl: string;
   copy: AdminCopy;
+  cuisineLabels: Record<string, string>;
   ownerName: string;
+  busy: boolean;
   onClose: () => void;
   onLightbox: (index: number) => void;
+  onTake: (id: string) => void;
+  onApprove: (id: string) => void;
+  onReject: (id: string, reason: string) => void;
+  onPublish: (id: string) => void;
 }) {
   const titleId = useId();
   const open = Boolean(app);
+
   if (!app) return null;
+
+  return (
+    <ModalShell open={open} onClose={busy ? () => {} : onClose} size="lg" labelledBy={titleId} className="ad-app-detail">
+      <ModalHeader title={copy.moderation.detailTitle} titleId={titleId} onClose={busy ? undefined : onClose} />
+      <ApplicationDetailBody
+        key={app.id}
+        app={app}
+        locale={locale}
+        intl={intl}
+        copy={copy}
+        cuisineLabels={cuisineLabels}
+        ownerName={ownerName}
+        busy={busy}
+        onLightbox={onLightbox}
+        onTake={onTake}
+        onApprove={onApprove}
+        onReject={onReject}
+        onPublish={onPublish}
+      />
+    </ModalShell>
+  );
+}
+
+function ApplicationDetailBody({
+  app,
+  locale,
+  intl,
+  copy,
+  cuisineLabels,
+  ownerName,
+  busy,
+  onLightbox,
+  onTake,
+  onApprove,
+  onReject,
+  onPublish,
+}: {
+  app: VenueApplication;
+  locale: Locale;
+  intl: string;
+  copy: AdminCopy;
+  cuisineLabels: Record<string, string>;
+  ownerName: string;
+  busy: boolean;
+  onLightbox: (index: number) => void;
+  onTake: (id: string) => void;
+  onApprove: (id: string) => void;
+  onReject: (id: string, reason: string) => void;
+  onPublish: (id: string) => void;
+}) {
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
   const description = pickLocale(app.description, locale) || pickLocale(app.description, "ru");
   const address = pickLocale(app.address, locale) || pickLocale(app.address, "ru");
   const name = pickLocale(app.name, locale) || pickLocale(app.name, "ru");
   const photos = app.photo_urls ?? [];
+  const cuisine = cuisineNames(app.cuisine, cuisineLabels);
+  const canReview = app.status === "SUBMITTED" || app.status === "UNDER_REVIEW";
+
   return (
-    <ModalShell open={open} onClose={onClose} size="lg" labelledBy={titleId} className="ad-app-detail">
-      <ModalHeader title={copy.moderation.detailTitle} titleId={titleId} onClose={onClose} />
+    <>
       <ModalBody>
         <div className="ad-detail-grid">
           <div>
@@ -185,10 +424,10 @@ export function ApplicationDetailModal({
                 <dd>{description}</dd>
               </div>
             )}
-            {app.cuisine?.length > 0 && (
+            {cuisine && (
               <div>
                 <dt>{copy.moderation.cuisine}</dt>
-                <dd>{app.cuisine.join(", ")}</dd>
+                <dd>{cuisine}</dd>
               </div>
             )}
             {app.hours_text && (
@@ -237,9 +476,89 @@ export function ApplicationDetailModal({
               </div>
             )}
           </div>
+          {rejectOpen && (
+            <div className="ad-reject">
+              <RejectPresets
+                presets={copy.moderation.rejectPresets}
+                onPick={(value) => setRejectReason(value)}
+              />
+              <textarea
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder={copy.moderation.rejectReason}
+              />
+            </div>
+          )}
         </div>
       </ModalBody>
-    </ModalShell>
+      {(canReview || app.status === "APPROVED" || rejectOpen) && (
+        <ModalFooter>
+          {app.status === "SUBMITTED" && (
+            <button
+              type="button"
+              className="btn btn--secondary btn--md"
+              disabled={busy}
+              onClick={() => onTake(app.id)}
+            >
+              {copy.moderation.take}
+            </button>
+          )}
+          {canReview && !rejectOpen && (
+            <>
+              <button
+                type="button"
+                className="btn btn--primary btn--md"
+                disabled={busy}
+                onClick={() => onApprove(app.id)}
+              >
+                {copy.moderation.approve}
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger-outline btn--md"
+                disabled={busy}
+                onClick={() => setRejectOpen(true)}
+              >
+                {copy.moderation.reject}
+              </button>
+            </>
+          )}
+          {rejectOpen && (
+            <>
+              <button
+                type="button"
+                className="btn btn--secondary btn--md"
+                disabled={busy}
+                onClick={() => {
+                  setRejectOpen(false);
+                  setRejectReason("");
+                }}
+              >
+                {copy.close}
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger btn--md"
+                disabled={busy || rejectReason.trim().length < 3}
+                onClick={() => onReject(app.id, rejectReason.trim())}
+              >
+                {copy.moderation.confirmReject}
+              </button>
+            </>
+          )}
+          {app.status === "APPROVED" && !rejectOpen && (
+            <button
+              type="button"
+              className="btn btn--primary btn--md"
+              disabled={busy}
+              onClick={() => onPublish(app.id)}
+            >
+              {copy.moderation.publish}
+            </button>
+          )}
+        </ModalFooter>
+      )}
+    </>
   );
 }
 
