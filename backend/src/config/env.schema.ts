@@ -94,10 +94,26 @@ export const envSchema = z.object({
         .map((id) => id.trim())
         .filter(Boolean),
     ),
+  /**
+   * Outbound email (integrations/messaging). outbox: nothing is delivered, messages are only
+   * stored in outbound_messages and shown to admins at GET /api/v1/admin/outbox (development);
+   * smtp: delivered through SMTP_URL.
+   */
+  MAIL_TRANSPORT: z.enum(['outbox', 'smtp']).default('outbox'),
+  /** smtp://user:pass@host:587 (STARTTLS) or smtps://user:pass@host:465; user and password percent-encoded. */
+  SMTP_URL: z.string().optional(),
+  /** Sender of every email. */
+  MAIL_FROM: z.string().default('Seatiko <no-reply@seatiko.md>'),
+  /** The public site, for links in messages (reset password, verify email, invites). */
+  PUBLIC_SITE_URL: z.url().default('http://localhost'),
+
   /** Google's signing keys; only tests change it. */
   GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
 })
   .superRefine((env, ctx) => {
+    if (env.MAIL_TRANSPORT === 'smtp' && !env.SMTP_URL) {
+      ctx.addIssue({ code: 'custom', path: ['SMTP_URL'], message: 'MAIL_TRANSPORT=smtp needs SMTP_URL' });
+    }
     // Production refuses settings that are only safe on a developer machine.
     if (env.APP_ENV !== 'production') return;
     if (PUBLIC_JWT_SECRETS.has(env.JWT_SECRET.trim())) {

@@ -36,6 +36,8 @@ import { TableStateModule } from './modules/table-state/table-state.repository.j
 import { VenueActivityModule } from './modules/venue-activity/venue-activity.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { GroqProxyModule } from './integrations/groq/groq-proxy.module.js';
+import { MessagingModule } from './integrations/messaging/messaging.module.js';
+import { PlatformAuditModule } from './modules/platform-audit/platform-audit.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -60,6 +62,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AuthCoreModule,
     HealthModule,
     DocsModule,
+    MessagingModule,
+    PlatformAuditModule,
     NotificationsModule,
     VenueAccessModule,
     TableStateModule,

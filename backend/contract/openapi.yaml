@@ -5331,6 +5331,55 @@ paths:
                       $ref: '#/components/schemas/AdminPerson'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/admin/outbox:
+    get:
+      operationId: AdminListOutbox
+      summary: Messages the platform sent (email; later SMS and push). In development (MAIL_TRANSPORT=outbox) nothing is delivered and this is where links are read.
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: channel
+          in: query
+          schema:
+            type: string
+            enum: [email, sms, push]
+        - name: recipient
+          in: query
+          schema:
+            type: string
+        - name: kind
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OutboundMessage'
+                  next_cursor:
+                    type: string
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/admin/companies:
     get:
       operationId: AdminListCompanies
@@ -5769,6 +5818,38 @@ components:
           format: date-time
         crm_object:
           type: string
+    OutboundMessage:
+      type: object
+      properties:
+        id:
+          type: string
+        channel:
+          type: string
+          enum: [email, sms, push]
+        kind:
+          type: string
+        recipient:
+          type: string
+        user_id:
+          type: string
+        subject:
+          type: string
+        body:
+          type: string
+          description: Empty for one-time links in production.
+        transport:
+          type: string
+        status:
+          type: string
+          enum: [LOGGED, SENT, FAILED]
+        error:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        sent_at:
+          type: string
+          format: date-time
     AdminReservationRow:
       type: object
       properties:
