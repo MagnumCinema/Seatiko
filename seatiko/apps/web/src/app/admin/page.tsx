@@ -618,45 +618,45 @@ export default function AdminPage() {
             </div>
           )}
 
-          <div className="owner-section-head ad-toolbar">
-            <div>
-              <p className="owner-kicker">{copy.kicker[section]}</p>
-              <h2>{copy.heading[section]}</h2>
-              <p className="ad-muted" style={{ margin: "6px 0 0", maxWidth: "56ch" }}>
-                {copy.desc[section]}
-              </p>
+          <div className="owner-section-head ad-section-head">
+            <div className="ad-section-head-top">
+              <div className="ad-section-head-titles">
+                <p className="owner-kicker">{copy.kicker[section]}</p>
+                <h2>{copy.heading[section]}</h2>
+              </div>
+              <div className="ad-toolbar-actions">
+                {showSearch && (
+                  <label className="ad-search-field">
+                    <svg className="ad-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                      <circle cx="11" cy="11" r="7" />
+                      <path d="m20 20-3.5-3.5" />
+                    </svg>
+                    <input
+                      type="search"
+                      className="ad-search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder={searchPlaceholder}
+                      aria-label={searchPlaceholder}
+                    />
+                    {query ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm btn--icon ad-search-clear"
+                        aria-label={copy.clearSearch}
+                        onClick={() => setQuery("")}
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </label>
+                )}
+                <button type="button" className="btn btn--secondary btn--md ad-toolbar-refresh" disabled={busy || sectionLoading} onClick={() => void loadSection()}>
+                  {sectionLoading ? copy.refreshing : copy.refresh}
+                </button>
+              </div>
             </div>
-            <div className="ad-toolbar-actions">
-              {showSearch && (
-                <label className="ad-search-field">
-                  <svg className="ad-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                    <circle cx="11" cy="11" r="7" />
-                    <path d="m20 20-3.5-3.5" />
-                  </svg>
-                  <input
-                    type="search"
-                    className="ad-search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder={searchPlaceholder}
-                    aria-label={searchPlaceholder}
-                  />
-                  {query ? (
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm btn--icon ad-search-clear"
-                      aria-label={copy.clearSearch}
-                      onClick={() => setQuery("")}
-                    >
-                      ×
-                    </button>
-                  ) : null}
-                </label>
-              )}
-              <button type="button" className="btn btn--secondary btn--md ad-toolbar-refresh" disabled={busy || sectionLoading} onClick={() => void loadSection()}>
-                {sectionLoading ? copy.refreshing : copy.refresh}
-              </button>
-            </div>
+            <p className="ad-muted ad-section-desc">{copy.desc[section]}</p>
           </div>
 
           <div className="ad-stack">
