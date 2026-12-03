@@ -1,0 +1,209 @@
+import { describe, expect, it } from "vitest";
+import {
+  attentionItems,
+  changeText,
+  crmHealth,
+  filterCompanies,
+  filterOrders,
+  filterPeople,
+  filterReservations,
+  formatMoney,
+  isAdminSection,
+  filterApplications,
+  matchingActivityActions,
+  openChangeRequests,
+  pendingApplications,
+  personName,
+  VENUE_MODERATION_ACTIONS,
+} from "./admin-console";
+import type {
+  AdminCompany,
+  AdminCRMStatus,
+  AdminOrderRow,
+  AdminOverview,
+  AdminPerson,
+  AdminReservationRow,
+  ProfileChangeRequest,
+  VenueApplication,
+} from "./api";
+
+const person = (partial: Partial<AdminPerson>): AdminPerson => ({
+  id: "1",
+  email: "a@b.md",
+  first_name: "Ion",
+  last_name: "Popa",
+  display_name: "",
+  role: "guest",
+  locale: "ru",
+  created_at: "2026-01-01T00:00:00Z",
+  crm_object: "People",
+  ...partial,
+});
+
+describe("admin-console", () => {
+  it("recognises admin sections", () => {
+    expect(isAdminSection("overview")).toBe(true);
+    expect(isAdminSection("nope")).toBe(false);
+  });
+
+  it("formats money and person names", () => {
+    expect(formatMoney(1200, "en-GB")).toMatch(/1[,.]200 MDL/);
+    expect(personName(person({ display_name: "Ada" }))).toBe("Ada");
+    expect(personName(person({ display_name: "", first_name: "", last_name: "" }))).toBe("a@b.md");
+  });
+
+  it("filters people by role and query", () => {
+    const list = [
+      person({ id: "1", role: "guest", email: "guest@x.md" }),
+      person({ id: "2", role: "admin", email: "admin@x.md", display_name: "Admin" }),
+    ];
+    expect(filterPeople(list, "", "admin")).toHaveLength(1);
+    expect(filterPeople(list, "guest@", "")).toHaveLength(1);
+  });
+
+  it("filters companies, reservations and orders", () => {
+    const companies: AdminCompany[] = [
+      {
+        application_id: "a1",
+        name: { ru: "Cafe", en: "Cafe", ro: "Cafe" },
+        status: "PUBLISHED",
+        owner_email: "o@x.md",
+        owner_name: "O",
+        phone: "",
+        email: "",
+        city_id: "balti",
+        average_check: 0,
+        cuisine: ["italian"],
+        updated_at: "",
+        crm_object: "Companies",
+      },
+    ];
+    expect(filterCompanies(companies, "ital", (c) => c.name.ru)).toHaveLength(1);
+    expect(filterCompanies(companies, "sushi", (c) => c.name.ru)).toHaveLength(0);
+
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const rows: AdminReservationRow[] = [
+      {
+        id: "r1",
+        venue_id: "v",
+        venue_name: { ru: "Cafe", en: "Cafe", ro: "Cafe" },
+        table_id: "t",
+        table_number: 1,
+        guest_id: "g",
+        guest_name: "Guest",
+        guest_email: "g@x.md",
+        guests: 2,
+        reserved_for: "2026-12-02T18:00:00Z",
+        status: "CONFIRMED",
+        created_at: "",
+        crm_object: "Reservations",
+      },
+      {
+        id: "r2",
+        venue_id: "v",
+        venue_name: { ru: "Cafe", en: "Cafe", ro: "Cafe" },
+        table_id: "t",
+        table_number: 2,
+        guest_id: "g",
+        guest_name: "Old",
+        guest_email: "old@x.md",
+        guests: 2,
+        reserved_for: "2026-12-01T10:00:00Z",
+        status: "COMPLETED",
+        created_at: "",
+        crm_object: "Reservations",
+      },
+    ];
+    expect(filterReservations(rows, "", "upcoming", now, (r) => r.venue_name.ru)).toHaveLength(1);
+    expect(filterReservations(rows, "old@", "past", now, (r) => r.venue_name.ru)).toHaveLength(1);
+
+    const orders: AdminOrderRow[] = [
+      {
+        id: "ord-12345678",
+        session_id: "s",
+        user_id: "u",
+        guest_name: "G",
+        guest_email: "g@x.md",
+        venue_id: "v",
+        venue_name: { ru: "Cafe", en: "Cafe", ro: "Cafe" },
+        items: [],
+        status: "PAID",
+        total: 10,
+        paid: true,
+        created_at: "",
+        updated_at: "",
+      },
+    ];
+    expect(filterOrders(orders, "ord-123", (o) => o.venue_name.ru)).toHaveLength(1);
+  });
+
+  it("builds attention items and CRM health", () => {
+    const overview: AdminOverview = {
+      users_total: 10,
+      guests_total: 5,
+      owners_total: 2,
+      staff_total: 3,
+      venues_published: 1,
+      applications_pending: 2,
+      reservations_active: 1,
+      reservations_total: 4,
+      orders_total: 3,
+      orders_paid: 2,
+      revenue_paid_mdl: 100,
+      waiter_calls_pending: 1,
+      change_requests_open: 3,
+      reservations_by_status: {},
+      orders_by_status: {},
+    };
+    const crm: AdminCRMStatus = {
+      enabled: true,
+      healthy: false,
+      last_error: "timeout",
+      crm_url: "/crm",
+    };
+    expect(attentionItems(overview, crm).map((i) => i.kind)).toEqual(["moderation", "changes", "calls", "crm"]);
+    expect(crmHealth(null)).toBe("checking");
+    expect(crmHealth({ enabled: false, healthy: false, crm_url: "/crm" })).toBe("off");
+    expect(crmHealth({ enabled: true, healthy: true, crm_url: "/crm" })).toBe("ok");
+    expect(crmHealth(crm)).toBe("error");
+  });
+
+  it("filters pending applications and open change requests", () => {
+    const apps = [
+      { status: "SUBMITTED" },
+      { status: "PUBLISHED" },
+      { status: "UNDER_REVIEW" },
+    ] as VenueApplication[];
+    expect(pendingApplications(apps)).toHaveLength(2);
+    const changes = [{ status: "PENDING" }, { status: "APPROVED" }] as ProfileChangeRequest[];
+    expect(openChangeRequests(changes)).toHaveLength(1);
+  });
+
+  it("renders change diffs", () => {
+    expect(changeText(null)).toBe("—");
+    expect(changeText(["a", "b"])).toBe("a, b");
+    expect(changeText({ ru: "Кафе", en: "Cafe" })).toBe("Кафе");
+    expect(changeText({ lat: 47.76, lng: 27.91 })).toMatch(/47\.76000/);
+  });
+
+  it("matches localized activity actions for search", () => {
+    const labels = {
+      PROFILE_CHANGE_REQUESTED: "Отправлен запрос на изменение профиля",
+      RESERVATION_NO_SHOW: "Гость не пришёл",
+    };
+    expect(matchingActivityActions("запрос", labels)).toEqual(["PROFILE_CHANGE_REQUESTED"]);
+    expect(matchingActivityActions("NO_SHOW", labels)).toEqual(["RESERVATION_NO_SHOW"]);
+    expect(matchingActivityActions("xyz", labels)).toEqual([]);
+  });
+
+  it("filters applications for moderation search", () => {
+    const apps = [
+      { id: "1", status: "SUBMITTED", phone: "+373 1", email: "a@x.md", name: { ru: "Cafe", en: "Cafe", ro: "Cafe" }, address: { ru: "", en: "", ro: "" }, owner_user_id: "u1" },
+      { id: "2", status: "REJECTED", phone: "", email: "b@x.md", name: { ru: "Bar", en: "Bar", ro: "Bar" }, address: { ru: "", en: "", ro: "" }, owner_user_id: "u2", reject_reason: "мало фото" },
+    ] as VenueApplication[];
+    expect(filterApplications(apps, "cafe", (a) => a.name.ru)).toHaveLength(1);
+    expect(filterApplications(apps, "мало", (a) => a.name.ru)).toHaveLength(1);
+    expect(filterApplications(apps, "REJECTED", (a) => a.name.ru)).toHaveLength(1);
+    expect(VENUE_MODERATION_ACTIONS.has("APPLICATION_APPROVED")).toBe(true);
+  });
+});

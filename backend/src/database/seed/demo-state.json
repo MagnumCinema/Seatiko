@@ -10936,9 +10936,123 @@
     "allow_preorder": true,
     "created_at": "2026-11-11T10:14:59.680277Z",
     "updated_at": "2026-11-25T10:14:59.680277Z"
+   },
+   "app-demo-pending": {
+    "id": "app-demo-pending",
+    "owner_user_id": "user-demo-owner",
+    "status": "SUBMITTED",
+    "name": {
+     "ru": "Casa Verde",
+     "en": "Casa Verde",
+     "ro": "Casa Verde"
+    },
+    "description": {
+     "ru": "Семейное кафе с террасой",
+     "en": "Family cafe with a terrace",
+     "ro": "Cafenea de familie cu terasă"
+    },
+    "address": {
+     "ru": "ул. Независимости 12",
+     "en": "Independence St 12",
+     "ro": "Strada Independenței 12"
+    },
+    "cuisine": [
+     "moldovan",
+     "cafe"
+    ],
+    "phone": "+373 69 222 333",
+    "email": "owner@seatiko.local",
+    "city_id": "city-balti",
+    "lat": 47.7635,
+    "lng": 27.9188,
+    "price_level": 2,
+    "average_check": 220,
+    "photo_urls": [
+     "https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=1200&q=80",
+     "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80"
+    ],
+    "hours_text": "Пн–Вс 09:00–21:00",
+    "allow_preorder": false,
+    "created_at": "2026-11-27T10:00:00Z",
+    "updated_at": "2026-11-28T09:00:00Z",
+    "submitted_at": "2026-11-28T09:00:00Z"
+   },
+   "app-demo-rejected": {
+    "id": "app-demo-rejected",
+    "owner_user_id": "user-demo-owner",
+    "status": "REJECTED",
+    "name": {
+     "ru": "Bistro Nord",
+     "en": "Bistro Nord",
+     "ro": "Bistro Nord"
+    },
+    "description": {
+     "ru": "Небольшой бистро у вокзала",
+     "en": "A small bistro by the station",
+     "ro": "Un bistro mic lângă gară"
+    },
+    "address": {
+     "ru": "ул. Вокзальная 3",
+     "en": "Station St 3",
+     "ro": "Strada Gării 3"
+    },
+    "cuisine": [
+     "european"
+    ],
+    "phone": "+373 69 444 555",
+    "email": "owner@seatiko.local",
+    "city_id": "city-balti",
+    "lat": 47.7582,
+    "lng": 27.9251,
+    "price_level": 1,
+    "average_check": 180,
+    "photo_urls": [
+     "https://images.unsplash.com/photo-1466978913421-dad2ebd01d17?auto=format&fit=crop&w=1200&q=80"
+    ],
+    "hours_text": "Пн–Пт 10:00–20:00",
+    "reject_reason": "Нужно больше фото зала и точный адрес на карте",
+    "allow_preorder": false,
+    "created_at": "2026-11-18T10:00:00Z",
+    "updated_at": "2026-11-22T12:00:00Z",
+    "submitted_at": "2026-11-20T10:00:00Z",
+    "reviewed_at": "2026-11-22T12:00:00Z"
    }
   },
   "activities": {
+   "app-demo-owner": [
+    {
+     "id": "act-demo-placinte-change-1",
+     "application_id": "app-demo-owner",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "PROFILE_CHANGE_REQUESTED",
+     "changed_fields": [
+      "phone",
+      "website",
+      "hours"
+     ],
+     "changes": [
+      {
+       "field": "phone",
+       "before": "",
+       "after": "+373 69 111 222"
+      },
+      {
+       "field": "website",
+       "before": "",
+       "after": "https://laplacinte.md"
+      },
+      {
+       "field": "hours",
+       "before": "Пн-Вс 10:00 - 23:00",
+       "after": "Пн–Чт 10:00–22:00, Пт–Вс 10:00–00:00"
+      }
+     ],
+     "note": "",
+     "created_at": "2026-11-28T14:30:00Z",
+     "change_request_id": "pcr-demo-placinte-pending"
+    }
+   ],
    "app-demo-owner-2": [
     {
      "id": "act-demo-oliva-1",
@@ -11015,8 +11129,50 @@
      "actor_user_id": "user-demo-owner",
      "actor_role": "restaurant",
      "action": "APPLICATION_SUBMITTED",
-     "changed_fields": [],
-     "changes": [],
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours",
+      "address"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "Oliva",
+        "en": "Oliva",
+        "ro": "Oliva"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "",
+       "after": "+373 69 987 654"
+      },
+      {
+       "field": "hours",
+       "before": "",
+       "after": "Пн–Вс 10:00–22:00"
+      },
+      {
+       "field": "address",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "ул. Киевская 45",
+        "en": "Kievskaya St 45",
+        "ro": "Strada Kievskaia 45"
+       }
+      }
+     ],
      "note": "",
      "created_at": "2026-11-11T11:00:00Z"
     },
@@ -11037,9 +11193,51 @@
      "actor_user_id": "user-admin",
      "actor_role": "admin",
      "action": "APPLICATION_APPROVED",
-     "changed_fields": [],
-     "changes": [],
-     "note": "",
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours",
+      "address"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "Oliva",
+        "en": "Oliva",
+        "ro": "Oliva"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "",
+       "after": "+373 69 987 654"
+      },
+      {
+       "field": "hours",
+       "before": "",
+       "after": "Пн–Вс 10:00–22:00"
+      },
+      {
+       "field": "address",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "ул. Киевская 45",
+        "en": "Kievskaya St 45",
+        "ro": "Strada Kievskaia 45"
+       }
+      }
+     ],
+     "note": "Профиль полный, адрес на карте совпадает",
      "created_at": "2026-11-12T09:30:00Z"
     },
     {
@@ -11089,9 +11287,400 @@
        "after": "Пн–Вс 10:00–23:00"
       }
      ],
-     "note": "",
+     "note": "Часы до 23:00 — ок",
      "created_at": "2026-11-21T10:00:00Z",
      "change_request_id": "pcr-demo-oliva-1"
+    }
+   ],
+   "app-demo-pending": [
+    {
+     "id": "act-demo-pending-1",
+     "application_id": "app-demo-pending",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "APPLICATION_CREATED",
+     "changed_fields": [],
+     "changes": [],
+     "note": "",
+     "created_at": "2026-11-27T10:00:00Z"
+    },
+    {
+     "id": "act-demo-pending-2",
+     "application_id": "app-demo-pending",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "PROFILE_UPDATED",
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours",
+      "address"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "Casa Verde",
+        "en": "Casa Verde",
+        "ro": "Casa Verde"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "",
+       "after": "+373 69 222 333"
+      },
+      {
+       "field": "hours",
+       "before": "",
+       "after": "Пн–Вс 09:00–21:00"
+      },
+      {
+       "field": "address",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "ул. Независимости 12",
+        "en": "Independence St 12",
+        "ro": "Strada Independenței 12"
+       }
+      }
+     ],
+     "note": "",
+     "created_at": "2026-11-27T11:00:00Z"
+    },
+    {
+     "id": "act-demo-pending-3",
+     "application_id": "app-demo-pending",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "APPLICATION_SUBMITTED",
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours",
+      "address"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "Casa Verde",
+        "en": "Casa Verde",
+        "ro": "Casa Verde"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "",
+       "after": "+373 69 222 333"
+      },
+      {
+       "field": "hours",
+       "before": "",
+       "after": "Пн–Вс 09:00–21:00"
+      },
+      {
+       "field": "address",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "ул. Независимости 12",
+        "en": "Independence St 12",
+        "ro": "Strada Independenței 12"
+       }
+      }
+     ],
+     "note": "",
+     "created_at": "2026-11-28T09:00:00Z"
+    }
+   ],
+   "app-demo-rejected": [
+    {
+     "id": "act-demo-rej-1",
+     "application_id": "app-demo-rejected",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "APPLICATION_CREATED",
+     "changed_fields": [],
+     "changes": [],
+     "note": "",
+     "created_at": "2026-11-18T10:00:00Z"
+    },
+    {
+     "id": "act-demo-rej-2",
+     "application_id": "app-demo-rejected",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "PROFILE_UPDATED",
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "Nord Cafe",
+        "en": "Nord Cafe",
+        "ro": "Nord Cafe"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "",
+       "after": "+373 69 000 111"
+      },
+      {
+       "field": "hours",
+       "before": "",
+       "after": "Пн–Пт 11:00–19:00"
+      }
+     ],
+     "note": "",
+     "created_at": "2026-11-18T12:00:00Z"
+    },
+    {
+     "id": "act-demo-rej-3",
+     "application_id": "app-demo-rejected",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "APPLICATION_SUBMITTED",
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "Nord Cafe",
+        "en": "Nord Cafe",
+        "ro": "Nord Cafe"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "",
+       "after": "+373 69 000 111"
+      },
+      {
+       "field": "hours",
+       "before": "",
+       "after": "Пн–Пт 11:00–19:00"
+      }
+     ],
+     "note": "",
+     "created_at": "2026-11-19T09:00:00Z"
+    },
+    {
+     "id": "act-demo-rej-4",
+     "application_id": "app-demo-rejected",
+     "actor_user_id": "user-admin",
+     "actor_role": "admin",
+     "action": "APPLICATION_REJECTED",
+     "changed_fields": [],
+     "changes": [],
+     "note": "Добавьте фото и уточните адрес",
+     "created_at": "2026-11-19T16:00:00Z"
+    },
+    {
+     "id": "act-demo-rej-5",
+     "application_id": "app-demo-rejected",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "PROFILE_UPDATED",
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours",
+      "address"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "Nord Cafe",
+        "en": "Nord Cafe",
+        "ro": "Nord Cafe"
+       },
+       "after": {
+        "ru": "Bistro Nord",
+        "en": "Bistro Nord",
+        "ro": "Bistro Nord"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "+373 69 000 111",
+       "after": "+373 69 444 555"
+      },
+      {
+       "field": "hours",
+       "before": "Пн–Пт 11:00–19:00",
+       "after": "Пн–Пт 10:00–20:00"
+      },
+      {
+       "field": "address",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "ул. Вокзальная 3",
+        "en": "Station St 3",
+        "ro": "Strada Gării 3"
+       }
+      }
+     ],
+     "note": "",
+     "created_at": "2026-11-21T10:00:00Z"
+    },
+    {
+     "id": "act-demo-rej-6",
+     "application_id": "app-demo-rejected",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "APPLICATION_SUBMITTED",
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours",
+      "address"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "Nord Cafe",
+        "en": "Nord Cafe",
+        "ro": "Nord Cafe"
+       },
+       "after": {
+        "ru": "Bistro Nord",
+        "en": "Bistro Nord",
+        "ro": "Bistro Nord"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "+373 69 000 111",
+       "after": "+373 69 444 555"
+      },
+      {
+       "field": "hours",
+       "before": "Пн–Пт 11:00–19:00",
+       "after": "Пн–Пт 10:00–20:00"
+      },
+      {
+       "field": "address",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "ул. Вокзальная 3",
+        "en": "Station St 3",
+        "ro": "Strada Gării 3"
+       }
+      }
+     ],
+     "note": "",
+     "created_at": "2026-11-21T11:00:00Z"
+    },
+    {
+     "id": "act-demo-rej-7",
+     "application_id": "app-demo-rejected",
+     "actor_user_id": "user-admin",
+     "actor_role": "admin",
+     "action": "REVIEW_STARTED",
+     "changed_fields": [],
+     "changes": [],
+     "note": "",
+     "created_at": "2026-11-22T10:00:00Z"
+    },
+    {
+     "id": "act-demo-rej-8",
+     "application_id": "app-demo-rejected",
+     "actor_user_id": "user-admin",
+     "actor_role": "admin",
+     "action": "APPLICATION_REJECTED",
+     "changed_fields": [
+      "name",
+      "phone",
+      "hours",
+      "address"
+     ],
+     "changes": [
+      {
+       "field": "name",
+       "before": {
+        "ru": "Nord Cafe",
+        "en": "Nord Cafe",
+        "ro": "Nord Cafe"
+       },
+       "after": {
+        "ru": "Bistro Nord",
+        "en": "Bistro Nord",
+        "ro": "Bistro Nord"
+       }
+      },
+      {
+       "field": "phone",
+       "before": "+373 69 000 111",
+       "after": "+373 69 444 555"
+      },
+      {
+       "field": "hours",
+       "before": "Пн–Пт 11:00–19:00",
+       "after": "Пн–Пт 10:00–20:00"
+      },
+      {
+       "field": "address",
+       "before": {
+        "ru": "",
+        "en": "",
+        "ro": ""
+       },
+       "after": {
+        "ru": "ул. Вокзальная 3",
+        "en": "Station St 3",
+        "ro": "Strada Gării 3"
+       }
+      }
+     ],
+     "note": "Нужно больше фото зала и точный адрес на карте",
+     "created_at": "2026-11-22T12:00:00Z"
     }
    ]
   },
@@ -12020,7 +12609,22 @@
     "patch": {
      "hours_text": "Пн–Вс 10:00–23:00"
     },
-    "created_at": "2026-11-20T15:00:00Z"
+    "note": "Часы до 23:00 — ок",
+    "created_at": "2026-11-20T15:00:00Z",
+    "reviewed_at": "2026-11-21T10:00:00Z",
+    "reviewed_by": "user-admin"
+   },
+   "pcr-demo-placinte-pending": {
+    "id": "pcr-demo-placinte-pending",
+    "application_id": "app-demo-owner",
+    "owner_user_id": "user-demo-owner",
+    "status": "PENDING",
+    "patch": {
+     "phone": "+373 69 111 222",
+     "website": "https://laplacinte.md",
+     "hours_text": "Пн–Чт 10:00–22:00, Пт–Вс 10:00–00:00"
+    },
+    "created_at": "2026-11-28T14:30:00Z"
    }
   },
   "waitlist": {
@@ -12080,6 +12684,6 @@
    }
   },
   "demo_menu_version": 6,
-  "demo_seed_version": 2
+  "demo_seed_version": 4
  }
 }

@@ -93,10 +93,18 @@ const presentActivity = (e: ActivityRow & { actorName?: string }) => ({
 });
 
 /**
- * A change request; `changes` ("current → asked", for a pending one) and the venue name help the
- * moderator decide without opening the application.
+ * A change request; `changes` ("was → became") and the venue name help the moderator decide
+ * without opening the application. Decided requests keep the journal snapshot (№34).
  */
-const presentChange = (c: ChangeRow, extra: { changes?: ProfileChange[]; applicationName?: LocalizedString } = {}) => ({
+const presentChange = (
+  c: ChangeRow,
+  extra: {
+    changes?: ProfileChange[];
+    applicationName?: LocalizedString;
+    ownerName?: string;
+    reviewedByName?: string;
+  } = {},
+) => ({
   id: c.id,
   application_id: c.applicationId,
   owner_user_id: c.ownerUserId,
@@ -106,6 +114,8 @@ const presentChange = (c: ChangeRow, extra: { changes?: ProfileChange[]; applica
   ...(c.note ? { note: c.note } : {}),
   ...(c.reviewedAt ? { reviewed_at: formatDbTime(c.reviewedAt), reviewed_by: c.reviewedBy } : {}),
   ...(extra.applicationName ? { application_name: extra.applicationName } : {}),
+  ...(extra.ownerName ? { owner_name: extra.ownerName } : {}),
+  ...(extra.reviewedByName ? { reviewed_by_name: extra.reviewedByName } : {}),
   ...(extra.changes ? { changes: extra.changes } : {}),
 });
 
@@ -444,12 +454,21 @@ export class ApplicationsService {
   async changes(ownerId?: string) {
     const rows = await this.repo.changes(ownerId);
     const apps = new Map((await this.repo.byIds([...new Set(rows.map((c) => c.applicationId))])).map((a) => [a.id, a]));
+    const decidedIds = rows.filter((c) => c.status !== 'PENDING').map((c) => c.id);
+    const journalDiffs = await this.repo.changeRequestDiffs(decidedIds);
+    const names = await this.repo.userNames([
+      ...rows.map((c) => c.ownerUserId),
+      ...rows.map((c) => c.reviewedBy).filter(Boolean),
+    ]);
     return rows.map((c) => {
       const app = apps.get(c.applicationId);
+      const live = app && c.status === 'PENDING' ? applyPatch(profileOf(app), c.patch).changes : undefined;
+      const changes = live?.length ? live : journalDiffs.get(c.id);
       return presentChange(c, {
         applicationName: app?.name,
-        // What a pending request would change now; decided ones are in the journal (№34).
-        ...(app && c.status === 'PENDING' ? { changes: applyPatch(profileOf(app), c.patch).changes } : {}),
+        ownerName: names.get(c.ownerUserId),
+        reviewedByName: c.reviewedBy ? names.get(c.reviewedBy) : undefined,
+        ...(changes?.length ? { changes } : {}),
       });
     });
   }
@@ -481,7 +500,14 @@ export class ApplicationsService {
         return this.repo.updateChange(tx, changeId, { status: 'APPROVED', ...reviewed });
       }
       if (status === 'REJECTED') {
-        await this.record(tx, c.applicationId, adminId, 'PROFILE_CHANGE_REJECTED', { changeRequestId: c.id, note: reviewed.note });
+        const app = await this.repo.byId(c.applicationId, tx);
+        const { changed, changes } = app ? applyPatch(profileOf(app), c.patch) : { changed: [] as string[], changes: [] as ProfileChange[] };
+        await this.record(tx, c.applicationId, adminId, 'PROFILE_CHANGE_REJECTED', {
+          changed,
+          changes,
+          changeRequestId: c.id,
+          note: reviewed.note,
+        });
         dropped = await this.unusedUploads(tx, c, c.patch.add_photos ?? []);
         return this.repo.updateChange(tx, changeId, { status: 'REJECTED', ...reviewed });
       }
