@@ -183,6 +183,20 @@
       "when": 1796303301430,
       "tag": "0025_admin_console",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796330276418,
+      "tag": "0026_account_security",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796330276869,
+      "tag": "0027_lowercase_emails",
+      "breakpoints": true
     }
   ]
 }

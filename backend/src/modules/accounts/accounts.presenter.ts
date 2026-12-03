@@ -18,6 +18,9 @@ export function presentUser(u: UserRecord) {
     ...(u.deletedAt ? { deleted_at: formatDbTime(u.deletedAt) } : {}),
     /** false for an account created with Google until it sets a password. */
     has_password: Boolean(u.passwordHash),
+    /** The person proved they read mail at `email` (link, Google or password reset). */
+    email_verified: Boolean(u.emailVerifiedAt),
+    ...(u.termsAcceptedAt ? { terms_accepted_at: formatDbTime(u.termsAcceptedAt) } : {}),
     adult_preorder_allowed: u.adultPreorderAllowed,
     ...(u.adultVerification ? { adult_verification: u.adultVerification } : {}),
     created_at: formatDbTime(u.createdAt),
@@ -26,3 +29,23 @@ export function presentUser(u: UserRecord) {
 }
 
 export type UserJson = ReturnType<typeof presentUser>;
+
+/** A row of the admin console's people list (GET /admin/people, PATCH /admin/people/:id). */
+export function presentAdminPerson(u: UserRecord) {
+  return {
+    id: u.id,
+    email: u.email,
+    ...(u.phone ? { phone: u.phone } : {}),
+    first_name: u.firstName,
+    last_name: u.lastName,
+    display_name: u.displayName,
+    role: u.role,
+    locale: u.locale,
+    email_verified: Boolean(u.emailVerifiedAt),
+    blocked: Boolean(u.blockedAt),
+    ...(u.blockedAt ? { blocked_at: formatDbTime(u.blockedAt) } : {}),
+    ...(u.deletedAt ? { deleted_at: formatDbTime(u.deletedAt) } : {}),
+    created_at: formatDbTime(u.createdAt),
+    crm_object: 'People',
+  };
+}

@@ -7,6 +7,7 @@ import type { LocalizedString } from '../../database/schema/columns.js';
 import type { ApplicationPatch } from '../../database/schema/restaurant.js';
 import { photoJpeg } from '../../integrations/storage/image.js';
 import { MediaStorage } from '../../integrations/storage/media-storage.js';
+import { AccountsService } from '../accounts/accounts.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import type { ModerationEvent } from '../notifications/moderation-mail.js';
 import { OwnerNotifier } from '../notifications/owner-notifier.js';
@@ -171,6 +172,7 @@ export class ApplicationsService {
     private readonly clock: Clock,
     private readonly owners: OwnerNotifier,
     private readonly audit: PlatformAuditService,
+    private readonly accounts: AccountsService,
   ) {}
 
   /**
@@ -341,6 +343,8 @@ export class ApplicationsService {
       if (cur.ownerUserId !== ownerId) throw forbidden();
       if (!EDITABLE.includes(cur.status)) throw conflict('invalid_status');
       if (!applicationComplete(profileOf(cur))) throw badRequest('incomplete');
+      // The owner's address must be confirmed before moderators see the venue (BACKEND_TASKS №16).
+      await this.accounts.assertEmailVerified(ownerId);
       const now = this.now();
       const row = await this.repo.update(tx, id, { status: 'SUBMITTED', rejectReason: '', submittedAt: now, updatedAt: now });
       await this.record(tx, id, ownerId, 'APPLICATION_SUBMITTED');

@@ -1,23 +1,61 @@
-import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import bcrypt from 'bcryptjs';
-import { badRequest, conflict, forbidden, notFound, pgCode, unauthorized } from '../../core/errors/domain-error.js';
+import type { Env } from '../../config/env.schema.js';
+import { badRequest, conflict, forbidden, notFound, pgCode, tooManyRequests, unauthorized } from '../../core/errors/domain-error.js';
+import { Mailer } from '../../integrations/messaging/mailer.js';
+import { PlatformAuditService } from '../platform-audit/platform-audit.js';
+import { passwordResetMail, siteLink, verificationMail } from './account-mail.js';
 import { TokenService } from '../../core/auth/token.service.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import { squareJpeg } from '../../integrations/storage/image.js';
 import { type GoogleAccount, GoogleIdTokenVerifier } from '../../integrations/google/google-id-token.verifier.js';
 import { MediaStorage } from '../../integrations/storage/media-storage.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
-import { PlatformAuditService } from '../platform-audit/platform-audit.js';
-import { presentUser } from './accounts.presenter.js';
-import { AccountsRepository, type UserRecord } from './accounts.repository.js';
+import { presentAdminPerson, presentUser } from './accounts.presenter.js';
+import { AccountsRepository, type TokenPurpose, type UserRecord } from './accounts.repository.js';
 
 /** bcrypt.DefaultCost in Go; hashes stay interchangeable both ways. */
 const BCRYPT_COST = 10;
 const EMAIL = /^[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+$/;
 
-export type GoogleSignInInput = { credential: string; nonce?: string; role?: string; locale?: string };
-export type RegisterInput = { email: string; password: string; first_name?: string; last_name?: string; locale?: string; role?: string };
+export type GoogleSignInInput = { credential: string; nonce?: string; role?: string; locale?: string; terms_accepted?: boolean; terms_version?: string };
+export type RegisterInput = {
+  email: string;
+  password: string;
+  first_name?: string;
+  last_name?: string;
+  locale?: string;
+  role?: string;
+  terms_accepted?: boolean;
+  terms_version?: string;
+};
+export type AdminPersonPatch = { role?: string; blocked?: boolean; note?: string };
+
+/** Longest first / last name (the site's fields stop there too). */
+export const NAME_MAX = 60;
+/** bcrypt reads only the first 72 bytes of a password: a longer one is refused, not cut silently. */
+export const PASSWORD_MAX_BYTES = 72;
+export const PLATFORM_ROLES = ['guest', 'restaurant', 'staff', 'admin'] as const;
+
+const RESET_TTL_MS = 3600_000;
+const VERIFY_TTL_MS = 24 * 3600_000;
+/** At most one email of each kind per account per minute. */
+const RESEND_GAP_MS = 60_000;
+/** Failed sign-ins: 5 per address from one IP, 20 per address overall, in 15 minutes. */
+export const LOGIN_WINDOW_MS = 15 * 60_000;
+export const LOGIN_MAX_PER_IP = 5;
+export const LOGIN_MAX_TOTAL = 20;
+/** Demo accounts of the seed (demo-state.json); the site shows their buttons only where they exist. */
+export const DEMO_EMAILS = ['admin@seatiko.local', 'guest@seatiko.local', 'owner@seatiko.local', 'staff@seatiko.local'];
+
+/** Emails are stored and compared trimmed and lower-cased. */
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+const sha256 = (token: string) => createHash('sha256').update(token).digest('hex');
+const sameEmail = (a: string, b: string) => normalizeEmail(a) === normalizeEmail(b);
+/** Milliseconds of a timestamptz as the database returns it ("2026-12-03 10:00:00.123456+00"). */
+const dbMillis = (value: string | Date) => (value instanceof Date ? value.getTime() : Date.parse(formatDbTime(value)));
 export type ProfilePatch = {
   first_name?: string;
   last_name?: string;
@@ -36,6 +74,9 @@ const deletedEmail = (id: string) => `deleted-${id.slice(0, 12)}@deleted.invalid
 export const NO_SHOW_WARNING = 3;
 @Injectable()
 export class AccountsService {
+  private readonly logger = new Logger(AccountsService.name);
+  private demoCache?: { at: number; value: boolean };
+
   constructor(
     private readonly repo: AccountsRepository,
     private readonly tokens: TokenService,
@@ -43,7 +84,9 @@ export class AccountsService {
     private readonly notifications: NotificationsService,
     private readonly clock: Clock,
     private readonly google: GoogleIdTokenVerifier,
-    private readonly audit?: PlatformAuditService,
+    private readonly mailer: Mailer,
+    private readonly config: ConfigService<Env, true>,
+    private readonly audit: PlatformAuditService,
   ) {}
 
   private now() {
@@ -52,28 +95,34 @@ export class AccountsService {
 
   private async session(user: UserRecord, method = 'password') {
     // An admin's sign-in goes to the platform journal (BACKEND_TASKS №79).
-    if (user.role === 'admin') await this.audit?.record({ actorId: user.id, action: 'admin.login', target: { type: 'user', id: user.id }, after: { method } });
+    if (user.role === 'admin') await this.audit.record({ actorId: user.id, action: 'admin.login', target: { type: 'user', id: user.id }, after: { method } });
     return { token: await this.tokens.issue(user.id, user.email), user: presentUser(user) };
   }
 
   async register(input: RegisterInput) {
-    if (await this.repo.emailTaken(input.email)) throw conflict('email_taken');
+    const email = normalizeEmail(input.email);
     const role = input.role || 'guest';
     if (role !== 'guest' && role !== 'restaurant') throw badRequest('invalid_role');
-    const first = input.first_name ?? '';
-    const last = input.last_name ?? '';
+    const first = (input.first_name ?? '').trim();
+    const last = (input.last_name ?? '').trim();
+    if (first.length > NAME_MAX || last.length > NAME_MAX) throw badRequest('name_too_long');
+    // A venue owner signs contracts and gets moderation mail: a real name is required.
+    if (role === 'restaurant' && (!first || !last)) throw badRequest('name_required');
+    if (Buffer.byteLength(input.password, 'utf8') > PASSWORD_MAX_BYTES) throw badRequest('password_too_long');
+    if (await this.repo.emailTaken(email)) throw conflict('email_taken');
     const now = this.now();
     let user: UserRecord;
     try {
       user = await this.repo.insert({
         id: randomUUID(),
-        email: input.email,
+        email,
         passwordHash: await bcrypt.hash(input.password, BCRYPT_COST),
         firstName: first,
         lastName: last,
-        displayName: `${first} ${last}`.trim() || input.email,
+        displayName: `${first} ${last}`.trim() || email,
         locale: input.locale || 'ru',
         role,
+        ...(input.terms_accepted ? { termsAcceptedAt: now, termsVersion: input.terms_version ?? '' } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -82,18 +131,193 @@ export class AccountsService {
       if (pgCode(error) === '23505') throw conflict('email_taken');
       throw error;
     }
+    // An owner confirms the address before sending the venue for review (BACKEND_TASKS №16).
+    if (role === 'restaurant') await this.mailLink(user, 'email_verification');
     return this.session(user);
   }
 
-  async login(email: string, password: string) {
+  /**
+   * Password sign-in. Wrong passwords are counted per address: after 5 from one IP (or 20
+   * overall) in 15 minutes the answer is 429 too_many_attempts with Retry-After, even for the
+   * right password, until the oldest failure leaves the window.
+   */
+  async login(rawEmail: string, password: string, ip = '') {
+    const email = normalizeEmail(rawEmail);
+    const now = this.clock.now().getTime();
+    const since = new Date(now - LOGIN_WINDOW_MS).toISOString();
+    const failures = await this.repo.failures(email, ip, since);
+    const lockedFrom = failures.fromIp >= LOGIN_MAX_PER_IP ? failures.oldestFromIp : failures.total >= LOGIN_MAX_TOTAL ? failures.oldest : undefined;
+    if (lockedFrom) throw tooManyRequests('too_many_attempts', (dbMillis(lockedFrom) + LOGIN_WINDOW_MS - now) / 1000);
     const user = await this.repo.byEmail(email);
-    if (!user || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) throw unauthorized('invalid_credentials');
+    if (!user || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
+      await this.repo.addFailure(email, ip, new Date(now).toISOString(), new Date(now - 24 * 3600_000).toISOString());
+      throw unauthorized('invalid_credentials');
+    }
+    // Only after the right password, so the answer does not tell who is blocked.
+    if (user.blockedAt) throw forbidden('account_blocked');
+    if (failures.total) await this.repo.clearFailures(email);
     return this.session(user);
   }
 
   /** Sign-in options for the site and the app (which buttons to show). */
-  providers() {
-    return { google: { enabled: this.google.enabled, client_id: this.google.webClientId } };
+  async providers() {
+    return { google: { enabled: this.google.enabled, client_id: this.google.webClientId }, demo_login: await this.demoLogin() };
+  }
+
+  /**
+   * Whether the site shows the demo sign-in buttons: DEMO_LOGIN=true/false, or auto (default):
+   * outside production, when the seed's demo accounts exist in this database. Cached a minute.
+   */
+  private async demoLogin(): Promise<boolean> {
+    const setting = this.config.get('DEMO_LOGIN', { infer: true });
+    if (setting !== 'auto') return setting === 'true';
+    if (this.config.get('APP_ENV', { infer: true }) === 'production') return false;
+    const now = Date.now();
+    if (!this.demoCache || now - this.demoCache.at > 60_000) this.demoCache = { at: now, value: await this.repo.demoAccountsPresent(DEMO_EMAILS) };
+    return this.demoCache.value;
+  }
+
+  // ── One-time links: password reset (№13) and email verification (№16) ─────
+
+  /** Creates a link and emails it; false when one was sent less than a minute ago. */
+  private async mailLink(user: UserRecord, purpose: TokenPurpose): Promise<boolean> {
+    const now = this.clock.now();
+    const last = await this.repo.lastTokenAt(user.id, purpose);
+    if (last && now.getTime() - dbMillis(last) < RESEND_GAP_MS) return false;
+    const token = randomBytes(32).toString('base64url');
+    const ttl = purpose === 'password_reset' ? RESET_TTL_MS : VERIFY_TTL_MS;
+    await this.repo.createToken({
+      userId: user.id,
+      purpose,
+      tokenHash: sha256(token),
+      email: normalizeEmail(user.email),
+      expiresAt: new Date(now.getTime() + ttl).toISOString(),
+      createdAt: now.toISOString(),
+    });
+    const site = this.config.get('PUBLIC_SITE_URL', { infer: true });
+    const name = user.firstName || user.displayName;
+    const content =
+      purpose === 'password_reset'
+        ? passwordResetMail(user.locale, name, siteLink(site, '/reset-password', token))
+        : verificationMail(user.locale, name, siteLink(site, '/auth/verify-email', token));
+    const receipt = await this.mailer.send({ to: user.email, ...content, kind: purpose, userId: user.id, sensitive: true });
+    if (receipt.status === 'FAILED') this.logger.warn(`${purpose} mail to user ${user.id} was not delivered`);
+    return true;
+  }
+
+  /**
+   * "Forgot password": emails a reset link valid for an hour. Always answers ok, so the
+   * answer does not tell which addresses have an account.
+   */
+  async forgotPassword(rawEmail: string) {
+    const user = await this.repo.byEmail(normalizeEmail(rawEmail));
+    if (user && !user.deletedAt && !user.blockedAt) await this.mailLink(user, 'password_reset');
+    return { status: 'ok' };
+  }
+
+  /** The link's row when it can still be used; otherwise 400 token_invalid / token_used / token_expired. */
+  private async usableToken(token: string, purpose: TokenPurpose) {
+    const row = await this.repo.tokenByHash(sha256(token));
+    if (!row || row.purpose !== purpose) throw badRequest('token_invalid');
+    if (row.usedAt) throw badRequest('token_used');
+    if (dbMillis(row.expiresAt) <= this.clock.now().getTime()) throw badRequest('token_expired');
+    const user = await this.repo.byId(row.userId);
+    if (!user || user.deletedAt) throw badRequest('token_invalid');
+    return { row, user };
+  }
+
+  /**
+   * Sets a new password from a reset link and signs the person in. Every older session
+   * ends (tokens issued before now are refused), and the address counts as verified: the
+   * link reached it.
+   */
+  async resetPassword(token: string, newPassword: string) {
+    if (Buffer.byteLength(newPassword, 'utf8') > PASSWORD_MAX_BYTES) throw badRequest('password_too_long');
+    const { row, user } = await this.usableToken(token, 'password_reset');
+    if (user.blockedAt) throw forbidden('account_blocked');
+    const now = this.now();
+    const hash = await bcrypt.hash(newPassword, BCRYPT_COST);
+    const updated = await this.repo.transaction(async (tx) => {
+      if (!(await this.repo.useToken(tx, row.id, now))) throw badRequest('token_used');
+      return this.repo.updateIn(tx, user.id, {
+        passwordHash: hash,
+        sessionsRevokedAt: now,
+        ...(!user.emailVerifiedAt && sameEmail(row.email, user.email) ? { emailVerifiedAt: now } : {}),
+        updatedAt: now,
+      });
+    });
+    await this.repo.clearFailures(normalizeEmail(user.email));
+    return this.session(updated);
+  }
+
+  /** Emails a verification link (24 hours) to the signed-in user's address. */
+  async sendVerification(userId: string) {
+    const user = await this.repo.byId(userId);
+    if (!user || user.deletedAt) throw notFound('user_not_found');
+    if (user.emailVerifiedAt) return { status: 'already_verified', email: user.email };
+    if (!(await this.mailLink(user, 'email_verification'))) throw tooManyRequests('too_many_attempts', RESEND_GAP_MS / 1000);
+    return { status: 'sent', email: user.email };
+  }
+
+  /** Confirms the address from the emailed link; void once the account's email changed. */
+  async verifyEmail(token: string) {
+    const { row, user } = await this.usableToken(token, 'email_verification');
+    if (!sameEmail(row.email, user.email)) throw badRequest('token_invalid');
+    const now = this.now();
+    await this.repo.transaction(async (tx) => {
+      if (!(await this.repo.useToken(tx, row.id, now))) throw badRequest('token_used');
+      if (!user.emailVerifiedAt) await this.repo.updateIn(tx, user.id, { emailVerifiedAt: now, updatedAt: now });
+    });
+    return { status: 'verified', email: user.email };
+  }
+
+  /** Whether owners must confirm their email before sending a venue to review (№16). */
+  get emailVerificationRequired(): boolean {
+    const setting = this.config.get('REQUIRE_EMAIL_VERIFICATION', { infer: true });
+    if (setting !== undefined) return setting;
+    // In production without SMTP no link can reach the owner: do not lock them out.
+    return this.config.get('APP_ENV', { infer: true }) !== 'production' || this.mailer.transport !== 'outbox';
+  }
+
+  /** 403 email_not_verified when the owner still has to open the verification link (№16). */
+  async assertEmailVerified(userId: string): Promise<void> {
+    if (!this.emailVerificationRequired) return;
+    const user = await this.repo.byId(userId);
+    if (!user?.emailVerifiedAt) throw forbidden('email_not_verified');
+  }
+
+  // ── Admin console: platform role and block (№74) ───────────────────────────
+
+  /**
+   * Changes a person's platform role and/or blocks them. Never removes the last active
+   * admin, never acts on the admin's own account, and records each change in the platform
+   * journal in the same transaction.
+   */
+  async adminUpdatePerson(actorId: string, targetId: string, patch: AdminPersonPatch) {
+    if (patch.role !== undefined && !(PLATFORM_ROLES as readonly string[]).includes(patch.role)) throw badRequest('invalid_role');
+    const now = this.now();
+    const updated = await this.repo.transaction(async (tx) => {
+      const { target, otherAdmins } = await this.repo.lockAdmins(tx, targetId);
+      if (!target) throw notFound('user_not_found');
+      if (target.deletedAt) throw conflict('user_deleted');
+      const roleChange = patch.role !== undefined && patch.role !== target.role ? patch.role : undefined;
+      const blockChange = patch.blocked !== undefined && patch.blocked !== Boolean(target.blockedAt) ? patch.blocked : undefined;
+      if (roleChange === undefined && blockChange === undefined) return target;
+      if (target.id === actorId) throw conflict('cannot_change_self');
+      const losesAdmin = target.role === 'admin' && !target.blockedAt && (roleChange !== undefined || blockChange === true);
+      if (losesAdmin && otherAdmins === 0) throw conflict('last_admin');
+      const row = await this.repo.updateIn(tx, target.id, {
+        ...(roleChange !== undefined ? { role: roleChange } : {}),
+        ...(blockChange !== undefined ? { blockedAt: blockChange ? now : null } : {}),
+        updatedAt: now,
+      });
+      const base = { actorId, target: { type: 'user', id: target.id }, note: patch.note ?? '' };
+      if (roleChange !== undefined) await this.audit.record({ ...base, action: 'user.role_changed', before: { role: target.role }, after: { role: roleChange } }, tx);
+      if (blockChange !== undefined)
+        await this.audit.record({ ...base, action: blockChange ? 'user.blocked' : 'user.unblocked', before: { blocked: !blockChange }, after: { blocked: blockChange } }, tx);
+      return row;
+    });
+    return { person: presentAdminPerson(updated) };
   }
 
   /**
@@ -114,19 +338,22 @@ export class AccountsService {
     const created = await this.repo.createWithIdentity(
       {
         id: randomUUID(),
-        email: google.email,
+        email: normalizeEmail(google.email),
         passwordHash: '',
         firstName: google.givenName,
         lastName: google.familyName,
         displayName: `${google.givenName} ${google.familyName}`.trim() || google.email,
         locale: ['ru', 'en', 'ro'].includes(input.locale ?? '') ? input.locale! : 'ru',
         role,
+        // Only addresses Google verified get this far.
+        emailVerifiedAt: now,
+        ...(input.terms_accepted ? { termsAcceptedAt: now, termsVersion: input.terms_version ?? '' } : {}),
         createdAt: now,
         updatedAt: now,
       },
       { provider: 'google', subject: google.subject, email: google.email },
     );
-    if (created) return { ...(await this.session(created)), created: true };
+    if (created) return { ...(await this.session(created, 'google')), created: true };
     // The address is taken: a concurrent first sign-in with this Google account may have
     // just created the user, and then it is this one.
     const raced = await this.repo.byIdentity('google', google.subject);
@@ -136,6 +363,7 @@ export class AccountsService {
 
   private async googleSession(user: UserRecord) {
     if (user.deletedAt) throw unauthorized('invalid_credentials');
+    if (user.blockedAt) throw forbidden('account_blocked');
     return { ...(await this.session(user, 'google')), created: false };
   }
 
@@ -165,10 +393,17 @@ export class AccountsService {
     throw conflict('password_required_first');
   }
 
-  /** For the auth guard: role and whether the account was erased. */
+  /** For the auth guard: role, whether the account was erased or blocked, and when sessions were revoked. */
   async status(userId: string) {
     const user = await this.repo.byId(userId);
-    return user && { role: user.role, deleted: Boolean(user.deletedAt) };
+    return (
+      user && {
+        role: user.role,
+        deleted: Boolean(user.deletedAt),
+        blocked: Boolean(user.blockedAt),
+        ...(user.sessionsRevokedAt ? { sessionsRevokedAt: dbMillis(user.sessionsRevokedAt) } : {}),
+      }
+    );
   }
 
   async user(userId: string): Promise<UserRecord> {
@@ -202,11 +437,15 @@ export class AccountsService {
   }
 
   async updateEmail(userId: string, raw: string) {
-    const email = raw.trim().toLowerCase();
-    if (!EMAIL.test(email)) throw badRequest('invalid_email');
+    const email = normalizeEmail(raw);
+    if (!EMAIL.test(email) || email.length > 254) throw badRequest('invalid_email');
     if (await this.repo.emailTaken(email, userId)) throw conflict('email_taken');
-    const user = await this.repo.update(userId, { email, updatedAt: this.now() });
+    const before = await this.user(userId);
+    const changed = !sameEmail(before.email, email);
+    // A new address is not verified until its own link is opened.
+    const user = await this.repo.update(userId, { email, ...(changed ? { emailVerifiedAt: null } : {}), updatedAt: this.now() });
     if (!user) throw notFound('user_not_found');
+    if (changed && user.role === 'restaurant') await this.mailLink(user, 'email_verification');
     return presentUser(user);
   }
 
@@ -214,6 +453,7 @@ export class AccountsService {
   async updatePassword(userId: string, oldPassword: string | undefined, newPassword: string) {
     const user = await this.user(userId);
     if (newPassword.length < 6) throw badRequest('password_too_short');
+    if (Buffer.byteLength(newPassword, 'utf8') > PASSWORD_MAX_BYTES) throw badRequest('password_too_long');
     if (user.passwordHash && !(oldPassword && (await bcrypt.compare(oldPassword, user.passwordHash)))) throw badRequest('invalid_old_password');
     await this.repo.update(userId, { passwordHash: await bcrypt.hash(newPassword, BCRYPT_COST), updatedAt: this.now() });
     return { status: 'ok' };

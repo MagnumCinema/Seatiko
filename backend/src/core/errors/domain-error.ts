@@ -10,6 +10,8 @@ export class DomainError extends Error {
     readonly status: HttpStatus,
     /** Extra fields merged into the body, e.g. a human message. */
     readonly extra?: Record<string, unknown>,
+    /** Response headers, e.g. Retry-After. */
+    readonly headers?: Record<string, string>,
   ) {
     super(code);
     this.name = 'DomainError';
@@ -22,6 +24,11 @@ export const forbidden = (code = 'forbidden') => new DomainError(code, HttpStatu
 export const notFound = (code = 'not_found') => new DomainError(code, HttpStatus.NOT_FOUND);
 export const conflict = (code = 'conflict', extra?: Record<string, unknown>) => new DomainError(code, HttpStatus.CONFLICT, extra);
 export const unavailable = (code: string) => new DomainError(code, HttpStatus.SERVICE_UNAVAILABLE);
+/** 429 with how long to wait: Retry-After header and `retry_after` (seconds) in the body. */
+export const tooManyRequests = (code: string, retryAfterSeconds: number) => {
+  const seconds = Math.max(1, Math.ceil(retryAfterSeconds));
+  return new DomainError(code, HttpStatus.TOO_MANY_REQUESTS, { retry_after: seconds }, { 'Retry-After': String(seconds) });
+};
 
 /** SQLSTATE of a Postgres error, also when Drizzle wraps it (error.cause). */
 export function pgCode(error: unknown): string | undefined {

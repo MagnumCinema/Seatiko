@@ -36,6 +36,15 @@ export const users = pgTable(
     adultVerification: jsonb().$type<AdultVerification>(),
     /** GDPR deletion: the row stays as an anonymous stub. */
     deletedAt: ts('deleted_at'),
+    /** When the person proved they read mail at `email` (link, Google, reset); null = not verified. */
+    emailVerifiedAt: ts('email_verified_at'),
+    /** When the person accepted the terms of service and privacy policy, and which version. */
+    termsAcceptedAt: ts('terms_accepted_at'),
+    termsVersion: text().notNull().default(''),
+    /** Blocked by an admin: cannot sign in, existing tokens stop working. */
+    blockedAt: ts('blocked_at'),
+    /** Tokens issued before this moment are refused (set by a password reset). */
+    sessionsRevokedAt: ts('sessions_revoked_at'),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
@@ -66,6 +75,45 @@ export const userIdentities = pgTable(
     // At most one account per provider for each user.
     unique('user_identities_user_provider_key').on(t.userId, t.provider),
   ],
+);
+
+/**
+ * One-time links sent by email: password reset (1 hour) and email verification (24 hours).
+ * Only the SHA-256 of the token is stored; the token itself exists only in the email.
+ */
+export const authTokens = pgTable(
+  'auth_tokens',
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** password_reset | email_verification */
+    purpose: text().notNull(),
+    tokenHash: text().notNull().unique(),
+    /** The address the link was sent to: a verification is void once the email changes. */
+    email: text().notNull(),
+    expiresAt: ts('expires_at').notNull(),
+    usedAt: ts('used_at'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [index().on(t.userId, t.purpose)],
+);
+
+/**
+ * Failed sign-ins, to slow down password guessing (429 too_many_attempts). Rows of an
+ * address are removed on a successful sign-in; old rows are pruned as new ones arrive.
+ */
+export const loginFailures = pgTable(
+  'login_failures',
+  {
+    id: text().primaryKey(),
+    /** Lower-cased address that was tried (whether or not an account has it). */
+    email: text().notNull(),
+    ip: text().notNull().default(''),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [index().on(t.email, t.createdAt), index().on(t.createdAt)],
 );
 
 /** Append-only audit of 18+ grants and revokes. */

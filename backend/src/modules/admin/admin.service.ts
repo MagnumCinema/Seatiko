@@ -11,6 +11,7 @@ import { PlatformAuditService } from '../platform-audit/platform-audit.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
 import { VenueActivityService } from '../venue-activity/venue-activity.js';
+import { presentAdminPerson } from '../accounts/accounts.presenter.js';
 import { AdminReportsRepository } from './admin-reports.repository.js';
 import type { AuditFilter, CompanyFilter, OrderFilter, PeopleFilter, ReservationFilter } from './admin-reports.repository.js';
 import type { ListQuery } from './domain/list-query.js';
@@ -97,21 +98,7 @@ export class AdminService {
 
   async people(q: ListQuery, f: PeopleFilter) {
     const { rows, total } = await this.reports.people(q, f);
-    return {
-      rows: rows.map((u) => ({
-        id: u.id,
-        email: u.email,
-        ...(u.phone ? { phone: u.phone } : {}),
-        first_name: u.firstName,
-        last_name: u.lastName,
-        display_name: u.displayName,
-        role: u.role,
-        locale: u.locale,
-        created_at: formatDbTime(u.createdAt),
-        crm_object: 'People',
-      })),
-      total,
-    };
+    return { rows: rows.map(presentAdminPerson), total };
   }
 
   async companies(q: ListQuery, f: CompanyFilter) {

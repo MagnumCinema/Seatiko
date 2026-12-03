@@ -744,7 +744,10 @@ paths:
       summary: Register
       tags:
         - Accounts
-      description: Registers a guest or restaurant owner and returns a Bearer token.
+      description: Registers a guest or restaurant owner and returns a Bearer token. The email is stored trimmed and
+        lower-cased. A restaurant owner needs first_name and last_name and gets an email verification link (see
+        /auth/verify-email). Errors email_taken (409), name_required, name_too_long, password_too_long, invalid_role
+        (400).
       requestBody:
         required: true
         content:
@@ -771,7 +774,10 @@ paths:
       summary: Login
       tags:
         - Accounts
-      description: Returns a Bearer token. Use Authorize to set the token for authenticated requests.
+      description: Returns a Bearer token. Use Authorize to set the token for authenticated requests. Errors
+        invalid_credentials (401), account_blocked (403, only after the right password), too_many_attempts (429, after 5
+        wrong passwords for an address from one IP or 20 overall in 15 minutes; Retry-After header and retry_after
+        seconds in the body).
       requestBody:
         required: true
         content:
@@ -816,6 +822,149 @@ paths:
                         type: boolean
                       client_id:
                         type: string
+                  demo_login:
+                    type: boolean
+                    description: Show the demo sign-in buttons. DEMO_LOGIN=true/false, or auto - outside production,
+                      when the seed's demo accounts exist in this database.
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/auth/forgot-password:
+    post:
+      operationId: ForgotPassword
+      summary: Forgot Password
+      tags:
+        - Accounts
+      description: Emails a password reset link (valid 1 hour, one email per minute per account) when the address has an
+        active account. Always answers ok, so it does not reveal which addresses have accounts. 10 requests per 15
+        minutes per client address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - ok
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/auth/reset-password:
+    post:
+      operationId: ResetPassword
+      summary: Reset Password
+      tags:
+        - Accounts
+      description: Sets a new password with the token from the reset link and signs in (answers like /auth/login).
+        Tokens issued before the reset stop working (401 session_revoked); the email counts as verified. Errors
+        token_invalid, token_used, token_expired, password_too_long (400), account_blocked (403).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - token
+                - new_password
+              properties:
+                token:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 6
+                  format: password
+                  description: At most 72 bytes (bcrypt).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  token:
+                    type: string
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/auth/send-verification:
+    post:
+      operationId: SendEmailVerification
+      summary: Send Email Verification
+      tags:
+        - Accounts
+      description: Emails the signed-in user a link that confirms their address (valid 24 hours). status is sent or
+        already_verified. 429 too_many_attempts (retry_after) when a link was sent less than a minute ago.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - sent
+                      - already_verified
+                  email:
+                    type: string
+                    format: email
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/auth/verify-email:
+    post:
+      operationId: VerifyEmail
+      summary: Verify Email
+      tags:
+        - Accounts
+      description: Confirms the address with the token from the emailed link; works without signing in. The link is
+        void once the account's email changed. Errors token_invalid, token_used, token_expired (400).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - token
+              properties:
+                token:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - verified
+                  email:
+                    type: string
+                    format: email
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/auth/google:
@@ -852,6 +1001,11 @@ paths:
                     - restaurant
                   description: Only used when the account is created.
                 locale:
+                  type: string
+                terms_accepted:
+                  type: boolean
+                  description: Recorded as terms_accepted_at when the account is created.
+                terms_version:
                   type: string
       responses:
         '200':
@@ -5580,6 +5734,56 @@ paths:
                     description: Pass as `cursor` for the next page; null on the last one (or without `limit`).
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/admin/people/{id}:
+    patch:
+      operationId: AdminUpdatePerson
+      summary: Admin Update Person
+      tags:
+        - Administration
+      description: Changes a person's platform role and/or blocks sign-in (role admin). A blocked account cannot sign in
+        (403 account_blocked) and its tokens stop working (401 account_blocked). Each change is written to the platform
+        journal. Errors invalid_role, nothing_to_change (400), user_not_found (404), cannot_change_self (409, never the
+        admin's own account), last_admin (409, the last active admin keeps the role), user_deleted (409).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum:
+                    - guest
+                    - restaurant
+                    - staff
+                    - admin
+                blocked:
+                  type: boolean
+                note:
+                  type: string
+                  maxLength: 500
+                  description: Why, for the platform journal.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  person:
+                    $ref: '#/components/schemas/AdminPerson'
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/admin/outbox:
     get:
       operationId: AdminListOutbox
@@ -6902,6 +7106,16 @@ components:
           type: string
         locale:
           type: string
+        email_verified:
+          type: boolean
+        blocked:
+          type: boolean
+        blocked_at:
+          type: string
+          format: date-time
+        deleted_at:
+          type: string
+          format: date-time
         created_at:
           type: string
           format: date-time
@@ -8036,6 +8250,14 @@ components:
           type: boolean
           description: false for an account created with Google until it sets a password (PATCH /me/password without
             old_password).
+        email_verified:
+          type: boolean
+          description: The person proved they read mail at email (verification link, Google or a password reset). A new
+            email (PATCH /me/email) is not verified. Owners need it to submit a venue (403 email_not_verified).
+        terms_accepted_at:
+          type: string
+          format: date-time
+          description: When the terms of service and privacy policy were accepted (terms_accepted at sign-up).
         adult_preorder_allowed:
           type: boolean
           description: Read-only. Granted by venue staff after an in-person ID check (APP_LOGIC 8.4).
@@ -8723,10 +8945,15 @@ components:
           type: string
           minLength: 6
           format: password
+          description: At most 72 bytes (bcrypt reads no further); longer is 400 password_too_long.
         first_name:
           type: string
+          maxLength: 60
+          description: Trimmed; required for role restaurant.
         last_name:
           type: string
+          maxLength: 60
+          description: Trimmed; required for role restaurant.
         locale:
           type: string
         role:
@@ -8735,6 +8962,13 @@ components:
             - guest
             - restaurant
           default: guest
+        terms_accepted:
+          type: boolean
+          description: The person accepted the terms of service and privacy policy (stored as terms_accepted_at).
+        terms_version:
+          type: string
+          maxLength: 32
+          description: Version (date) of the accepted documents.
     removePhotoReq:
       type: object
       required:
