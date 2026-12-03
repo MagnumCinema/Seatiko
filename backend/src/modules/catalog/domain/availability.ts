@@ -47,6 +47,8 @@ export type AvailabilityQuery = {
 };
 
 export type Slot = { starts_at: string; table_id: string; table_number: number };
+/** Why a venue that fits (or does not) has no bookable slots for the query. */
+export type UnavailableReason = 'closed' | 'fully_booked' | 'party_too_small' | 'too_many_guests' | 'no_tables' | 'outside_horizon';
 export type VenueAvailability = {
   venue_id: string;
   duration_min: number;
@@ -56,6 +58,10 @@ export type VenueAvailability = {
   later_today?: Slot[];
   /** The party is larger than the venue books online: suggest a banquet request (event-inquiries). */
   too_many_guests?: true;
+  /** Set when slots are empty: closed vs fully booked vs party size (book/discover reviews). */
+  unavailable_reason?: UnavailableReason;
+  /** This venue's opening window on the queried day (minutes from midnight); null = closed. */
+  day_hours?: { open_min: number; close_min: number } | null;
 };
 
 /** When a seated or cleaning table should be free again. */
@@ -123,20 +129,29 @@ function freeStarts(v: AvailabilityVenue, candidates: AvailabilityTable[], block
 /** One venue's free starts around the wanted time and the smallest fitting table for each. */
 export function venueAvailability(v: AvailabilityVenue, tables: AvailabilityTable[], blocks: Block[], q: AvailabilityQuery): { result: VenueAvailability; starts: Date[] } {
   const durationMin = venueBookingDuration(v, q.durationMin);
-  const result: VenueAvailability = { venue_id: v.id, duration_min: durationMin, fits: false, exact: false, slots: [] };
+  const local = venueLocalParts(q.day);
+  const hours = hoursOnDate(v, local);
+  const dayHours = hours ? { open_min: hours.openMin, close_min: hours.closeMin } : null;
+  const result: VenueAvailability = { venue_id: v.id, duration_min: durationMin, fits: false, exact: false, slots: [], day_hours: dayHours };
   const limits = partyLimits({ ...v, totalSeats: v.totalSeats ?? tables.reduce((s, t) => s + t.seats, 0) });
-  if (q.guests > limits.max) return { result: { ...result, too_many_guests: true }, starts: [] };
-  if (q.guests < limits.min) return { result, starts: [] };
+  if (q.guests > limits.max) return { result: { ...result, too_many_guests: true, unavailable_reason: 'too_many_guests' }, starts: [] };
+  if (q.guests < limits.min) return { result: { ...result, unavailable_reason: 'party_too_small' }, starts: [] };
   const candidates = tables
     .filter((t) => t.seats >= q.guests)
     .sort((a, b) => a.seats - b.seats || a.number - b.number);
-  if (!candidates.length) return { result, starts: [] };
+  if (!candidates.length) return { result: { ...result, unavailable_reason: 'no_tables' }, starts: [] };
   result.fits = true;
+
+  if (!hours || !withinBookingDays(q.day, q.now, horizonDays(v))) {
+    result.unavailable_reason = hours ? 'outside_horizon' : 'closed';
+    return { result, starts: [] };
+  }
 
   const free = freeStarts(v, candidates, blocks, q, durationMin);
   if (!q.target) {
     const first = free.slice(0, q.limit);
     result.slots = first.map((f) => f.slot);
+    if (!first.length) result.unavailable_reason = 'fully_booked';
     return { result, starts: first.map((f) => f.at) };
   }
   const target = q.target.getTime();
@@ -148,7 +163,10 @@ export function venueAvailability(v: AvailabilityVenue, tables: AvailabilityTabl
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   result.slots = near.map((f) => f.slot);
   result.exact = near.some((f) => f.at.getTime() === target);
-  if (!near.length) result.later_today = free.slice(0, q.limit).map((f) => f.slot);
+  if (!near.length) {
+    result.later_today = free.slice(0, q.limit).map((f) => f.slot);
+    result.unavailable_reason = free.length ? 'fully_booked' : 'fully_booked';
+  }
   return { result, starts: near.map((f) => f.at) };
 }
 

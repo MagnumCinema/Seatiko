@@ -53,6 +53,7 @@ export class OpenPlacesRepository {
           openingHours: p.openingHours,
           phone: p.phone,
           website: p.website,
+          features: p.features ?? [],
           osmId: p.osmId,
           overtureId: p.overtureId,
           sources: p.sources,
@@ -67,7 +68,7 @@ export class OpenPlacesRepository {
           .onConflictDoUpdate({
             target: openPlaces.id,
             set: Object.fromEntries(
-              ['name', 'lat', 'lng', 'address', 'category', 'cuisine', 'opening_hours', 'phone', 'website', 'osm_id', 'overture_id', 'sources', 'confidence', 'venue_id', 'seen_at', 'updated_at'].map((c) => [
+              ['name', 'lat', 'lng', 'address', 'category', 'cuisine', 'opening_hours', 'phone', 'website', 'features', 'osm_id', 'overture_id', 'sources', 'confidence', 'venue_id', 'seen_at', 'updated_at'].map((c) => [
                 c.replace(/_(\w)/g, (_, x: string) => x.toUpperCase()),
                 sql.raw(`excluded.${c}`),
               ]),

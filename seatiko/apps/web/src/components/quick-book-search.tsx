@@ -35,16 +35,26 @@ const CITY_ID = "city-balti";
 const DAYS_AHEAD = 7;
 const MAX_GUESTS = 20;
 const DURATIONS = [60, 90, 120, 180];
-const TIME_OPTIONS = Array.from({ length: 27 }, (_, i) => {
+/** Fallback when the API has not yet returned the city's day_window. */
+const DEFAULT_TIME_OPTIONS = Array.from({ length: 27 }, (_, i) => {
   const min = 10 * 60 + i * 30;
   return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 });
+function timeOptionsFromWindow(openMin: number, closeMin: number): string[] {
+  const start = Math.ceil(openMin / 30) * 30;
+  const end = Math.floor(Math.min(closeMin, 24 * 60) / 30) * 30;
+  const out: string[] = [];
+  for (let min = start; min <= end; min += 30) {
+    out.push(`${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`);
+  }
+  return out.length ? out : DEFAULT_TIME_OPTIONS;
+}
 const REFRESH_MS = 60_000;
 
 type Query = { guests: number; day: number; time: string; duration: number; text: string };
 type PopupState = { venue: Venue; tables: Table[]; time: string | null; durationMin: number; nonce: number };
 
-function readQuery(p: Pick<URLSearchParams, "get">): Query {
+function readQuery(p: Pick<URLSearchParams, "get">, times: string[] = DEFAULT_TIME_OPTIONS): Query {
   const fallback: Query = { guests: 2, day: 0, time: "asap", duration: 90, text: "" };
   const guests = Number(p.get("guests"));
   const day = Number(p.get("day"));
@@ -53,7 +63,7 @@ function readQuery(p: Pick<URLSearchParams, "get">): Query {
   return {
     guests: Number.isInteger(guests) && guests >= 1 && guests <= MAX_GUESTS ? guests : fallback.guests,
     day: Number.isInteger(day) && day >= 0 && day < DAYS_AHEAD ? day : fallback.day,
-    time: TIME_OPTIONS.includes(time) ? time : fallback.time,
+    time: times.includes(time) || time === "asap" ? (time || fallback.time) : fallback.time,
     duration: DURATIONS.includes(duration) ? duration : fallback.duration,
     text: (p.get("q") ?? "").slice(0, 80),
   };
@@ -85,6 +95,7 @@ export function QuickBookSearch() {
   /** Search the current `found` answers, and the search whose request failed. */
   const [foundKey, setFoundKey] = useState<string | null>(null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [dayWindow, setDayWindow] = useState<{ open_min: number; close_min: number } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [popup, setPopup] = useState<PopupState | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -120,7 +131,11 @@ export function QuickBookSearch() {
     writeQuery(next);
   }
 
-  const timeOptions = useMemo(() => upcomingTimes(TIME_OPTIONS, query.day, now), [query.day, now]);
+  const dayTimes = useMemo(
+    () => (dayWindow ? timeOptionsFromWindow(dayWindow.open_min, dayWindow.close_min) : DEFAULT_TIME_OPTIONS),
+    [dayWindow],
+  );
+  const timeOptions = useMemo(() => upcomingTimes(dayTimes, query.day, now), [dayTimes, query.day, now]);
   const time = effectiveTime(query.time, timeOptions);
   const searchDay = useMemo(() => addLocalDays(startOfLocalDay(now), query.day), [now, query.day]);
   const target = useMemo(() => {
@@ -141,8 +156,9 @@ export function QuickBookSearch() {
       { cityId: CITY_ID, at, date, guests: query.guests, durationMin: query.duration },
       controller.signal,
     )
-      .then((list) => {
-        setFound(list);
+      .then((res) => {
+        setFound(res.venues ?? []);
+        if (res.day_window) setDayWindow(res.day_window);
         setFoundKey(searchKey);
         setFailedKey(null);
       })
@@ -162,7 +178,34 @@ export function QuickBookSearch() {
   const results = useMemo(() => {
     const byId = new Map((venues ?? []).map((venue) => [venue.id, venue]));
     return found.flatMap((api, index) => {
-      const venue = byId.get(api.venue_id);
+      const fromList = byId.get(api.venue_id);
+      // Prefer the list, else the card fields embedded in /availability.
+      const venue =
+        fromList ??
+        (api.name
+          ? ({
+              id: api.venue_id,
+              city_id: "city-balti",
+              name: api.name,
+              description: { ru: "", en: "", ro: "" },
+              cuisine: api.cuisine ?? [],
+              rating: api.rating ?? 0,
+              review_count: 0,
+              price_level: api.price_level ?? 0,
+              address: api.address ?? { ru: "", en: "", ro: "" },
+              lat: 0,
+              lng: 0,
+              average_check: api.average_check ?? 0,
+              open_now: api.open_now ?? false,
+              free_tables: api.free_tables ?? 0,
+              table_count: 0,
+              bookable: api.bookable ?? true,
+              booking_disabled_reason: undefined,
+              image_url: api.image_url ?? "",
+              photo_urls: api.photo_urls ?? [],
+              hours_text: api.hours_text,
+            } as Venue)
+          : null);
       if (!venue) return [];
       return [{ venue, ...fromApiAvailability(api, target), rank: index }];
     });

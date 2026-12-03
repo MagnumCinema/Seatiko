@@ -9,8 +9,16 @@ describe('fromOsm', () => {
     expect(place).toEqual({
       source: 'osm', sourceId: 'n42', name: { ru: 'Поляна', ro: 'Poiana', en: 'Poiana' }, lat: 47.76, lng: 27.93,
       address: { ru: 'Strada Independenței 39, Bălți', ro: 'Strada Independenței 39, Bălți', en: 'Strada Independenței 39, Bălți' },
-      category: 'cafe', cuisine: ['coffee_shop', 'regional'], openingHours: 'Mo-Su 09:00-22:00', phone: '+373 231 2 34 56', website: '', confidence: 1,
+      category: 'cafe', cuisine: ['coffee_shop', 'regional'], openingHours: 'Mo-Su 09:00-22:00', phone: '+373 231 2 34 56', website: '', features: [], confidence: 1,
     });
+  });
+
+  it('maps outdoor_seating to terrace feature', () => {
+    const place = fromOsm({
+      type: 'node', id: 9, lat: 47.76, lon: 27.93,
+      tags: { amenity: 'restaurant', name: 'Terasa', outdoor_seating: 'yes' },
+    });
+    expect(place?.features).toEqual(['terrace']);
   });
 
   it('uses the way centre and skips unnamed, unknown or closed places', () => {

@@ -15,6 +15,10 @@ export type MapPlacesQuery = {
   lang?: string;
   include_google?: string;
   bookable_only?: string;
+  /** BACKEND_TASKS №71: only places open right now. */
+  open_now?: string;
+  /** Comma-separated amenity flags (terrace, parking, wifi…). */
+  features?: string;
   q?: string;
   lat?: string;
   lng?: string;
@@ -27,7 +31,23 @@ export const OPEN_DATA_ATTRIBUTION = '© OpenStreetMap contributors · Overture 
 const omitEmpty = <T extends Record<string, unknown>>(o: T) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0)));
 
+function coverOf(v: VenueRecord): string | undefined {
+  return v.photoUrls[0] || v.imageUrl || undefined;
+}
+
+/** ≈160 px wide Unsplash/CDN hint when the cover URL supports width params; else the cover itself. */
+function thumbOf(cover: string | undefined): string | undefined {
+  if (!cover) return undefined;
+  if (/[?&]w=\d+/.test(cover)) return cover.replace(/([?&]w=)\d+/, '$1160');
+  if (cover.includes('images.unsplash.com')) {
+    const join = cover.includes('?') ? '&' : '?';
+    return `${cover}${join}w=160&q=60`;
+  }
+  return cover;
+}
+
 function venuePlace(v: VenueRecord, bookable: boolean) {
+  const cover = coverOf(v);
   return {
     id: v.id,
     name: v.name,
@@ -40,7 +60,17 @@ function venuePlace(v: VenueRecord, bookable: boolean) {
     venue_id: v.id,
     free_tables: v.freeTables,
     open_now: v.openNow,
-    ...omitEmpty({ cuisine: v.cuisine, price_level: v.priceLevel || undefined, average_check: v.averageCheck || undefined, website: v.website, hours_text: v.hoursText }),
+    ...omitEmpty({
+      cuisine: v.cuisine,
+      price_level: v.priceLevel || undefined,
+      average_check: v.averageCheck || undefined,
+      website: v.website,
+      hours_text: v.hoursText,
+      venue_type: v.venueType || undefined,
+      cover_url: cover,
+      thumbnail_url: thumbOf(cover),
+      features: v.features?.length ? v.features : undefined,
+    }),
   };
 }
 
@@ -54,7 +84,15 @@ function openPlace(p: OpenPlaceRecord) {
     in_database: false,
     bookable: false,
     free_tables: 0,
-    ...omitEmpty({ cuisine: p.cuisine, website: p.website, phone: p.phone, opening_hours: p.openingHours }),
+    open_now: undefined,
+    ...omitEmpty({
+      cuisine: p.cuisine,
+      website: p.website,
+      phone: p.phone,
+      opening_hours: p.openingHours,
+      features: p.features?.length ? p.features : undefined,
+      venue_type: p.category || undefined,
+    }),
     category: p.category,
     sources: p.sources,
   };
@@ -95,6 +133,12 @@ export class MapService {
     if (includeOthers === undefined) throw badRequest('invalid_include_google');
     const bookableOnly = parseBool(query.bookable_only, false);
     if (bookableOnly === undefined) throw badRequest('invalid_bookable_only');
+    const openNowOnly = parseBool(query.open_now, false);
+    if (openNowOnly === undefined) throw badRequest('invalid_open_now');
+    const featureNeed = (query.features ?? '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
     const q = (query.q ?? '').trim();
     if (Array.from(q).length > 100) throw badRequest('invalid_map_query');
     const terms = searchTerms(q);
@@ -102,13 +146,23 @@ export class MapService {
     const [venues, bookable] = await Promise.all([this.catalog.venueRecords(venueCity), this.catalog.bookableVenueIds()]);
     const partners = venues
       .filter((v) => contains(bounds, v.lat, v.lng) && (!bookableOnly || bookable.has(v.id)))
+      .filter((v) => !openNowOnly || v.openNow)
+      .filter((v) => !featureNeed.length || featureNeed.every((f) => (v.features ?? []).includes(f)))
       .filter((v) => !terms.length || matchesSearch(v, terms))
       .map((v) => venuePlace(v, bookable.has(v.id)));
 
-    const others = includeOthers && !bookableOnly ? (await this.openPlaces.listInBounds(bounds)).filter((p) => !terms.length || matchesSearch(p, terms)).map(openPlace) : [];
+    const others =
+      includeOthers && !bookableOnly
+        ? (await this.openPlaces.listInBounds(bounds))
+            .filter((p) => !featureNeed.length || featureNeed.every((f) => (p.features ?? []).includes(f)))
+            // Open-data places have no live open_now; hide them when the chip asks for open now.
+            .filter((p) => !openNowOnly)
+            .filter((p) => !terms.length || matchesSearch(p, terms))
+            .map(openPlace)
+        : [];
 
     const places = [...partners, ...others];
-    // "Найдено: N" for /discover: counts with the same hard filters as the web.
+    // "Найдено: N" for /discover: counts with the same hard filters as the web (incl. type/occasion).
     const prefs = parsePrefs(query);
     let filters: ReturnType<typeof countFilters> | undefined;
     if (!prefsEmpty(prefs)) {
@@ -142,14 +196,48 @@ export class MapService {
   async venuePlaces(id: string) {
     const v = await this.catalog.getVenueRecord(id);
     const photos = v.photoUrls.length ? v.photoUrls : v.imageUrl ? [v.imageUrl] : [];
+    // Google-imported reviews: keep source, add lang + ISO date when relative_time was the only clock.
+    const reviews = (v.reviews ?? []).map((r) => {
+      const lang = guessReviewLang(r.text);
+      return omitEmpty({
+        author: r.author,
+        rating: r.rating,
+        text: r.text,
+        source: r.source || 'google',
+        lang,
+        published_at: isoFromRelative(r.relative_time),
+        profile_url: r.profile_url,
+      });
+    });
     return {
       source: 'local',
       google_place_id: v.googlePlaceId,
       rating: v.rating,
       review_count: v.reviewCount,
       photo_urls: photos,
-      reviews: v.reviews,
+      reviews,
       live_google: false,
     };
   }
+}
+
+function guessReviewLang(text: string): 'ru' | 'en' | 'ro' {
+  if (/[а-яё]/i.test(text)) return 'ru';
+  if (/[ăâîșțşţ]/i.test(text)) return 'ro';
+  return 'en';
+}
+
+/** Best-effort ISO date from Google's Russian relative string; undefined when unknown. */
+function isoFromRelative(relative?: string): string | undefined {
+  if (!relative) return undefined;
+  const now = Date.now();
+  const m = /(\d+)\s*(день|дня|дней|day|days|zi|zile|недел|week|săpt|sapt|месяц|month|lun)/i.exec(relative);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  const day = 86_400_000;
+  let ms = n * day;
+  if (/недел|week|săpt|sapt/.test(unit)) ms = n * 7 * day;
+  else if (/месяц|month|lun/.test(unit)) ms = n * 30 * day;
+  return new Date(now - ms).toISOString();
 }

@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { BrandMark, BrandWordmark } from "@/components/brand-logo";
 import { useLocale } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
 import { ScrollerFade } from "@/components/ui/scroller-fade";
+import { fetchPublicStatus, type PublicStatus } from "@/lib/api";
 import { getSiteCopy } from "@/lib/site-copy";
 import { LEGAL_DOCS, type LegalDocId } from "@/lib/legal-content";
 
@@ -44,6 +45,22 @@ export function SiteFooter() {
   const supportLink = getSiteCopy(locale).support.link;
   const pathname = usePathname();
   const [activeDocId, setActiveDocId] = useState<LegalDocId | null>(null);
+  const [status, setStatus] = useState<PublicStatus | null | "error">(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetchPublicStatus()
+      .then((s) => { if (alive) setStatus(s); })
+      .catch(() => { if (alive) setStatus("error"); });
+    return () => { alive = false; };
+  }, []);
+
+  const statusTone = status === "error" || status === null ? "unknown" : status.status;
+  const statusLabel =
+    statusTone === "ok" ? copy.systemStatus
+    : statusTone === "degraded" ? copy.systemStatusDegraded
+    : statusTone === "down" ? copy.systemStatusDown
+    : copy.systemStatusUnknown;
 
   const handleClose = useCallback(() => {
     setActiveDocId(null);
@@ -156,9 +173,9 @@ export function SiteFooter() {
           <div className="footer-bottom">
             <span>{copy.copyright}</span>
 
-            <div className="footer-status">
+            <div className={`footer-status is-${statusTone}`}>
               <span className="footer-status-dot" aria-hidden="true" />
-              <span>{copy.systemStatus}</span>
+              <span>{statusLabel}</span>
             </div>
 
             <span className="footer-made-in">{copy.madeIn}</span>

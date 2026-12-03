@@ -42,6 +42,14 @@ export function fromOsm(el: OverpassElement): SourcePlace | undefined {
   const address = [street, clean(tags['addr:city'])].filter(Boolean).join(', ');
   const ru = clean(tags['name:ru']) || name;
   const ro = clean(tags['name:ro']) || name;
+  const features: string[] = [];
+  // outdoor_seating=yes / terrace / beer_garden → map chip "terrace" (BACKEND_TASKS №71).
+  if (/^(yes|terrace|beach|patio|garden|seasonal)$/i.test(clean(tags.outdoor_seating)) || tags.leisure === 'outdoor_seating') {
+    features.push('terrace');
+  }
+  if (/^yes$/i.test(clean(tags.wheelchair))) features.push('wheelchair');
+  if (/^yes$/i.test(clean(tags.wifi)) || /^yes$/i.test(clean(tags.internet_access))) features.push('wifi');
+
   return {
     source: 'osm',
     sourceId: `${el.type[0]}${el.id}`,
@@ -54,6 +62,7 @@ export function fromOsm(el: OverpassElement): SourcePlace | undefined {
     openingHours: clean(tags.opening_hours),
     phone: clean(tags.phone || tags['contact:phone']).split(';')[0].trim(),
     website: clean(tags.website || tags['contact:website']),
+    features,
     confidence: 1,
   };
 }

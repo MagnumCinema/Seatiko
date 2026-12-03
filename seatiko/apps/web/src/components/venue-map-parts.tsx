@@ -7,7 +7,7 @@
  */
 import Link from "next/link";
 import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { pickLocale, priceLevelLabel, type LocaleCode, type MapPlace } from "@/lib/api";
+import { getToken, pickLocale, priceLevelLabel, subscribeCityLaunch, type LocaleCode, type MapPlace } from "@/lib/api";
 import { venueBookingHref } from "@/lib/booking-link";
 import { googleMapDirections, googleMapSearch } from "@/lib/google-map";
 import { closingTime, isSavedPlace, nearestSnap, pluralForm, shortPinName, type SheetSnap } from "@/lib/home-map";
@@ -380,6 +380,91 @@ export function MapStateCard({ badge, title, body, children, tone = "default" }:
         {children ? <div className="vmap-state-actions">{children}</div> : null}
       </div>
     </div>
+  );
+}
+
+/** Coming-soon city: notify-at-launch (BACKEND_TASKS №72) plus the Balti / Maps actions. */
+export function ComingSoonCard({
+  cityId,
+  cityName,
+  badge,
+  title,
+  body,
+  notifyLabel,
+  notifyDone,
+  emailPlaceholder,
+  showBalti,
+  googleMaps,
+  externalUrl,
+  onShowDefaultCity,
+}: {
+  cityId: string;
+  cityName: string;
+  badge: string;
+  title: string;
+  body: string;
+  notifyLabel: string;
+  notifyDone: string;
+  emailPlaceholder: string;
+  showBalti: string;
+  googleMaps: string;
+  externalUrl: string;
+  onShowDefaultCity: () => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const signedIn = Boolean(getToken());
+
+  async function notify() {
+    if (busy || done) return;
+    setBusy(true);
+    try {
+      await subscribeCityLaunch(cityId, signedIn ? { user: true } : { email: email.trim() });
+      setDone(true);
+    } catch {
+      /* keep the form so the guest can retry */
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <MapStateCard tone="soon" badge={badge} title={title} body={body}>
+      {done ? (
+        <p className="vmap-notify-done">{notifyDone}</p>
+      ) : (
+        <div className="vmap-notify">
+          {signedIn ? null : (
+            <input
+              type="email"
+              className="vmap-notify-input"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder={emailPlaceholder}
+              aria-label={emailPlaceholder}
+              autoComplete="email"
+            />
+          )}
+          <button
+            type="button"
+            className="btn btn--primary btn--md"
+            disabled={busy || (!signedIn && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))}
+            onClick={() => void notify()}
+          >
+            <span>{notifyLabel}</span>
+          </button>
+        </div>
+      )}
+      <button type="button" className="btn btn--secondary btn--md" onClick={onShowDefaultCity}>
+        <span>{showBalti}</span><span aria-hidden="true">→</span>
+      </button>
+      <a className="btn btn--secondary btn--md" href={externalUrl} target="_blank" rel="noreferrer">
+        <span>{googleMaps}</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9" /></svg>
+      </a>
+      <span className="sr-only">{cityName}</span>
+    </MapStateCard>
   );
 }
 

@@ -914,6 +914,31 @@ html[data-theme="light"] .vmap-legend-heart {
   margin-top: 4px;
 }
 
+.vmap-notify {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+.vmap-notify-input {
+  min-width: min(220px, 100%);
+  flex: 1 1 160px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--vm-border);
+  border-radius: 10px;
+  background: var(--vm-surface);
+  color: var(--vm-ink);
+  font: inherit;
+}
+.vmap-notify-done {
+  margin: 0;
+  width: 100%;
+  color: var(--vm-muted);
+  font-size: 0.88rem;
+}
+
 /* —— Rail (desktop): synced list + pinned selected card (QW3) —— */
 
 .vmap-rail {

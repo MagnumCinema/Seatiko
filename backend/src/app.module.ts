@@ -40,6 +40,9 @@ import { HealthModule } from './modules/health/health.module.js';
 import { GroqProxyModule } from './integrations/groq/groq-proxy.module.js';
 import { MessagingModule } from './integrations/messaging/messaging.module.js';
 import { PlatformAuditModule } from './modules/platform-audit/platform-audit.js';
+import { PublicModule } from './modules/public/public.module.js';
+import { ReviewsModule } from './modules/reviews/reviews.module.js';
+import { LaunchModule } from './modules/launch/launch.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -66,6 +69,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     DocsModule,
     MessagingModule,
     PlatformAuditModule,
+    PublicModule,
+    ReviewsModule,
+    LaunchModule,
     NotificationsModule,
     VenueAccessModule,
     TableStateModule,

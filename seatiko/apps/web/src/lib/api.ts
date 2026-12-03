@@ -720,6 +720,9 @@ export async function fetchMapPlaces(
     bounds?: MapBounds;
     query?: string;
     bookableOnly?: boolean;
+    /** Server-side quick chips (BACKEND_TASKS №71). */
+    openNow?: boolean;
+    features?: string[];
     /** Encoded /discover preferences (encodePreferences) for server-side match counts. */
     filters?: string;
     /** Guest position for the "nearby" filter. */
@@ -727,7 +730,7 @@ export async function fetchMapPlaces(
     signal?: AbortSignal;
   },
 ): Promise<MapPlacesResponse> {
-  const { bounds, includeGoogle, locale, query, bookableOnly, filters, near, signal } = options;
+  const { bounds, includeGoogle, locale, query, bookableOnly, openNow, features, filters, near, signal } = options;
   return apiFetch<MapPlacesResponse>("/api/v1/map/places", {
     auth: false,
     signal,
@@ -738,6 +741,8 @@ export async function fetchMapPlaces(
       bounds: bounds && [bounds.south, bounds.west, bounds.north, bounds.east].join(","),
       q: query?.trim(),
       bookable_only: bookableOnly ? "true" : undefined,
+      open_now: openNow ? "true" : undefined,
+      features: features?.length ? features.join(",") : undefined,
       ...(filters ? Object.fromEntries(new URLSearchParams(filters)) : {}),
       lat: near ? near.lat : undefined,
       lng: near ? near.lng : undefined,
@@ -801,6 +806,28 @@ export type ApiVenueAvailability = {
   exact: boolean;
   slots: ApiAvailabilitySlot[];
   later_today?: ApiAvailabilitySlot[];
+  unavailable_reason?: "closed" | "fully_booked" | "party_too_small" | "too_many_guests" | "no_tables" | "outside_horizon";
+  day_hours?: { open_min: number; close_min: number } | null;
+  /** Card fields embedded so /book can skip a separate GET /venues. */
+  name?: LocalizedString;
+  address?: LocalizedString;
+  cuisine?: string[];
+  rating?: number;
+  image_url?: string;
+  photo_urls?: string[];
+  price_level?: number;
+  average_check?: number;
+  free_tables?: number;
+  open_now?: boolean;
+  hours_text?: string;
+  bookable?: boolean;
+};
+
+export type AvailabilityResponse = {
+  venues: ApiVenueAvailability[];
+  /** City-wide opening window for the queried day (minutes from midnight). */
+  day_window?: { open_min: number; close_min: number };
+  timezone?: string;
 };
 
 /** Venues with a free table for `guests` around `at` (or the earliest that `date`), best match first. */
@@ -816,8 +843,8 @@ export async function fetchAvailability(
     limit?: number;
   },
   signal?: AbortSignal,
-): Promise<ApiVenueAvailability[]> {
-  const data = await apiFetch<{ venues: ApiVenueAvailability[] }>("/api/v1/availability", {
+): Promise<AvailabilityResponse> {
+  return apiFetch<AvailabilityResponse>("/api/v1/availability", {
     auth: false,
     signal,
     query: {
@@ -829,7 +856,38 @@ export async function fetchAvailability(
       limit: params.limit,
     },
   });
-  return data.venues ?? [];
+}
+
+export type PublicStats = {
+  average_rating?: number;
+  published_venues?: number;
+  published_venues_by_city?: Record<string, number>;
+  bookable_venues?: number;
+};
+
+export async function fetchPublicStats(signal?: AbortSignal): Promise<PublicStats> {
+  return apiFetch<PublicStats>("/api/v1/public/stats", { auth: false, signal });
+}
+
+export type PublicStatus = {
+  status: "ok" | "degraded" | "down";
+  services: Record<string, "ok" | "degraded" | "down">;
+};
+
+export async function fetchPublicStatus(signal?: AbortSignal): Promise<PublicStatus> {
+  return apiFetch<PublicStatus>("/api/v1/public/status", { auth: false, signal });
+}
+
+export async function subscribeCityLaunch(
+  cityId: string,
+  body: { email?: string; user?: boolean },
+): Promise<{ subscription: { id: string; city_id: string; email: string; status: string } }> {
+  return apiFetch(`/api/v1/cities/${cityId}/launch-subscriptions`, {
+    method: "POST",
+    // Public route; still send the token when the guest is signed in so the API can take their e-mail.
+    auth: body.user === true || Boolean(getToken()),
+    body,
+  });
 }
 
 export async function fetchMenu(venueId: string): Promise<MenuItem[]> {

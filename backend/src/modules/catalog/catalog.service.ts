@@ -8,6 +8,7 @@ import { CatalogRepository, type Db, type TableRecord, type VenueRecord } from '
 import { presentCity, presentPublicMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
 import { type AvailabilityQuery, type AvailabilityTable, estimatedFreeAt, searchAvailability, venueAvailability } from './domain/availability.js';
 import { bookingDisabledReason, quotedWaitMinutes, turnoverBuffer, visitMinutes } from './domain/booking-rules.js';
+import { type CatalogQuery, matchesCatalog, pageCatalog, sortCatalog } from './domain/catalog-query.js';
 import { hoursOnDate } from './domain/opening-hours.js';
 import { venueSchedule } from './domain/schedule.js';
 
@@ -42,9 +43,14 @@ export class CatalogService {
     return city;
   }
 
-  /** city_id: default Bălți, "all" for every city. */
-  async listVenues(cityId = DEFAULT_CITY_ID) {
-    return (await this.repo.listVenues(cityId === 'all' ? undefined : cityId)).map(presentVenue);
+  /** city_id: default Bălți, "all" for every city. With filters → total + next_cursor (BACKEND_TASKS №73). */
+  async listVenues(cityId = DEFAULT_CITY_ID, query?: Omit<CatalogQuery, 'cityId'>) {
+    const all = await this.repo.listVenues(cityId === 'all' || !cityId ? undefined : cityId);
+    if (!query) return { venues: all.map(presentVenue) };
+    const filtered = all.filter((v) => matchesCatalog(v, { ...query, cityId }));
+    const sorted = sortCatalog(filtered, query.sort);
+    const { page, nextCursor } = pageCatalog(sorted, query.cursor, query.limit);
+    return { venues: page.map(presentVenue), total: filtered.length, ...(nextCursor ? { next_cursor: nextCursor } : {}) };
   }
 
   /** Raw venues for other modules (map, open places). */
@@ -201,7 +207,11 @@ export class CatalogService {
     );
   }
 
-  /** Free starts across a city's venues (cityId undefined = all cities). */
+  /**
+   * Free starts across a city's venues (cityId undefined = all cities).
+   * Each row carries card fields for /book and unavailable_reason / day_hours
+   * (book & discover reviews); the response also has the city's day_window.
+   */
   async availability(cityId: string | undefined, q: Omit<AvailabilityQuery, 'now'> & { now?: Date }) {
     const now = q.now ?? this.clock.now();
     // Venues whose owner paused online booking are not offered.
@@ -209,11 +219,41 @@ export class CatalogService {
     const tables = await this.repo.listTablesOf(venues.map((v) => v.id));
     // Bookings around the wanted day (a day either side covers late closings and long visits).
     const blocks = await this.repo.activeBlocks(tables.map((t) => t.id), new Date(q.day.getTime() - DAY), new Date(q.day.getTime() + 2 * DAY));
-    return searchAvailability(
+    const results = searchAvailability(
       venues,
       tables.map(toAvailabilityTable),
       blocks.map((b) => ({ tableId: b.tableId, from: dbDate(b.from), until: dbDate(b.until) })),
       { ...q, now },
     );
+    const byId = new Map(venues.map((v) => [v.id, v]));
+    let openMin = Infinity;
+    let closeMin = -Infinity;
+    const enriched = results.map((r) => {
+      const v = byId.get(r.venue_id);
+      if (r.day_hours) {
+        openMin = Math.min(openMin, r.day_hours.open_min);
+        closeMin = Math.max(closeMin, r.day_hours.close_min);
+      }
+      if (!v) return r;
+      return {
+        ...r,
+        // Card fields so /book does not need a second GET /venues round-trip.
+        name: v.name,
+        address: v.address,
+        cuisine: v.cuisine,
+        rating: v.rating,
+        image_url: v.imageUrl,
+        photo_urls: v.photoUrls,
+        price_level: v.priceLevel,
+        average_check: v.averageCheck,
+        free_tables: v.freeTables,
+        open_now: v.openNow,
+        hours_text: v.hoursText,
+        bookable: bookingDisabledReason(v) === null,
+      };
+    });
+    const day_window =
+      Number.isFinite(openMin) && closeMin > -Infinity ? { open_min: openMin, close_min: closeMin } : { open_min: 10 * 60, close_min: 23 * 60 };
+    return { venues: enriched, day_window };
   }
 }

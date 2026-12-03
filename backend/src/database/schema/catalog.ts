@@ -1,4 +1,4 @@
-import { boolean, doublePrecision, index, integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core';
+import { boolean, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
 import { coord, localized, textList, ts } from './columns.js';
 
 export const cities = pgTable('cities', {
@@ -104,8 +104,54 @@ export const venues = pgTable(
     eventPhone: text().notNull().default(''),
     /** Telegram login without '@'. */
     eventTelegram: text().notNull().default(''),
+    /** Amenity flags for the map chips (BACKEND_TASKS №71): terrace, parking, wifi, kids… */
+    features: textList('features'),
   },
   (t) => [index().on(t.cityId)],
+);
+
+/**
+ * Guest reviews of a published venue (BACKEND_TASKS №61). Google reviews stay in venues.reviews
+ * as imported JSON; Seatiko reviews live here and drive rating / review_count.
+ */
+export const venueReviews = pgTable(
+  'venue_reviews',
+  {
+    id: text().primaryKey(),
+    venueId: text().notNull().references(() => venues.id, { onDelete: 'cascade' }),
+    userId: text().notNull(),
+    /** The completed visit this review is about; one review per reservation. */
+    reservationId: text().notNull(),
+    rating: integer().notNull(),
+    text: text().notNull().default(''),
+    /** ru | en | ro */
+    lang: text().notNull(),
+    /** published | hidden */
+    status: text().notNull().default('published'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index().on(t.venueId, t.createdAt),
+    index().on(t.userId),
+    uniqueIndex().on(t.reservationId),
+  ],
+);
+
+/** "Notify me at launch" for cities that are still coming soon (BACKEND_TASKS №72). */
+export const cityLaunchSubscriptions = pgTable(
+  'city_launch_subscriptions',
+  {
+    id: text().primaryKey(),
+    cityId: text().notNull().references(() => cities.id, { onDelete: 'cascade' }),
+    email: text().notNull(),
+    userId: text(),
+    /** Opaque token in the unsubscribe link of the confirmation / launch mail. */
+    unsubToken: text().notNull().unique(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    /** When the launch mail was sent (city became available). */
+    notifiedAt: ts('notified_at'),
+  },
+  (t) => [index().on(t.cityId), index().on(t.email)],
 );
 
 export const tables = pgTable(

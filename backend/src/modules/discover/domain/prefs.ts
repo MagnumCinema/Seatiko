@@ -27,6 +27,11 @@ export type FilterablePlace = {
   free_tables: number;
   cuisine?: string[];
   price_level?: number;
+  /** Partner venue_type or open-data category — used as a hard type filter. */
+  venue_type?: string;
+  category?: string;
+  features?: string[];
+  rating?: number;
 };
 
 export type FilterCounts = { total: number; matched: number; relax?: { filter: string; matched: number } };
@@ -118,13 +123,69 @@ function haversineKm(aLat: number, aLng: number, bLat: number, bLng: number): nu
   return 2 * 6371 * Math.asin(Math.sqrt(s));
 }
 
-/** Hard filters: cuisine, budget and practical; type and occasion only rank. */
+const TYPE_ALIASES: Record<string, string[]> = {
+  restaurant: ['restaurant', 'ресторан'],
+  cafe: ['cafe', 'coffee', 'кафе', 'кофе', 'coffee_shop'],
+  bar: ['bar', 'бар'],
+  fast_food: ['fast', 'burger', 'street', 'fast_food'],
+  fine_dining: ['fine', 'gourmet', 'мишлен'],
+  pub: ['pub', 'паб', 'beer'],
+  pizzeria: ['pizza', 'pizzeria', 'пицц'],
+  bakery: ['bakery', 'пекар', 'bread', 'pastry'],
+  wine_bar: ['wine', 'вино', 'enoteca', 'wine_bar'],
+};
+
+const placeText = (p: FilterablePlace) =>
+  [p.name.ru, p.name.en, p.name.ro, p.venue_type, p.category, ...(p.cuisine ?? []), ...(p.features ?? [])].join(' ').toLowerCase();
+
+/** Hard type filter (discover review): place must match at least one selected type. */
+export function typeMatches(p: FilterablePlace, types: string[]): boolean {
+  if (!types.length) return true;
+  const text = placeText(p);
+  const exact = (p.venue_type || p.category || '').toLowerCase();
+  return types.some((t) => exact === t || (TYPE_ALIASES[t] ?? [t]).some((a) => text.includes(a)));
+}
+
+/** Hard occasion filter — same heuristics as rank.occasionFits, but required to count as matched. */
+export function occasionMatches(p: FilterablePlace, occasions: string[]): boolean {
+  if (!occasions.length) return true;
+  const text = placeText(p);
+  const price = p.price_level ?? 0;
+  return occasions.some((occasion) => {
+    switch (occasion) {
+      case 'quick_lunch':
+        return price <= 2 || text.includes('cafe') || text.includes('fast');
+      case 'date_night':
+      case 'celebration':
+        return price >= 2 || text.includes('wine') || text.includes('fine');
+      case 'family':
+        return p.in_database || text.includes('family') || (p.features ?? []).includes('kids');
+      case 'business':
+        return price >= 2;
+      case 'group':
+        return p.free_tables >= 2;
+      case 'brunch':
+        return text.includes('brunch') || text.includes('cafe') || text.includes('breakfast');
+      case 'solo':
+        return price <= 2 || text.includes('cafe') || text.includes('bar');
+      default:
+        return false;
+    }
+  });
+}
+
+/** Hard filters: cuisine, budget, practical, type and occasion (honest matched count for /discover). */
 export function matches(p: FilterablePlace, prefs: Prefs, origin?: Origin): boolean {
   if (!cuisineMatches(p, prefs.cuisine) || !budgetMatches(p, prefs.budget)) return false;
+  if (!typeMatches(p, prefs.restaurant_type) || !occasionMatches(p, prefs.occasion)) return false;
   for (const f of prefs.practical) {
     if (f === 'partners' && !p.in_database) return false;
     if (f === 'open_now' && !p.open_now) return false;
     if (f === 'free_tables' && p.free_tables <= 0) return false;
+    if (f === 'outdoor' && !(p.features ?? []).includes('terrace')) return false;
+    if (f === 'parking' && !(p.features ?? []).includes('parking')) return false;
+    if (f === 'wifi' && !(p.features ?? []).includes('wifi')) return false;
+    if (f === 'kid_friendly' && !(p.features ?? []).includes('kids')) return false;
     if (f === 'nearby' && origin && haversineKm(origin.lat, origin.lng, p.lat, p.lng) > NEARBY_RADIUS_KM) return false;
   }
   return true;
@@ -142,6 +203,8 @@ export function countFilters(places: FilterablePlace[], prefs: Prefs, origin?: O
   };
   if (prefs.cuisine.length) attempt('cuisine', { ...prefs, cuisine: [] });
   if (prefs.budget) attempt('budget', { ...prefs, budget: undefined });
+  if (prefs.restaurant_type.length) attempt('type', { ...prefs, restaurant_type: [] });
+  if (prefs.occasion.length) attempt('occasion', { ...prefs, occasion: [] });
   for (const f of prefs.practical) attempt(f, { ...prefs, practical: prefs.practical.filter((o) => o !== f) });
   return c;
 }

@@ -1518,6 +1518,26 @@ html[data-theme="light"] .site-header:not(.transparent) .site-brand-word {
   position: relative;
 }
 
+.footer-status.is-degraded .footer-status-dot {
+  background: #fbbf24;
+  box-shadow: 0 0 8px #fbbf24;
+}
+.footer-status.is-down .footer-status-dot {
+  background: #f87171;
+  box-shadow: 0 0 8px #f87171;
+}
+.footer-status.is-unknown .footer-status-dot {
+  background: #94a3b8;
+  box-shadow: none;
+}
+.footer-status.is-degraded .footer-status-dot::after,
+.footer-status.is-down .footer-status-dot::after {
+  border-color: currentColor;
+}
+.footer-status.is-unknown .footer-status-dot::after {
+  display: none;
+}
+
 .footer-status-dot::after {
   content: "";
   position: absolute;

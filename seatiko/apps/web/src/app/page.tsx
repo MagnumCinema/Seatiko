@@ -1,19 +1,50 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { VenueMap } from "@/components/venue-map";
 import { ActiveFiltersBar } from "@/components/discover/active-filters-bar";
 import { useLocale } from "@/components/locale-provider";
+import { fetchPublicStats } from "@/lib/api";
 import {
   decodePreferences,
   hasAnyPreference,
 } from "@/lib/discover-preferences";
 import { getSiteCopy } from "@/lib/site-copy";
 import { usePageTitle } from "@/lib/use-document-title";
+
+function HeroTrust({
+  ratingLabel,
+  booking247,
+}: {
+  ratingLabel: string;
+  booking247: string;
+  venuesLabel?: string;
+}) {
+  const [rating, setRating] = useState<number | null>(null);
+  const [venues, setVenues] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetchPublicStats()
+      .then((s) => {
+        if (!alive) return;
+        if (typeof s.average_rating === "number") setRating(s.average_rating);
+        if (typeof s.published_venues === "number") setVenues(s.published_venues);
+      })
+      .catch(() => { /* keep the static fallbacks */ });
+    return () => { alive = false; };
+  }, []);
+  return (
+    <div className="hero-trust">
+      {rating != null ? <span><strong>{rating.toFixed(1)}</strong> {ratingLabel}</span> : <span><strong>4.7</strong> {ratingLabel}</span>}
+      <span><strong>24/7</strong> {booking247}</span>
+      {venues != null && venues > 0 ? <span><strong>{venues}</strong></span> : null}
+    </div>
+  );
+}
 
 function HomeMapSection() {
   const { locale } = useLocale();
@@ -137,11 +168,7 @@ export default function HomePage() {
               </a>
             </div>
           </div>
-          {/* Platform figures stay fixed until the public stats API exists (BACKEND_TASKS №57). */}
-          <div className="hero-trust">
-            <span><strong>4.7</strong> {copy.rating}</span>
-            <span><strong>24/7</strong> {copy.booking247}</span>
-          </div>
+          <HeroTrust ratingLabel={copy.rating} booking247={copy.booking247} />
         </div>
 
         <div className="landing-visual">

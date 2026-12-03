@@ -20,8 +20,9 @@ describe('parseOpeningHours', () => {
 describe('searchAvailability', () => {
   it('gives the first free starts and the smallest fitting table', () => {
     const [r] = searchAvailability([venue('v1')], [table('t4', 'v1', 4), table('t2', 'v1', 2)], [], { day: now, guests: 2, durationMin: 0, windowMin: 0, limit: 2, now });
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       venue_id: 'v1', duration_min: 90, fits: true, exact: false,
+      day_hours: { open_min: 600, close_min: 1320 },
       slots: [
         { starts_at: '2026-11-25T08:00:00Z', table_id: 't2', table_number: 2 },
         { starts_at: '2026-11-25T08:30:00Z', table_id: 't2', table_number: 2 },
@@ -39,7 +40,21 @@ describe('searchAvailability', () => {
 
   it('ranks venues with slots first and says when nothing fits', () => {
     const out = searchAvailability([venue('small'), venue('big', { rating: 3 })], [table('t1', 'small', 2), table('t8', 'big', 8)], [], { day: now, guests: 6, durationMin: 0, windowMin: 0, limit: 1, now });
-    expect(out.map((r) => [r.venue_id, r.fits, r.slots.length])).toEqual([['big', true, 1], ['small', false, 0]]);
+    expect(out.map((r) => [r.venue_id, r.fits, r.slots.length, r.unavailable_reason])).toEqual([
+      ['big', true, 1, undefined],
+      // Party (6) exceeds the floor's seats (2) → banquet path, not "no fitting table".
+      ['small', false, 0, 'too_many_guests'],
+    ]);
+  });
+
+  it('marks a closed day as unavailable_reason closed', () => {
+    const [r] = searchAvailability([venue('v1', { hoursText: 'Пн выходной, Вт–Вс 10:00–22:00' })], [table('t2', 'v1', 2)], [], { day: now, guests: 2, durationMin: 0, windowMin: 0, limit: 1, now });
+    // 2026-11-25 is Wednesday → open; Monday would be closed.
+    const monday = new Date('2026-11-23T10:00:00Z');
+    const [closed] = searchAvailability([venue('v1', { hoursText: 'Пн выходной, Вт–Вс 10:00–22:00' })], [table('t2', 'v1', 2)], [], { day: monday, guests: 2, durationMin: 0, windowMin: 0, limit: 1, now: monday });
+    expect(closed.unavailable_reason).toBe('closed');
+    expect(closed.slots).toEqual([]);
+    expect(r.fits).toBe(true);
   });
 
   it('offers later_today when nothing is near the wanted time', () => {
@@ -53,7 +68,7 @@ describe('searchAvailability', () => {
 describe('venue settings (BACKEND_TASKS №39, №40)', () => {
   it('a party larger than the venue seats online is pointed to a banquet', () => {
     const [r] = searchAvailability([venue('v1', { maxPartySize: 6 })], [table('t8', 'v1', 8)], [], { day: now, guests: 7, durationMin: 0, windowMin: 0, limit: 2, now });
-    expect(r).toMatchObject({ fits: false, too_many_guests: true, slots: [] });
+    expect(r).toMatchObject({ fits: false, too_many_guests: true, slots: [], unavailable_reason: 'too_many_guests' });
   });
 
   it('the turnover buffer keeps the table after the previous booking', () => {
