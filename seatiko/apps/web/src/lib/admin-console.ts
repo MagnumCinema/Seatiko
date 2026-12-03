@@ -42,9 +42,103 @@ export function isAdminSection(value: string): value is AdminSection {
   return (ADMIN_SECTIONS as string[]).includes(value);
 }
 
-export type AppFilter = ApplicationStatus | "";
+/** `queue` = SUBMITTED + UNDER_REVIEW (matches the moderation nav badge). */
+export type AppFilter = ApplicationStatus | "" | "queue";
 export type RoleFilter = "" | "guest" | "restaurant" | "staff" | "admin";
 export type ReservationFilter = "" | "active" | "upcoming" | "past";
+export type ChangeStatusFilter = "" | "PENDING" | "APPROVED" | "REJECTED";
+export type OrderStatusFilter = "" | "PAID" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
+export type OrderPaidFilter = "" | "paid" | "unpaid";
+
+/** Profile fields that need an extra confirmation before approving a change request. */
+export const CRITICAL_CHANGE_FIELDS = new Set(["name", "address", "location", "phone", "lat", "lng"]);
+
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Demo order ids share an `order-de…` prefix; prefer the trailing unique slice. */
+export function formatOrderId(id: string): string {
+  const bare = id.replace(/^order[-_]?/i, "");
+  const slice = (bare.length >= 6 ? bare : id).slice(-8);
+  return `#${slice}`;
+}
+
+export function requestAgeMs(iso: string | null | undefined, now: number): number | null {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return null;
+  return Math.max(0, now - at);
+}
+
+/** SLA level for moderation / change-request age: warn after 1 day, danger after 3. */
+export function slaLevel(ageMs: number | null): "ok" | "warn" | "danger" | null {
+  if (ageMs === null) return null;
+  if (ageMs >= 3 * DAY_MS) return "danger";
+  if (ageMs >= 1 * DAY_MS) return "warn";
+  return "ok";
+}
+
+export function sortByOldestCreated<T extends { created_at?: string; submitted_at?: string | null }>(
+  rows: T[],
+): T[] {
+  return [...rows].sort((a, b) => {
+    const aAt = Date.parse(a.submitted_at || a.created_at || "") || 0;
+    const bAt = Date.parse(b.submitted_at || b.created_at || "") || 0;
+    return aAt - bAt;
+  });
+}
+
+export function filterChangeRequests(
+  rows: ProfileChangeRequest[],
+  query: string,
+  status: ChangeStatusFilter,
+  nameOf: (c: ProfileChangeRequest) => string,
+): ProfileChangeRequest[] {
+  const q = normalizeSearch(query);
+  return rows.filter((row) => {
+    if (status && row.status !== status) return false;
+    if (!q) return true;
+    return normalizeSearch(
+      [
+        nameOf(row),
+        row.application_id,
+        row.owner_name ?? "",
+        row.owner_user_id,
+        row.status,
+        row.note ?? "",
+        row.reviewed_by_name ?? "",
+      ].join(" "),
+    ).includes(q);
+  });
+}
+
+export function changeHasCriticalFields(row: ProfileChangeRequest): boolean {
+  const fromChanges = (row.changes ?? []).some((c) => CRITICAL_CHANGE_FIELDS.has(c.field));
+  if (fromChanges) return true;
+  const patch = row.patch ?? {};
+  return Boolean(patch.name || patch.address || patch.phone || patch.lat != null || patch.lng != null);
+}
+
+export function filterOrdersByStatus(
+  rows: AdminOrderRow[],
+  query: string,
+  nameOf: (o: AdminOrderRow) => string,
+  status: OrderStatusFilter,
+  paid: OrderPaidFilter,
+): AdminOrderRow[] {
+  return filterOrders(rows, query, nameOf).filter((o) => {
+    if (status && o.status !== status) return false;
+    if (paid === "paid" && !o.paid) return false;
+    if (paid === "unpaid" && o.paid) return false;
+    return true;
+  });
+}
+
+/** Apply the moderation status dropdown, including the active queue preset. */
+export function applyAppFilter(apps: VenueApplication[], filter: AppFilter): VenueApplication[] {
+  if (!filter) return apps;
+  if (filter === "queue") return pendingApplications(apps);
+  return apps.filter((a) => a.status === filter);
+}
 
 export function formatMoney(value: number, locale: string): string {
   return `${value.toLocaleString(locale)} MDL`;
@@ -151,7 +245,7 @@ export type AttentionItem = {
   id: string;
   section: AdminSection;
   count: number;
-  kind: "moderation" | "changes" | "calls" | "crm";
+  kind: "moderation" | "changes" | "crm";
 };
 
 export function attentionItems(overview: AdminOverview | null, crm: AdminCRMStatus | null): AttentionItem[] {
@@ -162,9 +256,7 @@ export function attentionItems(overview: AdminOverview | null, crm: AdminCRMStat
   if (overview?.change_requests_open) {
     items.push({ id: "changes", section: "changes", count: overview.change_requests_open, kind: "changes" });
   }
-  if (overview?.waiter_calls_pending) {
-    items.push({ id: "calls", section: "overview", count: overview.waiter_calls_pending, kind: "calls" });
-  }
+  // Waiter-call alerts stay out of the admin console: there is no admin screen for them.
   if (crm && crm.enabled && !crm.healthy && !crm.running) {
     items.push({ id: "crm", section: "crm", count: 1, kind: "crm" });
   }

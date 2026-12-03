@@ -1,19 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyAppFilter,
   attentionItems,
+  changeHasCriticalFields,
   changeText,
   crmHealth,
+  filterChangeRequests,
   filterCompanies,
   filterOrders,
+  filterOrdersByStatus,
   filterPeople,
   filterReservations,
   formatMoney,
+  formatOrderId,
   isAdminSection,
   filterApplications,
   matchingActivityActions,
   openChangeRequests,
   pendingApplications,
   personName,
+  requestAgeMs,
+  slaLevel,
+  sortByOldestCreated,
+  DAY_MS,
   VENUE_MODERATION_ACTIONS,
 } from "./admin-console";
 import type {
@@ -161,11 +170,74 @@ describe("admin-console", () => {
       last_error: "timeout",
       crm_url: "/crm",
     };
-    expect(attentionItems(overview, crm).map((i) => i.kind)).toEqual(["moderation", "changes", "calls", "crm"]);
+    expect(attentionItems(overview, crm).map((i) => i.kind)).toEqual(["moderation", "changes", "crm"]);
     expect(crmHealth(null)).toBe("checking");
     expect(crmHealth({ enabled: false, healthy: false, crm_url: "/crm" })).toBe("off");
     expect(crmHealth({ enabled: true, healthy: true, crm_url: "/crm" })).toBe("ok");
     expect(crmHealth(crm)).toBe("error");
+  });
+
+  it("formats order ids and SLA age", () => {
+    expect(formatOrderId("order-demo-abc12345")).toBe("#abc12345");
+    expect(formatOrderId("order-demo-1")).toBe("#demo-1");
+    expect(slaLevel(null)).toBe(null);
+    expect(slaLevel(12 * 60 * 60 * 1000)).toBe("ok");
+    expect(slaLevel(2 * DAY_MS)).toBe("warn");
+    expect(slaLevel(4 * DAY_MS)).toBe("danger");
+    expect(requestAgeMs("2026-12-01T00:00:00Z", Date.parse("2026-12-03T00:00:00Z"))).toBe(2 * DAY_MS);
+  });
+
+  it("filters queue apps, change requests and orders with status", () => {
+    const apps = [
+      { status: "SUBMITTED", created_at: "2026-12-03T00:00:00Z" },
+      { status: "UNDER_REVIEW", created_at: "2026-12-01T00:00:00Z" },
+      { status: "PUBLISHED", created_at: "2026-11-01T00:00:00Z" },
+    ] as VenueApplication[];
+    expect(applyAppFilter(apps, "queue")).toHaveLength(2);
+    expect(sortByOldestCreated(applyAppFilter(apps, "queue"))[0].status).toBe("UNDER_REVIEW");
+
+    const changes = [
+      { id: "1", status: "PENDING", application_id: "a", owner_user_id: "u", created_at: "", patch: { phone: "+373" } },
+      { id: "2", status: "APPROVED", application_id: "b", owner_user_id: "u", created_at: "", patch: {}, application_name: { ru: "Cafe", en: "Cafe", ro: "Cafe" } },
+    ] as ProfileChangeRequest[];
+    expect(filterChangeRequests(changes, "", "PENDING", (c) => c.application_name?.ru ?? "")).toHaveLength(1);
+    expect(filterChangeRequests(changes, "cafe", "", (c) => c.application_name?.ru ?? "")).toHaveLength(1);
+    expect(changeHasCriticalFields(changes[0])).toBe(true);
+
+    const orders: AdminOrderRow[] = [
+      {
+        id: "ord-1",
+        session_id: "s",
+        user_id: "u",
+        guest_name: "G",
+        guest_email: "g@x.md",
+        venue_id: "v",
+        venue_name: { ru: "Cafe", en: "Cafe", ro: "Cafe" },
+        items: [],
+        status: "PAID",
+        total: 10,
+        paid: true,
+        created_at: "",
+        updated_at: "",
+      },
+      {
+        id: "ord-2",
+        session_id: "s",
+        user_id: "u",
+        guest_name: "G2",
+        guest_email: "g2@x.md",
+        venue_id: "v",
+        venue_name: { ru: "Bar", en: "Bar", ro: "Bar" },
+        items: [],
+        status: "PREPARING",
+        total: 5,
+        paid: false,
+        created_at: "",
+        updated_at: "",
+      },
+    ];
+    expect(filterOrdersByStatus(orders, "", (o) => o.venue_name.ru, "PAID", "")).toHaveLength(1);
+    expect(filterOrdersByStatus(orders, "", (o) => o.venue_name.ru, "", "unpaid")).toHaveLength(1);
   });
 
   it("filters pending applications and open change requests", () => {
