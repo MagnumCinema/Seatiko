@@ -46,7 +46,7 @@ function HeroTrust({
   );
 }
 
-function HomeMapSection()
+function HomeMapSection() {
   const { locale } = useLocale();
   const copy = getSiteCopy(locale).home;
   const searchParams = useSearchParams();

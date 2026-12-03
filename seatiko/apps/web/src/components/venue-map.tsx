@@ -162,10 +162,7 @@ function useSavedVenues(): ReadonlySet<string> {
 function useVenueCovers(cityId: string, needed: boolean): Record<string, string> {
   const [covers, setCovers] = useState<Record<string, string>>({});
   useEffect(() => {
-    if (!needed) {
-      setCovers({});
-      return;
-    }
+    if (!needed) return;
     let alive = true;
     fetchVenues(cityId === "all" ? "all" : cityId)
       .then((venues) => {
@@ -180,7 +177,7 @@ function useVenueCovers(cityId: string, needed: boolean): Record<string, string>
       .catch(() => { /* no photos: cards use the compact layout */ });
     return () => { alive = false; };
   }, [cityId, needed]);
-  return covers;
+  return needed ? covers : {};
 }
 
 type VenueMapProps = {
