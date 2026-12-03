@@ -12,10 +12,10 @@ import {
 } from "@/lib/admin-console";
 import {
   addMonths,
-  calendarView,
   dayCellState,
   dayKey,
   monthStart,
+  monthWeeks,
   parseDayKey,
   startOfDay,
   weekdayHeads,
@@ -111,7 +111,7 @@ export function AdminDateMenu({
   const rangeMax = max ?? today;
   const [anchor, setAnchor] = useState<Date>(() => selected ?? today);
   const month = useMemo(() => monthStart(anchor), [anchor]);
-  const view = calendarView(rangeMin, rangeMax, month, 6);
+  const weeks = useMemo(() => monthWeeks(month), [month]);
   const heads = useMemo(() => weekdayHeads(locale), [locale]);
   const monthTitle = useMemo(() => {
     const raw = month.toLocaleDateString(locale, { month: "long", year: "numeric" });
@@ -209,7 +209,7 @@ export function AdminDateMenu({
                     </span>
                   ))}
                 </div>
-                {view.weeks.map((week) => (
+                {weeks.map((week) => (
                   <div key={dayKey(week[0])} className="day-picker-row" role="row">
                     {week.map((day) => {
                       const cell = dayCellState({
@@ -219,6 +219,7 @@ export function AdminDateMenu({
                         today,
                         selected,
                         isClosed: () => false,
+                        month,
                       });
                       return (
                         <span key={cell.key} role="gridcell" className="day-picker-cell-wrap">
@@ -274,7 +275,7 @@ export function AdminDateMenu({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
-          if (!open && selected) setAnchor(selected);
+          if (!open) setAnchor(monthStart(selected ?? today));
           setOpen(!open);
         }}
       >

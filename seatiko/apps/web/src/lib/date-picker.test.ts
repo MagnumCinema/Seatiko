@@ -80,6 +80,29 @@ describe("week grids", () => {
     expect(dayKey(weeks[weeks.length - 1][6])).toBe("2026-12-06");
     expect(weeks.every((week) => week.length === 7)).toBe(true);
   });
+
+  it("aligns December 2026 with a Monday-first grid (1 Dec is Tuesday)", () => {
+    // Dec 1 2026 = Tuesday → row 1 starts Mon 30 Nov, then 1–6 Dec.
+    const weeks = monthWeeks(d(2026, 12, 1));
+    expect(dayKey(weeks[0][0])).toBe("2026-11-30");
+    expect(weeks[0].map((day) => day.getDate())).toEqual([30, 1, 2, 3, 4, 5, 6]);
+    expect(weeks[0][1].getDay()).toBe(2); // Tuesday
+    expect(dayKey(weeks[weeks.length - 1][6])).toBe("2027-01-03");
+    const inMonth = weeks.flat().filter((day) => day.getMonth() === 11);
+    expect(inMonth).toHaveLength(31);
+    expect(inMonth[0].getDate()).toBe(1);
+    expect(inMonth[30].getDate()).toBe(31);
+  });
+
+  it("covers February 2026 with 28 days on Monday-first weeks", () => {
+    const weeks = monthWeeks(d(2026, 2, 1));
+    expect(dayKey(weeks[0][0])).toBe("2026-01-26");
+    const feb = weeks.flat().filter((day) => day.getMonth() === 1);
+    expect(feb).toHaveLength(28);
+    expect(dayKey(feb[0])).toBe("2026-02-01");
+    expect(dayKey(feb[27])).toBe("2026-02-28");
+    expect(dayKey(weeks[weeks.length - 1][6])).toBe("2026-03-01");
+  });
 });
 
 describe("calendarView", () => {
