@@ -10,14 +10,13 @@ import {
   type AppFilter,
 } from "@/lib/admin-console";
 import {
-  ROLLING_WEEKS,
+  addMonths,
   calendarView,
   dayCellState,
   dayKey,
+  monthStart,
   parseDayKey,
-  shiftWeeks,
   startOfDay,
-  weekRangeTitle,
   weekdayHeads,
 } from "@/lib/date-picker";
 import { googleMapCoordinates } from "@/lib/google-map";
@@ -107,8 +106,18 @@ export function AdminDateMenu({
   const rangeMin = min ?? new Date(today.getFullYear() - 2, 0, 1);
   const rangeMax = max ?? today;
   const [anchor, setAnchor] = useState<Date>(() => selected ?? today);
-  const view = calendarView(rangeMin, rangeMax, anchor, ROLLING_WEEKS);
+  const month = useMemo(() => monthStart(anchor), [anchor]);
+  const view = calendarView(rangeMin, rangeMax, month, 6);
   const heads = useMemo(() => weekdayHeads(locale), [locale]);
+  const monthTitle = useMemo(() => {
+    const raw = month.toLocaleDateString(locale, { month: "long", year: "numeric" });
+    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : raw;
+  }, [month, locale]);
+  const prevMonth = addMonths(month, -1);
+  const nextMonth = addMonths(month, 1);
+  const canPrev =
+    new Date(prevMonth.getFullYear(), prevMonth.getMonth() + 1, 0).getTime() >= startOfDay(rangeMin).getTime();
+  const canNext = startOfDay(nextMonth).getTime() <= startOfDay(rangeMax).getTime();
   const display = selected
     ? selected.toLocaleDateString(locale, { day: "2-digit", month: "2-digit", year: "numeric" })
     : placeholder;
@@ -154,17 +163,19 @@ export function AdminDateMenu({
               <button
                 type="button"
                 className="btn btn--secondary btn--sm btn--icon"
-                disabled={!view.canPrev}
-                onClick={() => setAnchor(shiftWeeks(view, -1))}
+                disabled={!canPrev}
+                aria-label="‹"
+                onClick={() => setAnchor(prevMonth)}
               >
                 ‹
               </button>
-              <strong>{weekRangeTitle(view.from, view.to, locale)}</strong>
+              <strong aria-live="polite">{monthTitle}</strong>
               <button
                 type="button"
                 className="btn btn--secondary btn--sm btn--icon"
-                disabled={!view.canNext}
-                onClick={() => setAnchor(shiftWeeks(view, 1))}
+                disabled={!canNext}
+                aria-label="›"
+                onClick={() => setAnchor(nextMonth)}
               >
                 ›
               </button>
