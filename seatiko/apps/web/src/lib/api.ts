@@ -2022,15 +2022,22 @@ export type ProfileChangeRequest = {
   /** The venue's name (moderation lists). */
   application_name?: LocalizedString;
   owner_user_id: string;
+  /** Owner display name when the admin list resolves it. */
+  owner_name?: string;
   /** WITHDRAWN: the owner took it back (BACKEND_TASKS №19). */
   status: "PENDING" | "APPROVED" | "REJECTED" | "WITHDRAWN" | string;
   patch: ApplicationUpdate;
-  /** Pending only: what it would change now, "current → asked" (photos one per item). */
+  /**
+   * Field diffs "was → became": live for PENDING, journal snapshot for decided
+   * requests (BACKEND_TASKS №34).
+   */
   changes?: VenueActivityChange[];
   created_at: string;
   /** When it was approved, rejected or withdrawn, and by whom (user id). */
   reviewed_at?: string;
   reviewed_by?: string;
+  /** Moderator display name when the admin list resolves it. */
+  reviewed_by_name?: string;
   /** The moderator's comment (approval or rejection). */
   note?: string;
 };

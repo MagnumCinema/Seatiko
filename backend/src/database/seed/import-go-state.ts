@@ -159,7 +159,8 @@ export async function importGoState(db: Db, state: GoState, opts: ImportOptions 
       changedFields: e.changed_fields ?? [], changes: e.changes ?? [], changeRequestId: e.change_request_id ?? '', note: e.note ?? '', createdAt: tReq(e.created_at),
     })));
     await ins('profile_change_requests', schema.profileChangeRequests, values(state.profile_changes).map((p: any) => ({
-      id: p.id, applicationId: p.application_id, ownerUserId: p.owner_user_id, status: p.status, patch: p.patch ?? {}, note: p.note ?? '', createdAt: tReq(p.created_at),
+      id: p.id, applicationId: p.application_id, ownerUserId: p.owner_user_id, status: p.status, patch: p.patch ?? {}, note: p.note ?? '',
+      createdAt: tReq(p.created_at), reviewedAt: t(p.reviewed_at), reviewedBy: p.reviewed_by ?? '',
     })));
     await ins('staff_members', schema.staffMembers, values(state.staff_members).map((m: any) => ({
       id: m.id, venueId: m.venue_id, userId: m.user_id ?? '', name: m.name ?? '', email: m.email, role: staffRole(m.id, m.role || 'waiter'), status: m.status,

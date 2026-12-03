@@ -10939,6 +10939,40 @@
    }
   },
   "activities": {
+   "app-demo-owner": [
+    {
+     "id": "act-demo-placinte-change-1",
+     "application_id": "app-demo-owner",
+     "actor_user_id": "user-demo-owner",
+     "actor_role": "restaurant",
+     "action": "PROFILE_CHANGE_REQUESTED",
+     "changed_fields": [
+      "phone",
+      "website",
+      "hours"
+     ],
+     "changes": [
+      {
+       "field": "phone",
+       "before": "",
+       "after": "+373 69 111 222"
+      },
+      {
+       "field": "website",
+       "before": "",
+       "after": "https://laplacinte.md"
+      },
+      {
+       "field": "hours",
+       "before": "Пн-Вс 10:00 - 23:00",
+       "after": "Пн–Чт 10:00–22:00, Пт–Вс 10:00–00:00"
+      }
+     ],
+     "note": "",
+     "created_at": "2026-11-28T14:30:00Z",
+     "change_request_id": "pcr-demo-placinte-pending"
+    }
+   ],
    "app-demo-owner-2": [
     {
      "id": "act-demo-oliva-1",
@@ -11089,7 +11123,7 @@
        "after": "Пн–Вс 10:00–23:00"
       }
      ],
-     "note": "",
+     "note": "Часы до 23:00 — ок",
      "created_at": "2026-11-21T10:00:00Z",
      "change_request_id": "pcr-demo-oliva-1"
     }
@@ -12020,7 +12054,22 @@
     "patch": {
      "hours_text": "Пн–Вс 10:00–23:00"
     },
-    "created_at": "2026-11-20T15:00:00Z"
+    "note": "Часы до 23:00 — ок",
+    "created_at": "2026-11-20T15:00:00Z",
+    "reviewed_at": "2026-11-21T10:00:00Z",
+    "reviewed_by": "user-admin"
+   },
+   "pcr-demo-placinte-pending": {
+    "id": "pcr-demo-placinte-pending",
+    "application_id": "app-demo-owner",
+    "owner_user_id": "user-demo-owner",
+    "status": "PENDING",
+    "patch": {
+     "phone": "+373 69 111 222",
+     "website": "https://laplacinte.md",
+     "hours_text": "Пн–Чт 10:00–22:00, Пт–Вс 10:00–00:00"
+    },
+    "created_at": "2026-11-28T14:30:00Z"
    }
   },
   "waitlist": {
@@ -12080,6 +12129,6 @@
    }
   },
   "demo_menu_version": 6,
-  "demo_seed_version": 2
+  "demo_seed_version": 3
  }
 }

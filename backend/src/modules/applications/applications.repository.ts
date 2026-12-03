@@ -117,6 +117,62 @@ export class ApplicationsRepository {
       .orderBy(desc(profileChangeRequests.createdAt));
   }
 
+  /**
+   * Field diffs stored on PROFILE_CHANGE_* journal rows for the given change requests
+   * (decided requests no longer recompute against the live profile). Prefers the
+   * request-time snapshot, then approval, then rejection.
+   */
+  async changeRequestDiffs(ids: string[]): Promise<Map<string, ActivityRow['changes']>> {
+    const out = new Map<string, ActivityRow['changes']>();
+    if (!ids.length) return out;
+    const rank = (action: string) =>
+      action === 'PROFILE_CHANGE_REQUESTED' ? 0 : action === 'PROFILE_CHANGE_APPROVED' ? 1 : 2;
+    const best = new Map<string, number>();
+    const rows = await this.db
+      .select({
+        changeRequestId: applicationActivities.changeRequestId,
+        changes: applicationActivities.changes,
+        action: applicationActivities.action,
+      })
+      .from(applicationActivities)
+      .where(
+        and(
+          inArray(applicationActivities.changeRequestId, ids),
+          inArray(applicationActivities.action, [
+            'PROFILE_CHANGE_REQUESTED',
+            'PROFILE_CHANGE_APPROVED',
+            'PROFILE_CHANGE_REJECTED',
+          ]),
+        ),
+      );
+    for (const row of rows) {
+      if (!row.changeRequestId || !row.changes?.length) continue;
+      const score = rank(row.action);
+      const prev = best.get(row.changeRequestId);
+      if (prev === undefined || score < prev) {
+        best.set(row.changeRequestId, score);
+        out.set(row.changeRequestId, row.changes);
+      }
+    }
+    return out;
+  }
+
+  /** Display names for user ids (owner / moderator labels on change requests). */
+  async userNames(ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return out;
+    const rows = await this.db
+      .select({
+        id: users.id,
+        name: sql<string>`coalesce(nullif(trim(${users.displayName}), ''), nullif(trim(${users.firstName} || ' ' || ${users.lastName}), ''), ${users.email}, '')`,
+      })
+      .from(users)
+      .where(inArray(users.id, unique));
+    for (const row of rows) out.set(row.id, row.name);
+    return out;
+  }
+
   async lockChange(tx: Tx, id: string): Promise<ChangeRow | undefined> {
     const [row] = await tx.select().from(profileChangeRequests).where(eq(profileChangeRequests.id, id)).for('update');
     return row;

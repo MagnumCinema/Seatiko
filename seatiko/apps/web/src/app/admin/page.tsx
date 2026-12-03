@@ -173,10 +173,18 @@ function CheckIcon() {
   );
 }
 
-function ChangeDiff({ request, copy }: { request: ProfileChangeRequest; copy: AdminCopy["changes"] }) {
-  const rows = (request.changes ?? []).filter((c) => c.field !== "photos");
-  const added = request.patch?.add_photos ?? [];
-  const removed = request.patch?.remove_photos ?? [];
+function ChangeDiff({
+  changes,
+  patch,
+  copy,
+}: {
+  changes?: ProfileChangeRequest["changes"];
+  patch?: ProfileChangeRequest["patch"];
+  copy: AdminCopy["changes"];
+}) {
+  const rows = (changes ?? []).filter((c) => c.field !== "photos");
+  const added = patch?.add_photos ?? [];
+  const removed = patch?.remove_photos ?? [];
   if (!rows.length && !added.length && !removed.length) return <span className="ad-muted">—</span>;
   return (
     <div className="ad-diff">
@@ -241,6 +249,8 @@ export default function AdminPage() {
   const [rejectReason, setRejectReason] = useState("");
   const [rejectChangeFor, setRejectChangeFor] = useState<string | null>(null);
   const [changeNote, setChangeNote] = useState("");
+  const [openChangeId, setOpenChangeId] = useState<string | null>(null);
+  const [openActivityId, setOpenActivityId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [now, setNow] = useState(() => Date.now());
 
@@ -299,9 +309,10 @@ export default function AdminPage() {
       } else if (section === "changes") {
         setChanges(await adminListChangeRequests());
       } else if (section === "activity") {
-        const page = await listVenueActivity({ limit: 50 });
+        const [page, changeRows] = await Promise.all([listVenueActivity({ limit: 50 }), adminListChangeRequests()]);
         setActivity(page.activity);
         setActivityCursor(page.next_cursor);
+        setChanges(changeRows);
       } else if (section === "crm") {
         setCrm(await adminCRMStatus());
       }
@@ -1033,98 +1044,141 @@ export default function AdminPage() {
             )}
 
             {section === "changes" && (
-              <div className="ad-table-wrap">
-                <table className="ad-table">
-                  <thead>
-                    <tr>
-                      <th>{copy.changes.venue}</th>
-                      <th>{copy.changes.diff}</th>
-                      <th>{copy.changes.status}</th>
-                      <th>{copy.changes.created}</th>
-                      <th>{copy.changes.actions}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {changes.map((c) => (
-                      <tr key={c.id}>
-                        <td>
-                          <strong>{c.application_name ? nameOf({ name: c.application_name }) : ""}</strong>
-                          <div>
-                            <code>{c.application_id.slice(0, 8)}</code>
-                          </div>
-                          {c.note && <div className="ad-muted">{c.note}</div>}
-                        </td>
-                        <td>
-                          <ChangeDiff request={c} copy={copy.changes} />
-                        </td>
-                        <td>
-                          <StatusBadge status={c.status} />
-                        </td>
-                        <td className="ad-muted">
-                          {formatWhen(c.created_at)}
-                          {c.reviewed_at && <div>{fill(copy.changes.reviewed, { time: formatWhen(c.reviewed_at) })}</div>}
-                        </td>
-                        <td>
-                          {c.status === "PENDING" && (
-                            <div className="ad-row-actions">
-                              <button
-                                type="button"
-                                className="btn btn--primary btn--sm"
-                                disabled={busy}
-                                onClick={() =>
-                                  void run(
-                                    () => adminReviewChangeRequest(c.id, "APPROVED").then(() => undefined),
-                                    copy.changes.approved,
-                                  )
-                                }
-                              >
-                                {copy.changes.approve}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn--danger-outline btn--sm"
-                                disabled={busy}
-                                onClick={() => {
-                                  setRejectChangeFor(rejectChangeFor === c.id ? null : c.id);
-                                  setChangeNote("");
-                                }}
-                              >
-                                {copy.changes.reject}
-                              </button>
-                            </div>
-                          )}
-                          {c.status === "PENDING" && rejectChangeFor === c.id && (
-                            <div className="ad-reject">
-                              <textarea
-                                value={changeNote}
-                                onChange={(e) => setChangeNote(e.target.value)}
-                                placeholder={copy.changes.rejectReason}
-                              />
-                              <button
-                                type="button"
-                                className="btn btn--danger btn--sm"
-                                disabled={busy || changeNote.trim().length < 3}
-                                onClick={() =>
-                                  void run(async () => {
-                                    await adminReviewChangeRequest(c.id, "REJECTED", changeNote.trim());
-                                    setRejectChangeFor(null);
-                                    setChangeNote("");
-                                  }, copy.changes.rejected)
-                                }
-                              >
-                                {copy.changes.confirmReject}
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {changes.length === 0 && (
+              <div className="ad-table-wrap" style={{ padding: "8px 12px 16px" }}>
+                {changes.length === 0 ? (
                   <div className="ad-empty">
                     <strong>{copy.changes.emptyTitle}</strong>
                     {copy.changes.emptyHint}
+                  </div>
+                ) : (
+                  <div className="ad-history">
+                    {changes.map((c) => {
+                      const open = openChangeId === c.id;
+                      const fieldCount = (c.changes ?? []).filter((row) => row.field !== "photos").length;
+                      const photoCount = (c.patch?.add_photos?.length ?? 0) + (c.patch?.remove_photos?.length ?? 0);
+                      const summaryCount = fieldCount + photoCount;
+                      return (
+                        <article key={c.id} className={`ad-history-card${open ? " is-open" : ""}`}>
+                          <button
+                            type="button"
+                            className="ad-history-head"
+                            aria-expanded={open}
+                            onClick={() => setOpenChangeId(open ? null : c.id)}
+                          >
+                            <div className="ad-history-main">
+                              <strong>{c.application_name ? nameOf({ name: c.application_name }) : c.application_id.slice(0, 8)}</strong>
+                              <div className="ad-history-meta">
+                                <span>{copy.changes.kindProfile}</span>
+                                <span>{formatWhen(c.created_at)}</span>
+                                {summaryCount > 0 && (
+                                  <span>{fill(copy.changes.fieldsCount, { count: summaryCount })}</span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="ad-history-side">
+                              <StatusBadge status={c.status} />
+                              <span className="ad-history-toggle">{open ? copy.changes.close : copy.changes.open}</span>
+                            </div>
+                          </button>
+                          {open && (
+                            <div className="ad-history-detail">
+                              <dl className="ad-history-kv">
+                                <div>
+                                  <dt>{copy.changes.kind}</dt>
+                                  <dd>{copy.changes.kindProfile}</dd>
+                                </div>
+                                <div>
+                                  <dt>{copy.changes.submittedBy}</dt>
+                                  <dd>{c.owner_name?.trim() || c.owner_user_id.slice(0, 8)}</dd>
+                                </div>
+                                {(c.reviewed_by_name || c.reviewed_by) && (
+                                  <div>
+                                    <dt>{copy.changes.moderatedBy}</dt>
+                                    <dd>{c.reviewed_by_name?.trim() || c.reviewed_by}</dd>
+                                  </div>
+                                )}
+                                <div>
+                                  <dt>{copy.changes.decision}</dt>
+                                  <dd>
+                                    <StatusBadge status={c.status} />
+                                    {c.reviewed_at && (
+                                      <span className="ad-muted"> · {fill(copy.changes.reviewed, { time: formatWhen(c.reviewed_at) })}</span>
+                                    )}
+                                  </dd>
+                                </div>
+                                {c.note && (
+                                  <div>
+                                    <dt>{copy.changes.reason}</dt>
+                                    <dd>{c.note}</dd>
+                                  </div>
+                                )}
+                              </dl>
+                              <div className="ad-history-diff">
+                                <h4>{copy.changes.fieldsTitle}</h4>
+                                {(c.changes?.length || c.patch?.add_photos?.length || c.patch?.remove_photos?.length) ? (
+                                  <ChangeDiff changes={c.changes} patch={c.patch} copy={copy.changes} />
+                                ) : (
+                                  <span className="ad-muted">{copy.changes.noDiff}</span>
+                                )}
+                              </div>
+                              {c.status === "PENDING" && (
+                                <div className="ad-history-actions">
+                                  <div className="ad-row-actions">
+                                    <button
+                                      type="button"
+                                      className="btn btn--primary btn--sm"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void run(
+                                          () => adminReviewChangeRequest(c.id, "APPROVED").then(() => undefined),
+                                          copy.changes.approved,
+                                        )
+                                      }
+                                    >
+                                      {copy.changes.approve}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn--danger-outline btn--sm"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setRejectChangeFor(rejectChangeFor === c.id ? null : c.id);
+                                        setChangeNote("");
+                                      }}
+                                    >
+                                      {copy.changes.reject}
+                                    </button>
+                                  </div>
+                                  {rejectChangeFor === c.id && (
+                                    <div className="ad-reject">
+                                      <textarea
+                                        value={changeNote}
+                                        onChange={(e) => setChangeNote(e.target.value)}
+                                        placeholder={copy.changes.rejectReason}
+                                      />
+                                      <button
+                                        type="button"
+                                        className="btn btn--danger btn--sm"
+                                        disabled={busy || changeNote.trim().length < 3}
+                                        onClick={() =>
+                                          void run(async () => {
+                                            await adminReviewChangeRequest(c.id, "REJECTED", changeNote.trim());
+                                            setRejectChangeFor(null);
+                                            setChangeNote("");
+                                          }, copy.changes.rejected)
+                                        }
+                                      >
+                                        {copy.changes.confirmReject}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1143,11 +1197,29 @@ export default function AdminPage() {
                       const actorKey = entry.actor.role === "admin" ? "admin" : entry.actor.role;
                       const actorRole =
                         copy.activity.actor[actorKey as keyof typeof copy.activity.actor] ?? entry.actor.role;
+                      const open = openActivityId === entry.id;
+                      const hasDiff =
+                        (entry.changes ?? []).length > 0 || Boolean(entry.note) || Boolean(entry.change_request_id);
+                      const linked = entry.change_request_id
+                        ? changes.find((c) => c.id === entry.change_request_id)
+                        : undefined;
                       return (
-                        <div key={entry.id} className="ad-activity-row">
+                        <div key={entry.id} className={`ad-activity-row${open ? " is-open" : ""}`}>
                           <div className="ad-activity-when">{formatWhen(entry.created_at)}</div>
                           <div className="ad-activity-body">
-                            <strong>{historyActions[entry.action] ?? entry.action}</strong>
+                            <div className="ad-activity-title">
+                              <strong>{historyActions[entry.action] ?? entry.action}</strong>
+                              {hasDiff && (
+                                <button
+                                  type="button"
+                                  className="ad-history-toggle"
+                                  aria-expanded={open}
+                                  onClick={() => setOpenActivityId(open ? null : entry.id)}
+                                >
+                                  {open ? copy.activity.close : copy.activity.open}
+                                </button>
+                              )}
+                            </div>
                             <div className="ad-activity-meta">
                               <span>
                                 {fill(copy.activity.by, {
@@ -1160,8 +1232,59 @@ export default function AdminPage() {
                                   {copy.activity.venue}: {entry.target_label}
                                 </span>
                               )}
-                              {entry.note && <span>{entry.note}</span>}
+                              {entry.note && !open && <span>{entry.note}</span>}
                             </div>
+                            {open && (
+                              <div className="ad-history-detail ad-history-detail--nested">
+                                {linked && (
+                                  <dl className="ad-history-kv">
+                                    <div>
+                                      <dt>{copy.changes.kind}</dt>
+                                      <dd>{copy.changes.kindProfile}</dd>
+                                    </div>
+                                    <div>
+                                      <dt>{copy.changes.submittedBy}</dt>
+                                      <dd>{linked.owner_name?.trim() || linked.owner_user_id.slice(0, 8)}</dd>
+                                    </div>
+                                    {(linked.reviewed_by_name || linked.reviewed_by) && (
+                                      <div>
+                                        <dt>{copy.changes.moderatedBy}</dt>
+                                        <dd>{linked.reviewed_by_name?.trim() || linked.reviewed_by}</dd>
+                                      </div>
+                                    )}
+                                    <div>
+                                      <dt>{copy.changes.decision}</dt>
+                                      <dd>
+                                        <StatusBadge status={linked.status} />
+                                      </dd>
+                                    </div>
+                                    {(linked.note || entry.note) && (
+                                      <div>
+                                        <dt>{copy.changes.reason}</dt>
+                                        <dd>{linked.note || entry.note}</dd>
+                                      </div>
+                                    )}
+                                  </dl>
+                                )}
+                                {!linked && entry.note && (
+                                  <p className="ad-activity-note">
+                                    <b>{copy.changes.reason}:</b> {entry.note}
+                                  </p>
+                                )}
+                                <div className="ad-history-diff">
+                                  <h4>{copy.activity.fieldsTitle}</h4>
+                                  {(entry.changes?.length || linked?.changes?.length) ? (
+                                    <ChangeDiff
+                                      changes={entry.changes?.length ? entry.changes : linked?.changes}
+                                      patch={linked?.patch}
+                                      copy={copy.changes}
+                                    />
+                                  ) : (
+                                    <span className="ad-muted">{copy.changes.noDiff}</span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
