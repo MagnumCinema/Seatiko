@@ -1112,7 +1112,8 @@ function LaunchOverview({
 
   return (
     <div className="ov-root">
-      <section className="owner-overview-hero">
+      {/* Dark panel in both themes: buttons take their on-dark colours (a light-theme ghost button was invisible here). */}
+      <section className="owner-overview-hero" data-surface="dark">
         <div>
           <span className="owner-kicker">{ui.preLaunch}</span>
           <h3>{canSubmit ? copy.readyToSubmit : statusHint}</h3>

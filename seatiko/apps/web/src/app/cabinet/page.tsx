@@ -47,16 +47,20 @@ import "./bookings.css";
 import "./history.css";
 import "./overview.css";
 
-type Section =
-  | "overview"
-  | "profile"
-  | "floor"
-  | "menu"
-  | "rules"
-  | "staff"
-  | "shifts"
-  | "reservations"
-  | "activity";
+const SECTIONS = ["overview", "profile", "floor", "menu", "rules", "staff", "shifts", "reservations", "activity"] as const;
+type Section = (typeof SECTIONS)[number];
+
+function isSection(value: string | null): value is Section {
+  return !!value && (SECTIONS as readonly string[]).includes(value);
+}
+
+/** Tab and venue from the address bar (?tab=shifts&venue=…): a refresh or a shared link reopens the same place. */
+function readCabinetUrl(): { tab: Section | null; venue: string | null } {
+  if (typeof window === "undefined") return { tab: null, venue: null };
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get("tab");
+  return { tab: isSection(tab) ? tab : null, venue: params.get("venue") };
+}
 
 /* Modern SVG Icons for crisp, accessible UI */
 function OverviewIcon() {
@@ -252,6 +256,8 @@ export default function CabinetPage() {
   const [apps, setApps] = useState<VenueApplication[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("overview");
+  // The tab named in the URL is applied once, after the first load (the venue list must be known).
+  const urlApplied = useRef(false);
   const [reservations, setReservations] = useState<RestaurantReservation[]>([]);
   const [focusBookingId, setFocusBookingId] = useState<string | null>(null);
   const [bookingsPeriod, setBookingsPeriod] = useState<BookingPeriod | undefined>(undefined);
@@ -334,10 +340,14 @@ export default function CabinetPage() {
       if (bookingList) setReservations(bookingList);
       setLoadFailed(false);
       setNow(Date.now());
+      const fromUrl = urlApplied.current ? null : readCabinetUrl();
       setSelectedId((current) => {
         if (current && applicationList.some((app) => app.id === current)) return current;
+        if (fromUrl?.venue && applicationList.some((app) => app.id === fromUrl.venue)) return fromUrl.venue;
         return applicationList[0]?.id ?? null;
       });
+      if (fromUrl?.tab) setSection(fromUrl.tab);
+      urlApplied.current = true;
     } catch (value) {
       // Only an expired session sends the owner back to login; a network hiccup shows a retry screen.
       if (value instanceof ApiError && (value.status === 401 || value.status === 403)) {
@@ -359,9 +369,24 @@ export default function CabinetPage() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  // Keeps the open tab and venue in the address bar (replace, so Back still leaves the cabinet).
   useEffect(() => {
-    const targetVenueId = selected ? selected.venue_id || selected.id : "";
-    if (!targetVenueId) return;
+    if (!urlApplied.current || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (section === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", section);
+    if (selectedId) url.searchParams.set("venue", selectedId);
+    else url.searchParams.delete("venue");
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
+  }, [section, selectedId]);
+
+  useEffect(() => {
+    // Shifts exist only for a published venue; a draft has none to warn about.
+    const targetVenueId = selected?.venue_id ?? "";
+    if (!targetVenueId) {
+      const timer = window.setTimeout(() => setShiftAlertCount(0), 0);
+      return () => window.clearTimeout(timer);
+    }
     let cancelled = false;
     // Shift dates are venue days (Chișinău), not the owner's local calendar.
     const todayStr = dayKey(Date.now());
@@ -660,7 +685,7 @@ export default function CabinetPage() {
                     {section === "menu" && cabinetCopy.menuSectionTitle}
                     {section === "rules" && ui.rulesKicker}
                     {section === "staff" && cabinetCopy.staffSubtitle}
-                    {section === "shifts" && cabinetCopy.shiftsSubtitle}
+                    {section === "shifts" && ui.shiftsKicker}
                     {section === "reservations" && ui.operations}
                     {section === "activity" && ui.auditKicker}
                   </span>
@@ -739,9 +764,18 @@ export default function CabinetPage() {
                 />
               )}
 
-              {section === "floor" && (
-                <CabinetFloorPanel venueId={effectiveVenueId} />
-              )}
+              {section === "floor" &&
+                (selected.venue_id ? (
+                  <CabinetFloorPanel venueId={selected.venue_id} />
+                ) : (
+                  <section className="owner-reservations">
+                    <div className="owner-section-empty">
+                      <span aria-hidden="true"><FloorIcon /></span>
+                      <h3>{ui.floorLockedTitle}</h3>
+                      <p>{ui.floorLockedText}</p>
+                    </div>
+                  </section>
+                ))}
 
               {section === "menu" && (
                 // The menu lives on the published venue; before publishing there is none yet.
@@ -756,13 +790,25 @@ export default function CabinetPage() {
                 <CabinetStaffPanel venueId={effectiveVenueId} />
               )}
 
-              {section === "shifts" && (
-                <CabinetShiftsPlanner
-                  venueId={effectiveVenueId}
-                  hoursText={selected.hours_text}
-                  onAlertCountChange={setShiftAlertCount}
-                />
-              )}
+              {section === "shifts" &&
+                (selected.venue_id ? (
+                  <CabinetShiftsPlanner
+                    venueId={selected.venue_id}
+                    hoursText={selected.hours_text}
+                    onAlertCountChange={setShiftAlertCount}
+                  />
+                ) : (
+                  <section className="owner-reservations">
+                    <div className="owner-section-empty">
+                      <span aria-hidden="true"><ShiftsIcon /></span>
+                      <h3>{ui.shiftsLockedTitle}</h3>
+                      <p>{ui.shiftsLockedText}</p>
+                      <button type="button" className="btn btn--secondary btn--sm owner-locked-action" onClick={() => openSection("staff")}>
+                        {ui.openTeam}
+                      </button>
+                    </div>
+                  </section>
+                ))}
 
               {section === "reservations" &&
                 (selected.venue_id ? (

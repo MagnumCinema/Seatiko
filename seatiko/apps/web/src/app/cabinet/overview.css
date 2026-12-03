@@ -429,7 +429,15 @@ html[data-theme="light"] .ov-venues button.active { border-color: #1f5a40; backg
 .ov-venue-text strong { font-size: .84rem; font-weight: 650; }
 .ov-venue-text small { color: var(--site-muted); font-size: .72rem; }
 .ov-venue-text .status-badge { white-space: nowrap; }
+/* The shared badge colours are made for dark surfaces; on a light card they need darker ink. */
+html[data-theme="light"] .ov-venue-text .status-badge { color: #4d5a52; background: rgba(43, 58, 50, .08); }
+html[data-theme="light"] .ov-venue-text :is(.status-submitted, .status-under_review, .status-pending) { color: var(--ov-warn); background: rgba(224, 160, 64, .16); }
+html[data-theme="light"] .ov-venue-text :is(.status-approved, .status-published) { color: var(--ov-ok); background: rgba(47, 122, 82, .12); }
+html[data-theme="light"] .ov-venue-text .status-rejected { color: var(--ov-danger); background: rgba(189, 91, 73, .12); }
 .ov-venues button > svg { color: var(--site-muted); }
+
+/* Locked tab (floor, shifts before publication): the way out to a tab that already works. */
+.owner-section-empty .owner-locked-action { margin-top: 18px; }
 
 /* ---------- Launch ---------- */
 
