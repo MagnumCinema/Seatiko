@@ -2885,6 +2885,26 @@ paths:
           required: true
           schema:
             type: string
+        - name: status
+          in: query
+          required: false
+          description: open (default — not finished) | closed (done/served/paid/cancelled) | all. Without status and day — everything.
+          schema:
+            type: string
+        - name: day
+          in: query
+          required: false
+          description: YYYY-MM-DD, a venue day (Europe/Chisinau); 400 invalid_date.
+          schema:
+            type: string
+            format: date
+        - name: updated_since
+          in: query
+          required: false
+          description: ISO time — only rows changed after it (refresh after a live event or a reconnect).
+          schema:
+            type: string
+            format: date-time
       responses:
         '200':
           description: OK
@@ -2965,6 +2985,26 @@ paths:
           required: true
           schema:
             type: string
+        - name: status
+          in: query
+          required: false
+          description: open (default — not finished) | closed (done/served/paid/cancelled) | all. Without status and day — everything.
+          schema:
+            type: string
+        - name: day
+          in: query
+          required: false
+          description: YYYY-MM-DD, a venue day (Europe/Chisinau); 400 invalid_date.
+          schema:
+            type: string
+            format: date
+        - name: updated_since
+          in: query
+          required: false
+          description: ISO time — only rows changed after it (refresh after a live event or a reconnect).
+          schema:
+            type: string
+            format: date-time
       responses:
         '200':
           description: OK
@@ -3024,6 +3064,8 @@ paths:
   /api/v1/staff/orders/{id}:
     patch:
       operationId: StaffUpdateOrderStatus
+      description: Forward only (SUBMITTED → PREPARING → READY → SERVED → PAID, skipping allowed), each stage time stamped
+        once; CANCELLED before SERVED with a reason. Anything else → 409 invalid_transition {from, to}; the same status is a no-op.
       summary: Staff Update Order Status
       tags:
         - Staff
@@ -3051,6 +3093,10 @@ paths:
               properties:
                 status:
                   type: string
+                reason:
+                  type: string
+                  maxLength: 300
+                  description: Required for CANCELLED (400 reason_required); the guest is told.
                 venue_id:
                   type: string
       responses:
@@ -3079,6 +3125,19 @@ paths:
           required: true
           schema:
             type: string
+        - name: day
+          in: query
+          required: false
+          description: YYYY-MM-DD — bookings of that venue day only, with guest_name; guest_phone needs venue.reservations.
+          schema:
+            type: string
+            format: date
+        - name: updated_since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
       responses:
         '200':
           description: OK
@@ -3197,6 +3256,12 @@ paths:
           required: true
           schema:
             type: string
+        - name: updated_since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
       responses:
         '200':
           description: OK
@@ -5008,6 +5073,8 @@ paths:
   /api/v1/restaurant/venues/{venueId}/staff/invite:
     post:
       operationId: InviteVenueStaff
+      description: An existing account joins at once (ACTIVE, told in the app); a new address gets an email with a link
+        /staff/join?invite=<token> valid 7 days (INVITED, BACKEND_TASKS №15).
       summary: Invite Venue Staff
       tags:
         - Restaurant owner
@@ -5036,6 +5103,10 @@ paths:
                 role:
                   type: string
                   description: Venue role key; empty picks the first role in the shift planner.
+                locale:
+                  type: string
+                  enum: [ru, ro, en]
+                  description: Language of the invitation email (else the inviter's).
       responses:
         '201':
           description: Created
@@ -7160,6 +7231,531 @@ paths:
                         size: { type: integer }
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/staff/reservations/{id}/seat:
+    post:
+      operationId: StaffSeatReservation
+      summary: Staff Seat Reservation
+      tags:
+        - Staff
+      description: "The guest arrived (BACKEND_TASKS №53); floor.tables or venue.reservations (403 permission_required). Same rules as the cabinet (409 too_early…)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reservation:
+                    $ref: '#/components/schemas/Reservation'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/reservations/{id}/no-show:
+    post:
+      operationId: StaffNoShowReservation
+      summary: Staff No-show Reservation
+      tags:
+        - Staff
+      description: "The guest did not come; floor.tables or venue.reservations."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reservation:
+                    $ref: '#/components/schemas/Reservation'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/waitlist/{id}/reopen:
+    post:
+      operationId: StaffReopenWaitlist
+      summary: Staff Reopen Waitlist
+      tags:
+        - Staff
+      description: "Undo «Ушёл» / «Не пришёл» within 30 minutes (undo_until): the entry is WAITING again in its place. 409 invalid_status (seated, or the guest left), 409 undo_expired, 409 conflict (the guest joined again)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entry:
+                    $ref: '#/components/schemas/WaitlistEntry'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/shifts/{shiftId}/withdraw:
+    post:
+      operationId: StaffWithdrawShiftRequest
+      summary: Withdraw Shift Request
+      tags:
+        - Staff
+      description: "The assigned person takes back their decline or swap request; the shift returns to its earlier status and the planners are told. 403 not theirs, 409 invalid_status, 409 shift_ended, 409 conflict (overlap)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: shiftId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  shift:
+                    type: object
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/stream:
+    get:
+      operationId: StaffStream
+      summary: Staff Live Stream
+      tags:
+        - Staff
+      description: "Server-Sent Events of a venue floor (BACKEND_TASKS №55). First `ready` {venue_id, kinds, at} — load the lists then; then `call`, `order`, `waitlist`, `table`, `reservation` events {id, op, status, venue_id} for the kinds the role may see; `resync` — reload everything. Comment ping every 25 s. Bearer token in the Authorization header (read with fetch)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venue_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/me/push:
+    get:
+      operationId: PushConfig
+      summary: Web Push Settings
+      tags:
+        - Accounts
+      description: "Whether pushes reach browsers (PUSH_TRANSPORT=webpush) and the VAPID public key to subscribe with."
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  public_key:
+                    type: string
+                  transport:
+                    type: string
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/me/push/subscriptions:
+    post:
+      operationId: PushSubscribe
+      summary: Save Push Subscription
+      tags:
+        - Accounts
+      description: "This browser's PushSubscription.toJSON(); only known push services (400 invalid_endpoint)."
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - endpoint
+                - keys
+              properties:
+                endpoint:
+                  type: string
+                  format: uri
+                keys:
+                  type: object
+                  properties:
+                    p256dh:
+                      type: string
+                    auth:
+                      type: string
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription:
+                    type: object
+        default:
+          $ref: '#/components/responses/APIError'
+    delete:
+      operationId: PushUnsubscribe
+      summary: Forget Push Subscription
+      tags:
+        - Accounts
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - endpoint
+              properties:
+                endpoint:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  removed:
+                    type: integer
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/invites/preview:
+    post:
+      operationId: StaffInvitePreview
+      summary: Invitation Preview
+      tags:
+        - Staff
+      description: "What an invitation link is for (BACKEND_TASKS №15). 404 invite_not_found, 409 invite_used, 409 invite_expired."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - token
+              properties:
+                token:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invite:
+                    type: object
+                    properties:
+                      venue_id: { type: string }
+                      venue_name: { $ref: '#/components/schemas/LocalizedString' }
+                      role: { type: string }
+                      role_name: { type: string }
+                      name: { type: string }
+                      email: { type: string }
+                      expires_at: { type: string, format: date-time }
+                      account_exists: { type: boolean }
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/invites/accept:
+    post:
+      operationId: StaffAcceptInviteByToken
+      summary: Accept Invitation Link
+      tags:
+        - Staff
+      description: "The signed-in person accepts the invitation of a link sent to their own address (403 email_mismatch)."
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - token
+              properties:
+                token:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/accept-invite:
+    post:
+      operationId: StaffRegisterByInvite
+      summary: Sign Up From Invitation
+      tags:
+        - Staff
+      description: "Creates the account with the invited address and joins the team; answers like /auth/register plus `staff`. 409 account_exists — sign in and use /staff/invites/accept."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - token
+                - first_name
+                - password
+              properties:
+                token:
+                  type: string
+                first_name:
+                  type: string
+                last_name:
+                  type: string
+                password:
+                  type: string
+                  minLength: 6
+                locale:
+                  type: string
+                  enum: [ru, ro, en]
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  user:
+                    type: object
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/request-join:
+    post:
+      operationId: StaffRequestJoin
+      summary: Request To Join By QR
+      tags:
+        - Staff
+      description: "Someone at the shift scanned the venue QR: PENDING_APPROVAL until the owner approves (an open invitation for the address is accepted at once). 400 invalid_qr, 409 qr_expired, 409 already_member, 409 staff_inactive."
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - qr
+              properties:
+                qr:
+                  type: string
+                name:
+                  type: string
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/staff/{staffId}/resend-invite:
+    post:
+      operationId: ResendStaffInvite
+      summary: Resend Staff Invitation
+      tags:
+        - Restaurant owner
+      description: "A new link valid 7 days (the old one stops working). 409 invalid_status (not INVITED), 409 too_soon {retry_after} within a minute."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: staffId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/staff/qr-invite:
+    get:
+      operationId: StaffQrInvite
+      summary: Shift QR Invite
+      tags:
+        - Restaurant owner
+      description: "The code to show as a QR on the cabinet screen; it changes every 10 minutes (refresh_at), a code works until expires_at. venue.staff_manage."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  venue_id:
+                    type: string
+                  token:
+                    type: string
+                  url:
+                    type: string
+                  refresh_at:
+                    type: string
+                    format: date-time
+                  expires_at:
+                    type: string
+                    format: date-time
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/staff/{staffId}/approve:
+    post:
+      operationId: ApproveStaffJoin
+      summary: Approve Join Request
+      tags:
+        - Restaurant owner
+      description: "Accepts someone who scanned the shift QR, in `role` (else the suggested one); they are told in the app. 409 invalid_status."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: staffId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/restaurant/venues/{venueId}/staff/{staffId}/decline:
+    post:
+      operationId: DeclineStaffJoin
+      summary: Decline Join Request
+      tags:
+        - Restaurant owner
+      description: "Drops a PENDING_APPROVAL request; the person may scan again."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: venueId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: staffId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        default:
+          $ref: '#/components/responses/APIError'
 components:
   securitySchemes:
     BearerAuth:
@@ -8308,6 +8904,32 @@ components:
           type: string
           format: date-time
           description: 18+ items were removed because the guest's 18+ permission was revoked.
+        preparing_at:
+          type: string
+          format: date-time
+          description: When the kitchen took it (each stage is stamped once, BACKEND_TASKS №52).
+        ready_at:
+          type: string
+          format: date-time
+        served_at:
+          type: string
+          format: date-time
+        cancelled_at:
+          type: string
+          format: date-time
+        cancel_reason:
+          type: string
+          description: Why the venue cancelled it (the guest is told).
+        table_id:
+          type: string
+          description: Staff lists only — the table of the QR session, else the booking's main table.
+        table_number:
+          type: integer
+          description: Staff lists only.
+        table_numbers:
+          type: array
+          items: { type: integer }
+          description: Staff lists only, when the booking holds several tables.
     OrderItem:
       type: object
       properties:
@@ -8575,10 +9197,25 @@ components:
           type: string
         status:
           type: string
-          description: INVITED | ACTIVE | REVOKED (deactivated, BACKEND_TASKS №44)
+          description: INVITED (link sent) | PENDING_APPROVAL (scanned the shift QR, BACKEND_TASKS №15) | ACTIVE | REVOKED (deactivated, BACKEND_TASKS №44)
         phone:
           type: string
         created_at:
+          type: string
+          format: date-time
+        name:
+          type: string
+        on_shift:
+          type: boolean
+        invited_at:
+          type: string
+          format: date-time
+          description: When the last invitation went out (BACKEND_TASKS №15).
+        invite_expires_at:
+          type: string
+          format: date-time
+          description: INVITED only — the link stops working then; resend-invite issues a new one.
+        accepted_at:
           type: string
           format: date-time
     Table:
@@ -9214,6 +9851,12 @@ components:
             - VENUE_RESTORED
             - BOOKING_PAUSED_BY_ADMIN
             - BOOKING_RESUMED_BY_ADMIN
+            - ORDER_CANCELLED
+            - SHIFT_DECLINED
+            - SHIFT_SWAP_REQUESTED
+            - SHIFT_REQUEST_WITHDRAWN
+            - STAFF_JOIN_REQUESTED
+            - STAFF_INVITED
         application_id:
           type: string
           description: The application a moderation notification is about (BACKEND_TASKS №76).
@@ -9237,6 +9880,12 @@ components:
         read_at:
           type: string
           format: date-time
+        shift_id:
+          type: string
+          description: SHIFT_* — the shift; `at` is its start (BACKEND_TASKS №55).
+        staff_name:
+          type: string
+          description: SHIFT_* and STAFF_JOIN_REQUESTED — the person.
     VenueScheduleSlot:
       type: object
       properties:
@@ -9277,6 +9926,22 @@ components:
         status:
           type: string
         created_at:
+          type: string
+          format: date-time
+        table_number:
+          type: integer
+        accepted_at:
+          type: string
+          format: date-time
+        accepted_by:
+          type: string
+          description: User id of who took the call (BACKEND_TASKS №52).
+        accepted_by_name:
+          type: string
+        done_at:
+          type: string
+          format: date-time
+        updated_at:
           type: string
           format: date-time
     WaitlistEntry:
@@ -9327,6 +9992,26 @@ components:
           type: integer
         venue_name:
           $ref: '#/components/schemas/LocalizedString'
+        notified_via:
+          type: array
+          items:
+            type: string
+            enum: [app, sms]
+          description: How the guest was called (BACKEND_TASKS №56).
+        call_expires_at:
+          type: string
+          format: date-time
+          description: READY — the held table is released after this.
+        closed_by:
+          type: string
+          enum: [guest, staff, system]
+        undo_until:
+          type: string
+          format: date-time
+          description: Closed by staff or by the call expiry — reopen works until then.
+        updated_at:
+          type: string
+          format: date-time
     WaitlistInput:
       type: object
       properties:
@@ -9347,6 +10032,10 @@ components:
           type: string
         source:
           type: string
+        locale:
+          type: string
+          enum: [ru, ro, en]
+          description: Language of the "table ready" SMS (else the account's, else Russian).
     WaitlistSummary:
       type: object
       properties:

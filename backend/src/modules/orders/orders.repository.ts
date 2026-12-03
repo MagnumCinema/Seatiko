@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { menuItems, orderItems, orders, venues } from '../../database/schema/index.js';
+import { menuItems, orderItems, orders, reservationTables, sessions, tables, venues } from '../../database/schema/index.js';
 
 export type OrderRow = typeof orders.$inferSelect;
 export type OrderItemRow = typeof orderItems.$inferSelect;
@@ -14,6 +14,14 @@ export type OrderRecord = OrderRow & {
   unavailable: Set<string>;
 };
 export type Db = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
+
+/** Which orders of a venue the staff panel asks for (BACKEND_TASKS №52). */
+export type StaffOrderFilter = { open: boolean; closed: boolean; dayStart?: Date; dayEnd?: Date; updatedSince?: Date };
+/** Where an order is served: the table of its session, else the tables its booking holds (primary first). */
+export type OrderTables = { tableId: string; numbers: number[] };
+
+const OPEN = ['SUBMITTED', 'PREPARING', 'READY', 'SERVED'];
+const CLOSED = ['PAID', 'CANCELLED'];
 
 @Injectable()
 export class OrdersRepository {
@@ -43,6 +51,57 @@ export class OrdersRepository {
 
   async byId(id: string, db: Db = this.db): Promise<OrderRecord | undefined> {
     return (await this.load(eq(orders.id, id), db))[0];
+  }
+
+  /** Locks the order row for a status change (two waiters tapping at once). */
+  async lock(db: Db, id: string): Promise<OrderRecord | undefined> {
+    await db.select({ id: orders.id }).from(orders).where(eq(orders.id, id)).for('update');
+    return this.byId(id, db);
+  }
+
+  /**
+   * A venue's orders for the staff panel: open ones (preorders due by the end of `dayEnd`, when given)
+   * and closed ones (on that venue day, when given); only those changed after `updatedSince`.
+   */
+  staffOrders(venueId: string, f: StaffOrderFilter): Promise<OrderRecord[]> {
+    const open = f.open
+      ? and(inArray(orders.status, OPEN), f.dayEnd ? or(eq(orders.preorder, false), isNull(orders.kitchenAt), lt(orders.kitchenAt, f.dayEnd.toISOString())) : undefined)
+      : undefined;
+    const closedAt = sql`coalesce(${orders.paidAt}, ${orders.cancelledAt}, ${orders.updatedAt})`;
+    const closed = f.closed
+      ? and(inArray(orders.status, CLOSED), f.dayStart ? gte(closedAt, f.dayStart.toISOString()) : undefined, f.dayEnd ? lt(closedAt, f.dayEnd.toISOString()) : undefined)
+      : undefined;
+    // Neither a day nor a status: every order, as the list always returned.
+    const status = f.open && f.closed && !f.dayStart ? undefined : or(open, closed);
+    return this.load(and(eq(orders.venueId, venueId), status, f.updatedSince ? gt(orders.updatedAt, f.updatedSince.toISOString()) : undefined));
+  }
+
+  /** Tables of orders: the session's table, else the booking's tables (for a preorder not seated yet). */
+  async tablesOf(list: Array<Pick<OrderRow, 'id' | 'sessionId' | 'reservationId'>>, db: Db = this.db): Promise<Map<string, OrderTables>> {
+    const sessionIds = [...new Set(list.map((o) => o.sessionId).filter(Boolean))];
+    const bookingIds = [...new Set(list.map((o) => o.reservationId).filter(Boolean))];
+    const seated = sessionIds.length
+      ? await db.select({ id: sessions.id, tableId: sessions.tableId, number: tables.number }).from(sessions).leftJoin(tables, eq(tables.id, sessions.tableId)).where(inArray(sessions.id, sessionIds))
+      : [];
+    const held = bookingIds.length
+      ? await db
+          .select({ reservationId: reservationTables.reservationId, tableId: reservationTables.tableId, number: tables.number })
+          .from(reservationTables)
+          .innerJoin(tables, eq(tables.id, reservationTables.tableId))
+          .where(inArray(reservationTables.reservationId, bookingIds))
+          .orderBy(asc(reservationTables.reservationId), asc(reservationTables.position))
+      : [];
+    const out = new Map<string, OrderTables>();
+    for (const o of list) {
+      const s = o.sessionId ? seated.find((x) => x.id === o.sessionId) : undefined;
+      if (s?.tableId) {
+        out.set(o.id, { tableId: s.tableId, numbers: s.number ? [s.number] : [] });
+        continue;
+      }
+      const mine = held.filter((h) => h.reservationId === o.reservationId);
+      if (mine.length) out.set(o.id, { tableId: mine[0].tableId, numbers: mine.map((h) => h.number) });
+    }
+    return out;
   }
 
   /** The reservation's preorder that is not cancelled. */

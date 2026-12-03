@@ -151,6 +151,9 @@ export const notifications = pgTable(
     applicationId: text().notNull().default(''),
     /** Text for the recipient: the reject reason or the moderator's note. */
     note: text().notNull().default(''),
+    /** The shift a SHIFT_* notification is about, and its person's name (BACKEND_TASKS №55). */
+    shiftId: text().notNull().default(''),
+    staffName: text().notNull().default(''),
     at: ts('at'),
     createdAt: ts('created_at').notNull().defaultNow(),
     readAt: ts('read_at'),

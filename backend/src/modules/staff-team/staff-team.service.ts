@@ -1,12 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import type { Env } from '../../config/env.schema.js';
+import { Mailer } from '../../integrations/messaging/mailer.js';
+import { presentUser } from '../accounts/accounts.presenter.js';
+import { AccountsService } from '../accounts/accounts.service.js';
 import { badRequest, conflict, forbidden, notFound, pgCode } from '../../core/errors/domain-error.js';
-import { Clock, formatDbTime, venueLocalParts } from '../../core/time/time.js';
+import { Clock, formatDbTime, VENUE_TIME_ZONE, venueLocalParts, venueLocalTime } from '../../core/time/time.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { SHIFT_REQUEST, type ShiftRequestEvent } from '../staff-live/staff-live.events.js';
 import { VenueActivityService } from '../venue-activity/venue-activity.js';
 import { VenueAccessService } from '../venue-access/venue-access.service.js';
 import type { ActivityChange } from '../../database/schema/index.js';
 import { type RoleLabel, VenueRolesService } from '../venue-roles/venue-roles.service.js';
-import { addDays, dayDiff, SHIFT_RESPONSES, type ShiftProblem, shiftProblems, validDate } from './domain/shift-rules.js';
+import { inviteMail, mailLocale } from './domain/invite-mail.js';
+import { hashInviteToken, INVITE_RESEND_COOLDOWN_SECONDS, INVITE_TTL_DAYS, looksLikeInviteToken, newInviteToken, qrKey, qrToken, readQrToken } from './domain/join-tokens.js';
+import { addDays, dayDiff, SHIFT_RESPONSES, type ShiftProblem, shiftProblems, strictMinutes, validDate } from './domain/shift-rules.js';
 import { patternProblem, workDays } from './domain/shift-patterns.js';
 import { type MemberRow, type PatternRow, type ShiftRow, StaffTeamRepository, type Tx } from './staff-team.repository.js';
 
@@ -65,10 +75,17 @@ const presentMember = (m: MemberRow, displayName?: string | null) => {
     on_shift: m.onShift,
     ...(m.phone ? { phone: m.phone } : {}),
     created_at: formatDbTime(m.createdAt),
+    // Invitation by link (BACKEND_TASKS №15).
+    ...(m.invitedAt ? { invited_at: formatDbTime(m.invitedAt) } : {}),
+    ...(m.status === 'INVITED' && m.inviteExpiresAt ? { invite_expires_at: formatDbTime(m.inviteExpiresAt) } : {}),
+    ...(m.acceptedAt ? { accepted_at: formatDbTime(m.acceptedAt) } : {}),
   };
 };
 
 type Labels = Map<string, RoleLabel>;
+
+/** Shifts go only to members on the team: not removed (REVOKED), not still asking to join. */
+const schedulable = (m: MemberRow) => m.status !== 'REVOKED' && m.status !== 'PENDING_APPROVAL';
 
 /** A shift with its role label: role_name is the owner's custom name ('' = translated preset name). */
 const presentShift = (s: ShiftRow, labels?: Labels) => {
@@ -99,13 +116,43 @@ const presentShift = (s: ShiftRow, labels?: Labels) => {
 const shiftLabel = (s: { staffName: string; date: string; startTime: string; endTime: string }) => `${s.staffName} · ${s.date} ${s.startTime}–${s.endTime}`;
 @Injectable()
 export class StaffTeamService {
+  private readonly logger = new Logger(StaffTeamService.name);
+  private readonly siteUrl: string;
+  private readonly qrKey: Buffer;
+
   constructor(
     private readonly repo: StaffTeamRepository,
     private readonly access: VenueAccessService,
     private readonly roles: VenueRolesService,
     private readonly journal: VenueActivityService,
+    private readonly notifications: NotificationsService,
+    private readonly events: EventEmitter2,
+    private readonly mailer: Mailer,
+    private readonly accounts: AccountsService,
     private readonly clock: Clock,
-  ) {}
+    config: ConfigService<Env, true>,
+  ) {
+    this.siteUrl = config.get('PUBLIC_SITE_URL', { infer: true }).replace(/\/$/, '');
+    this.qrKey = qrKey(config.get('JWT_SECRET', { infer: true }));
+  }
+
+  /** The instant a shift starts (venue time). */
+  private shiftStart(s: ShiftRow): Date {
+    const [y, m, d] = s.date.split('-').map(Number);
+    return venueLocalTime(y, m, d, strictMinutes(s.startTime) ?? 0);
+  }
+
+  /**
+   * Tells the people who plan shifts (the owner and members with venue.shifts_manage, not the person
+   * themselves) that someone declined a shift, asked for a swap or took that back — in the app, and
+   * by push to their browsers (StaffPushListener).
+   */
+  private async tellPlanners(s: ShiftRow, kind: ShiftRequestEvent['kind'], actorId: string) {
+    const planners = (await this.access.usersWith(s.venueId, 'venue.shifts_manage')).filter((id) => id !== actorId);
+    const at = this.shiftStart(s);
+    await this.notifications.send(kind, planners, { venueId: s.venueId, shiftId: s.id, staffName: s.staffName, at });
+    this.events.emit(SHIFT_REQUEST, { venueId: s.venueId, shiftId: s.id, staffName: s.staffName, kind, at, actorId } satisfies ShiftRequestEvent);
+  }
 
   /** A journal entry about a team member or shift (BACKEND_TASKS №33). */
   private log(venueId: string, actorId: string, action: string, target: { type: 'staff' | 'shift'; id: string; label: string }, extra: { changes?: ActivityChange[]; note?: string } = {}) {
@@ -126,8 +173,11 @@ export class StaffTeamService {
     return this.clock.now().toISOString();
   }
 
-  /** An existing account joins at once (and becomes staff); a new email gets an invite to accept after sign-up. */
-  async invite(ownerId: string, id: string, email: string, name = '', role = '') {
+  /**
+   * An existing account joins at once (and becomes staff, told in the app); a new email gets an
+   * invitation link by email (BACKEND_TASKS №15), in `locale` or the inviting person's language.
+   */
+  async invite(ownerId: string, id: string, email: string, name = '', role = '', locale = '') {
     const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
     const venueId = standing.venueId;
     const addr = email.trim().toLowerCase();
@@ -138,6 +188,8 @@ export class StaffTeamService {
     const existing = await this.repo.memberByEmail(venueId, addr);
     if (existing) throw conflict('already_member', { staff_id: existing.id, status: existing.status });
     const user = await this.repo.userByEmail(addr);
+    const now = this.clock.now();
+    const link = user ? undefined : newInviteToken();
     const member = await this.repo
       .insertMember({
       id: randomUUID(),
@@ -148,15 +200,187 @@ export class StaffTeamService {
       role: roleKey,
       status: user ? 'ACTIVE' : 'INVITED',
       onShift: false,
-      createdAt: this.now(),
+      createdAt: now.toISOString(),
+      invitedAt: now.toISOString(),
+      invitedBy: ownerId,
+      ...(user ? { acceptedAt: now.toISOString() } : { inviteTokenHash: link!.hash, inviteExpiresAt: this.inviteExpiry(now) }),
     })
       .catch((error: unknown) => {
         if (pgCode(error) === '23505') throw conflict('already_member');
         throw error;
       });
-    if (user) await this.repo.makeStaff(user.id, this.now());
+    if (user) {
+      await this.repo.makeStaff(user.id, this.now());
+      await this.notifications.send('STAFF_INVITED', [user.id], { venueId });
+    }
     await this.log(venueId, ownerId, 'STAFF_INVITED', { type: 'staff', id: member.id, label: member.name || addr }, { changes: [{ field: 'role', before: null, after: roleKey }] });
+    if (link) await this.mailInvite(member, link.token, ownerId, locale);
     return presentMember(member);
+  }
+
+  private inviteExpiry(from: Date): string {
+    return new Date(from.getTime() + INVITE_TTL_DAYS * 86_400_000).toISOString();
+  }
+
+  /** The page that accepts an invitation: /staff/join?invite=<token>. */
+  private joinLink(param: 'invite' | 'qr', token: string): string {
+    return `${this.siteUrl}/staff/join?${param}=${encodeURIComponent(token)}`;
+  }
+
+  /** The invitation email; a delivery failure is in the outbox, the invitation stands. */
+  private async mailInvite(m: MemberRow, token: string, inviterId: string, locale = '') {
+    const [venue, inviter] = await Promise.all([this.repo.venueName(m.venueId), this.repo.user(inviterId)]);
+    const lang = mailLocale(locale || inviter?.locale);
+    const mail = inviteMail(lang, {
+      venue: venue?.[lang] || venue?.ru || 'Seatiko',
+      inviter: inviter?.displayName || '',
+      link: this.joinLink('invite', token),
+      expiresAt: m.inviteExpiresAt ? new Date(m.inviteExpiresAt) : new Date(this.inviteExpiry(this.clock.now())),
+      timeZone: VENUE_TIME_ZONE,
+    });
+    const receipt = await this.mailer.send({ to: m.email, ...mail, kind: 'staff_invite', sensitive: true });
+    if (receipt.status === 'FAILED') this.logger.warn(`staff invite ${m.id}: email not delivered`);
+  }
+
+  /** «Отправить ещё раз»: a new link (the old one stops working) valid INVITE_TTL_DAYS from now. */
+  async resendInvite(ownerId: string, id: string, staffId: string, locale = '') {
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
+    const m = await this.teamMember(standing.venueId, staffId);
+    await this.roles.checkGrant(standing, m.role);
+    if (m.status !== 'INVITED') throw conflict('invalid_status', { status: m.status });
+    const now = this.clock.now();
+    const last = m.invitedAt ? new Date(m.invitedAt).getTime() : 0;
+    const wait = Math.ceil((last + INVITE_RESEND_COOLDOWN_SECONDS * 1000 - now.getTime()) / 1000);
+    if (wait > 0) throw conflict('too_soon', { retry_after: wait });
+    const link = newInviteToken();
+    const updated = await this.repo.updateMember(staffId, { inviteTokenHash: link.hash, invitedAt: now.toISOString(), inviteExpiresAt: this.inviteExpiry(now), invitedBy: ownerId });
+    await this.mailInvite(updated, link.token, ownerId, locale);
+    return presentMember(updated);
+  }
+
+  /** The open invitation behind a link: 404 unknown, 409 invite_used, 409 invite_expired. */
+  private async openInvite(token: string): Promise<MemberRow> {
+    const m = looksLikeInviteToken(token) ? await this.repo.memberByInviteHash(hashInviteToken(token)) : undefined;
+    if (!m) throw notFound('invite_not_found');
+    if (m.status !== 'INVITED') throw conflict('invite_used');
+    if (m.inviteExpiresAt && new Date(m.inviteExpiresAt).getTime() <= this.clock.now().getTime()) throw conflict('invite_expired');
+    return m;
+  }
+
+  /** What the join page shows before accepting: the venue, the role, the address it went to. */
+  async invitePreview(token: string) {
+    const m = await this.openInvite(token);
+    const [venue, labels, account] = await Promise.all([this.repo.venueName(m.venueId), this.roles.labels([m.venueId]), this.repo.userByEmail(m.email)]);
+    const label = labels.get(`${m.venueId}\u0000${m.role}`);
+    return {
+      venue_id: m.venueId,
+      venue_name: venue ?? { ru: '', en: '', ro: '' },
+      role: m.role,
+      role_name: label?.name ?? '',
+      ...(m.name ? { name: m.name } : {}),
+      email: m.email,
+      ...(m.inviteExpiresAt ? { expires_at: formatDbTime(m.inviteExpiresAt) } : {}),
+      // An account with this address exists: the page asks to sign in instead of signing up.
+      account_exists: !!account,
+    };
+  }
+
+  /** Links a membership to the account, makes the person staff and journals the join. */
+  private async join(m: MemberRow, userId: string, actorId = userId) {
+    // The token hash stays: the link then answers invite_used (sign in) instead of not found.
+    const updated = await this.repo.updateMember(m.id, { userId, status: 'ACTIVE', acceptedAt: this.now() });
+    await this.repo.makeStaff(userId, this.now());
+    await this.log(m.venueId, actorId, 'STAFF_JOINED', { type: 'staff', id: m.id, label: m.name || m.email }, { changes: [{ field: 'status', before: m.status, after: 'ACTIVE' }] });
+    return updated;
+  }
+
+  /** The signed-in person accepts the invitation of the link; it must be their address (403 email_mismatch). */
+  async acceptInvite(userId: string, token: string) {
+    const m = await this.openInvite(token);
+    const user = await this.repo.user(userId);
+    if (!user) throw notFound('not_found');
+    if (user.email.toLowerCase() !== m.email.toLowerCase()) throw forbidden('email_mismatch');
+    const joined = await this.join(m, userId);
+    await this.repo.confirmEmail(userId, this.now());
+    return presentMember(joined);
+  }
+
+  /**
+   * Signs up from the invitation link with the invited address and joins the team: answers like
+   * /auth/register plus the membership. 409 account_exists — sign in and accept instead.
+   */
+  async registerByInvite(input: { token: string; first_name: string; last_name?: string; password: string; locale?: string }) {
+    const m = await this.openInvite(input.token);
+    if (await this.repo.userByEmail(m.email)) throw conflict('account_exists');
+    const session = await this.accounts
+      .register({ email: m.email, password: input.password, first_name: input.first_name, last_name: input.last_name ?? '', ...(input.locale ? { locale: input.locale } : {}) })
+      .catch((error: unknown) => {
+        if ((error as { code?: string }).code === 'email_taken') throw conflict('account_exists');
+        throw error;
+      });
+    const staff = await this.join(m, session.user.id);
+    // The link came to this address: no separate confirmation email is needed.
+    await this.repo.confirmEmail(session.user.id, this.now());
+    return { ...session, user: presentUser(await this.accounts.user(session.user.id)), staff: presentMember(staff) };
+  }
+
+  /** The shift QR for the cabinet screen: it changes every 10 minutes, a code works for 10–20. */
+  async qrInvite(ownerId: string, id: string) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
+    const qr = qrToken(this.qrKey, venueId, this.clock.now());
+    return { venue_id: venueId, token: qr.token, url: this.joinLink('qr', qr.token), refresh_at: qr.refreshAt.toISOString(), expires_at: qr.expiresAt.toISOString() };
+  }
+
+  /**
+   * Someone at the shift scanned the QR: a request the owner approves in one click
+   * (PENDING_APPROVAL, no access until then). An open invitation for this address is accepted at
+   * once; a second scan returns the same request. 400 invalid_qr, 409 qr_expired, 409 already_member,
+   * 409 staff_inactive (removed from the team: the owner can bring them back).
+   */
+  async requestJoin(userId: string, qr: string, name = '') {
+    const read = readQrToken(this.qrKey, qr.trim(), this.clock.now());
+    if (!read) throw badRequest('invalid_qr');
+    if (read === 'expired') throw conflict('qr_expired');
+    const { venueId } = read;
+    const user = await this.repo.user(userId);
+    if (!user) throw notFound('not_found');
+    const existing = await this.repo.memberOf(venueId, user);
+    if (existing?.status === 'ACTIVE') throw conflict('already_member', { staff_id: existing.id });
+    if (existing?.status === 'REVOKED') throw conflict('staff_inactive');
+    if (existing?.status === 'PENDING_APPROVAL') return presentMember(existing);
+    if (existing?.status === 'INVITED') return presentMember(await this.join(existing, userId));
+    const who = name.trim() || user.displayName || `${user.firstName} ${user.lastName}`.trim();
+    const member = await this.repo
+      .insertMember({ id: randomUUID(), venueId, userId, name: who, email: user.email.toLowerCase(), role: await this.roles.resolveKey(venueId, ''), status: 'PENDING_APPROVAL', onShift: false, createdAt: this.now() })
+      .catch((error: unknown) => {
+        if (pgCode(error) === '23505') throw conflict('already_member');
+        throw error;
+      });
+    const managers = (await this.access.usersWith(venueId, 'venue.staff_manage')).filter((id) => id !== userId);
+    await this.notifications.send('STAFF_JOIN_REQUESTED', managers, { venueId, staffName: who || user.email });
+    return presentMember(member);
+  }
+
+  /** «Принять»: the person who scanned the QR joins in `role` (else the role suggested). */
+  async approve(ownerId: string, id: string, staffId: string, role = '') {
+    const standing = await this.access.requireStanding(ownerId, id, 'venue.staff_manage');
+    const m = await this.teamMember(standing.venueId, staffId);
+    if (m.status !== 'PENDING_APPROVAL') throw conflict('invalid_status', { status: m.status });
+    const roleKey = role ? await this.roles.resolveKey(standing.venueId, role) : m.role;
+    await this.roles.checkGrant(standing, roleKey);
+    if (roleKey !== m.role) await this.repo.updateMember(staffId, { role: roleKey });
+    const joined = await this.join({ ...m, role: roleKey }, m.userId, ownerId);
+    await this.notifications.send('STAFF_INVITED', [m.userId], { venueId: standing.venueId });
+    return presentMember(joined);
+  }
+
+  /** «Отклонить»: the request is dropped; the person may scan again. */
+  async declineJoin(ownerId: string, id: string, staffId: string) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
+    const m = await this.teamMember(venueId, staffId);
+    if (m.status !== 'PENDING_APPROVAL') throw conflict('invalid_status', { status: m.status });
+    await this.repo.deleteMember(staffId);
+    return { ok: true };
   }
 
   async team(ownerId: string, id: string) {
@@ -255,9 +479,9 @@ export class StaffTeamService {
     if (!user || !m) throw notFound('not_found');
     if (m.status !== 'INVITED' && m.status !== 'ACTIVE') throw conflict('conflict');
     if (m.email && m.email.toLowerCase() !== user.email.toLowerCase()) throw forbidden();
-    const updated = await this.repo.updateMember(inviteId, { userId, status: 'ACTIVE' });
+    if (m.status === 'INVITED') return presentMember(await this.join(m, userId));
+    const updated = await this.repo.updateMember(inviteId, { userId });
     await this.repo.makeStaff(userId, this.now());
-    if (m.status !== 'ACTIVE') await this.log(m.venueId, userId, 'STAFF_JOINED', { type: 'staff', id: m.id, label: m.name || m.email }, { changes: [{ field: 'status', before: m.status, after: 'ACTIVE' }] });
     return presentMember(updated);
   }
 
@@ -310,7 +534,7 @@ export class StaffTeamService {
     const venueId = await this.access.requireCapability(ownerId, id, 'venue.shifts_manage');
     const m = await this.repo.member((input.staff_id ?? '').trim());
     if (!m || m.venueId !== venueId) throw badRequest('bad_request');
-    if (m.status === 'REVOKED') throw conflict('staff_inactive');
+    if (!schedulable(m)) throw conflict('staff_inactive');
     const date = (input.date ?? '').trim();
     const start = (input.start_time ?? '').trim();
     const end = (input.end_time ?? '').trim();
@@ -361,7 +585,7 @@ export class StaffTeamService {
       }
       for (const raw of input.dates) {
         const date = raw.trim();
-        if (m.status === 'REVOKED') {
+        if (!schedulable(m)) {
           skipped.push({ staff_id: m.id, date, reason: 'inactive' });
           continue;
         }
@@ -390,7 +614,7 @@ export class StaffTeamService {
       const m = await this.repo.member(s.staffId);
       // Removed people are not copied; deactivated ones and days already over are reported.
       if (!m || m.venueId !== venueId) continue;
-      if (m.status === 'REVOKED') {
+      if (!schedulable(m)) {
         skipped.push({ staff_id: m.id, date, reason: 'inactive' });
         continue;
       }
@@ -582,7 +806,7 @@ export class StaffTeamService {
     if (!s || s.venueId !== venueId) throw notFound('not_found');
     const m = await this.repo.member(newStaffId);
     if (!m || m.venueId !== venueId || m.id === s.staffId) throw badRequest('bad_request');
-    if (m.status === 'REVOKED') throw conflict('staff_inactive');
+    if (!schedulable(m)) throw conflict('staff_inactive');
     const placed = await this.place(m, { date: s.date, start: s.startTime, end: s.endTime }, { exceptId: s.id, allowShortRest: true }, (tx) =>
       this.repo.updateShift(shiftId, { staffId: m.id, staffName: m.name || m.email, role: m.role || s.role, status: 'PENDING', reason: '', updatedAt: this.now() }, tx),
     );
@@ -600,7 +824,10 @@ export class StaffTeamService {
     return this.presentShifts(await this.repo.shiftsOfMembers(memberships.map((m) => m.id)));
   }
 
-  /** Confirm, decline or ask for a swap: the assigned person, the owner or an admin. */
+  /**
+   * Confirm, decline or ask for a swap: the assigned person, the owner or an admin. A decline or swap
+   * request remembers the status it replaced (to take it back, `withdraw`) and tells the planners.
+   */
   async respond(userId: string, shiftId: string, response: string, reason = '') {
     const user = await this.repo.user(userId);
     if (!user) throw notFound('not_found');
@@ -618,8 +845,45 @@ export class StaffTeamService {
       const clash = shiftProblems({ date: s.date, startTime: s.startTime, endTime: s.endTime }, confirmed, '1970-01-01', 0).includes('overlap');
       if (clash) throw conflict('conflict', { reason: 'overlap' });
     }
-    const updated = await this.repo.updateShift(shiftId, { status, ...(reason.trim() ? { reason: reason.trim() } : {}), updatedAt: this.now() });
+    const request = status === 'DECLINED' || status === 'SWAP_REQUESTED';
+    const before = s.status === 'PENDING' || s.status === 'CONFIRMED' ? s.status : s.statusBeforeRequest || 'PENDING';
+    const updated = await this.repo.updateShift(shiftId, {
+      status,
+      ...(reason.trim() ? { reason: reason.trim() } : {}),
+      statusBeforeRequest: request ? before : '',
+      updatedAt: this.now(),
+    });
     if (s.status !== status) await this.log(s.venueId, userId, 'SHIFT_RESPONDED', { type: 'shift', id: shiftId, label: shiftLabel(s) }, { changes: [{ field: 'status', before: s.status, after: status }], note: reason.trim() });
+    if (request && s.status !== status && assigned) await this.tellPlanners(updated, status === 'DECLINED' ? 'SHIFT_DECLINED' : 'SHIFT_SWAP_REQUESTED', userId);
+    return this.presentOne(updated);
+  }
+
+  /**
+   * The person takes back their decline or swap request (PR #49 review): the shift returns to the
+   * status it had (waiting or confirmed) if it has not ended and does not clash with what they hold
+   * now; the planners are told.
+   */
+  async withdraw(userId: string, shiftId: string) {
+    const user = await this.repo.user(userId);
+    if (!user) throw notFound('not_found');
+    const s = await this.repo.shift(shiftId);
+    if (!s) throw notFound('not_found');
+    const m = await this.repo.member(s.staffId);
+    const assigned = Boolean(m && (m.userId === userId || m.email.toLowerCase() === user.email.toLowerCase()));
+    if (!m || !assigned) throw forbidden();
+    if (s.status !== 'DECLINED' && s.status !== 'SWAP_REQUESTED') throw conflict('invalid_status');
+    const back = s.statusBeforeRequest || 'PENDING';
+    const p = venueLocalParts(this.clock.now());
+    const updated = await this.repo.personLocked(m.userId || m.email.toLowerCase(), async (tx) => {
+      const ids = await this.repo.personMemberIds(m, tx);
+      const others = await this.repo.shiftsAround(ids, addDays(s.date, -1), addDays(s.date, 1), s.id, undefined, tx);
+      const problems = shiftProblems(s, others, this.venueToday(), p.hour * 60 + p.minute);
+      if (problems.includes('ended') || problems.includes('invalid_time')) throw conflict('shift_ended');
+      if (problems.includes('overlap')) throw conflict('conflict', { reason: 'overlap' });
+      return this.repo.updateShift(shiftId, { status: back, reason: '', statusBeforeRequest: '', updatedAt: this.now() }, tx);
+    });
+    await this.log(s.venueId, userId, 'SHIFT_REQUEST_WITHDRAWN', { type: 'shift', id: shiftId, label: shiftLabel(s) }, { changes: [{ field: 'status', before: s.status, after: back }] });
+    await this.tellPlanners(updated, 'SHIFT_REQUEST_WITHDRAWN', userId);
     return this.presentOne(updated);
   }
 }

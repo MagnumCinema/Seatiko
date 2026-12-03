@@ -39,6 +39,8 @@ export class NotificationsRepository {
         orderId: notifications.orderId,
         applicationId: notifications.applicationId,
         note: notifications.note,
+        shiftId: notifications.shiftId,
+        staffName: notifications.staffName,
         at: notifications.at,
         createdAt: notifications.createdAt,
         readAt: notifications.readAt,

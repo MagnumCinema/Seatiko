@@ -35,8 +35,8 @@ export class WaitlistRepository {
     await tx.update(waitlistEntries).set(patch).where(eq(waitlistEntries.id, id));
   }
 
-  async hasActive(userId: string, venueId: string): Promise<boolean> {
-    const [row] = await this.db
+  async hasActive(userId: string, venueId: string, db: Db = this.db): Promise<boolean> {
+    const [row] = await db
       .select({ id: waitlistEntries.id })
       .from(waitlistEntries)
       .where(and(eq(waitlistEntries.userId, userId), eq(waitlistEntries.venueId, venueId), inArray(waitlistEntries.status, ['WAITING', 'READY'])))
@@ -48,12 +48,18 @@ export class WaitlistRepository {
     return this.db.select().from(waitlistEntries).where(eq(waitlistEntries.userId, userId)).orderBy(desc(waitlistEntries.createdAt));
   }
 
-  /** Active entries of the venue plus the ones closed after `cutoff`. */
-  forVenue(venueId: string, cutoff: Date): Promise<EntryRow[]> {
+  /** Active entries of the venue plus the ones closed after `cutoff`; only those changed after `updatedSince`. */
+  forVenue(venueId: string, cutoff: Date, updatedSince?: Date): Promise<EntryRow[]> {
     return this.db
       .select()
       .from(waitlistEntries)
-      .where(and(eq(waitlistEntries.venueId, venueId), or(inArray(waitlistEntries.status, ['WAITING', 'READY']), gt(waitlistEntries.createdAt, cutoff.toISOString()))));
+      .where(
+        and(
+          eq(waitlistEntries.venueId, venueId),
+          or(inArray(waitlistEntries.status, ['WAITING', 'READY']), gt(waitlistEntries.createdAt, cutoff.toISOString())),
+          updatedSince ? gt(waitlistEntries.updatedAt, updatedSince.toISOString()) : undefined,
+        ),
+      );
   }
 
   /** WAITING queues (in join order) of these venues, for positions. */
@@ -67,13 +73,14 @@ export class WaitlistRepository {
   }
 
   /** Venue facts for enrichment: name, free tables, table count and the real table turnover. */
-  venueFacts(venueIds: string[]) {
+  venueFacts(venueIds: string[], db: Db = this.db) {
     if (!venueIds.length) return Promise.resolve([]);
-    return this.db
+    return db
       .select({
         id: venues.id,
         name: venues.name,
         holdMinutes: venues.holdMinutes,
+        callMin: venues.waitlistCallMin,
         freeTables: sql<number>`(select count(*)::int from "tables" ft where ft.venue_id = "venues"."id" and ft.status = 'FREE')`,
         tableCount: sql<number>`(select count(*)::int from "tables" tc where tc.venue_id = "venues"."id" and tc.seats > 0)`,
         turnoverMin: sql<number>`${TURNOVER_SQL}`,

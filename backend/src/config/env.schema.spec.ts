@@ -18,6 +18,14 @@ describe('env', () => {
     expect(validateEnv({ ...base, MAIL_TRANSPORT: 'smtp', SMTP_URL: 'smtps://u:p@smtp.example.md:465' }).MAIL_TRANSPORT).toBe('smtp');
   });
 
+  it('sms and push: outbox by default, real transports need their settings', () => {
+    expect(validateEnv(base)).toMatchObject({ SMS_TRANSPORT: 'outbox', SMS_FROM: 'Seatiko', PUSH_TRANSPORT: 'outbox' });
+    expect(() => validateEnv({ ...base, SMS_TRANSPORT: 'http' })).toThrow(/SMS_HTTP_URL/);
+    expect(validateEnv({ ...base, SMS_TRANSPORT: 'http', SMS_HTTP_URL: 'https://sms.example.md/send' }).SMS_TRANSPORT).toBe('http');
+    expect(() => validateEnv({ ...base, PUSH_TRANSPORT: 'webpush', WEB_PUSH_PUBLIC_KEY: 'pub' })).toThrow(/WEB_PUSH_PRIVATE_KEY/);
+    expect(validateEnv({ ...base, PUSH_TRANSPORT: 'webpush', WEB_PUSH_PUBLIC_KEY: 'pub', WEB_PUSH_PRIVATE_KEY: 'priv' }).PUSH_TRANSPORT).toBe('webpush');
+  });
+
   it('reads Go style ADDR, PORT wins', () => {
     expect(listenAddress({ ADDR: ':8080' })).toEqual({ host: undefined, port: 8080 });
     expect(listenAddress({ ADDR: '127.0.0.1:18090' })).toEqual({ host: '127.0.0.1', port: 18090 });

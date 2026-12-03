@@ -26,7 +26,7 @@ export class PreorderKitchenJob {
   async tick(): Promise<number> {
     const now = this.clock.now().toISOString();
     const started = await this.db.execute<{ id: string; venue_id: string; user_id: string; reservation_id: string; reserved_for: string }>(sql`
-      update ${orders} o set status = 'PREPARING', updated_at = ${now}
+      update ${orders} o set status = 'PREPARING', updated_at = ${now}, preparing_at = coalesce(o.preparing_at, ${now})
       from ${reservations} r
       where o.preorder and o.status = 'SUBMITTED' and o.kitchen_at <= ${now}
         and r.id = o.reservation_id and r.status in ('CONFIRMED', 'CHECKED_IN')

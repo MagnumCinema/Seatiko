@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { shiftPatterns, staffMembers, users, workShifts } from '../../database/schema/index.js';
+import { type LocalizedString, shiftPatterns, staffMembers, users, venues, workShifts } from '../../database/schema/index.js';
 
 /** The database or a transaction on it. */
 export type Tx = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
@@ -32,6 +32,11 @@ export class StaffTeamRepository {
     await this.db.update(users).set({ role: 'staff', updatedAt: at }).where(and(eq(users.id, userId), eq(users.role, 'guest')));
   }
 
+  /** The address got our invitation link and the person opened it: it is theirs (BACKEND_TASKS №16). */
+  async confirmEmail(userId: string, at: string): Promise<void> {
+    await this.db.update(users).set({ emailVerifiedAt: at, updatedAt: at }).where(and(eq(users.id, userId), sql`${users.emailVerifiedAt} is null`));
+  }
+
   async member(id: string): Promise<MemberRow | undefined> {
     const [row] = await this.db.select().from(staffMembers).where(eq(staffMembers.id, id));
     return row;
@@ -59,6 +64,29 @@ export class StaffTeamRepository {
       .where(and(eq(staffMembers.venueId, venueId), sql`lower(${staffMembers.email}) = ${email.toLowerCase()}`))
       .limit(1);
     return row;
+  }
+
+  /** The invitation behind a link (BACKEND_TASKS №15), by the SHA-256 of its token. */
+  async memberByInviteHash(hash: string): Promise<MemberRow | undefined> {
+    if (!hash) return undefined;
+    const [row] = await this.db.select().from(staffMembers).where(eq(staffMembers.inviteTokenHash, hash));
+    return row;
+  }
+
+  /** A person's membership in a venue: linked to the account, or invited by its e-mail. */
+  async memberOf(venueId: string, user: { id: string; email: string }): Promise<MemberRow | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(staffMembers)
+      .where(and(eq(staffMembers.venueId, venueId), or(eq(staffMembers.userId, user.id), sql`lower(${staffMembers.email}) = lower(${user.email})`)))
+      .limit(1);
+    return row;
+  }
+
+  /** The venue's name in every language, undefined for an unknown venue. */
+  async venueName(venueId: string): Promise<LocalizedString | undefined> {
+    const [row] = await this.db.select({ name: venues.name }).from(venues).where(eq(venues.id, venueId));
+    return row?.name;
   }
 
   /**

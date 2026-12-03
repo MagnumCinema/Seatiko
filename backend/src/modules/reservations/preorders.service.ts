@@ -122,7 +122,7 @@ export class PreordersService {
       const { r } = await this.editable(tx, userId, id, now);
       const o = await this.orders.activePreorder(id, tx);
       if (!o) throw notFound('not_found');
-      await this.orders.update(tx, o.id, { status: 'CANCELLED', updatedAt: now.toISOString() });
+      await this.orders.update(tx, o.id, { status: 'CANCELLED', cancelledAt: now.toISOString(), updatedAt: now.toISOString() });
       const staff = await this.notifications.venueStaffRecipients(o.venueId, tx);
       publish = await this.notifications.notify('PREORDER_CANCELLED', staff, { venueId: o.venueId, reservationId: id, orderId: o.id, at: r.reservedFor }, tx);
       return o.id;
