@@ -46,7 +46,10 @@ export function MenuDishDetails({
   const name = pickLocale(item.name, locale);
   const description = pickLocale(item.description, locale);
   const ingredients = pickLocale(item.ingredients, locale) || description;
-  const photo = item.image_url ? mediaUrl(item.image_url) : "";
+  // A photo that fails to load (dead link) is dropped, not shown as a broken image.
+  const [brokenPhoto, setBrokenPhoto] = useState<string | null>(null);
+  const src = item.image_url ? mediaUrl(item.image_url) : "";
+  const photo = src && src !== brokenPhoto ? src : "";
   const portion = portionOf(item);
   const allergens = item.allergens ?? [];
 
@@ -55,7 +58,7 @@ export function MenuDishDetails({
       {photo ? (
         <div className="menu-dish-popup-media">
           {/* eslint-disable-next-line @next/next/no-img-element -- remote dish photos from the API / Unsplash */}
-          <img src={photo} alt={name} />
+          <img src={photo} alt={name} onError={() => setBrokenPhoto(photo)} />
         </div>
       ) : null}
 

@@ -312,7 +312,10 @@ export function MenuDish({
   const description = pickLocale(item.description, locale);
   const portion = portionOf(item);
 
-  const photo = item.image_url ? mediaUrl(item.image_url) : "";
+  // A dish photo that fails to load (dead link) falls back to the text-only card.
+  const [brokenPhoto, setBrokenPhoto] = useState<string | null>(null);
+  const src = item.image_url ? mediaUrl(item.image_url) : "";
+  const photo = src && src !== brokenPhoto ? src : "";
 
   return (
     <li className={`menu-dish${qty > 0 ? " picked" : ""}${photo ? " has-photo" : ""}`}>
@@ -325,7 +328,7 @@ export function MenuDish({
         {photo ? (
           <div className="menu-dish-media" aria-hidden>
             {/* eslint-disable-next-line @next/next/no-img-element -- remote dish photos from the API / Unsplash */}
-            <img src={photo} alt="" loading="lazy" decoding="async" />
+            <img src={photo} alt="" loading="lazy" decoding="async" onError={() => setBrokenPhoto(photo)} />
           </div>
         ) : null}
         <div className="menu-dish-body">
@@ -376,7 +379,7 @@ export function MenuDish({
             aria-label={t("menu_page.add_label", { dish: name })}
             onClick={() => onChangeQty(item, 1)}
           >
-            <span aria-hidden>+</span> {t("menu_page.add")} · {item.price} MDL
+            <span aria-hidden>+</span> {t("menu_page.add")}
           </button>
         )}
       </div>
