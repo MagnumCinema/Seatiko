@@ -1,0 +1,153 @@
+/* /login — second review. Base look lives in premium.css ("LOGIN PAGE LUXURY REDESIGN");
+   these rules only cover what the review added or changed. */
+
+/* Loading card while the session is checked (no flash of the sign-in form). */
+.auth-card.login-card.login-card-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 260px;
+  color: var(--auth-card-muted);
+  font-size: 0.88rem;
+}
+
+.login-card-loading .spin {
+  animation: spin 0.85s linear infinite;
+}
+
+/* Signed-in card: the title is the page's h1 now. */
+.login-session-info h1 {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 1.7rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  margin: 0 0 8px;
+  color: var(--auth-card-fg);
+}
+
+/* Demo sign-in: one labelled block, chips 2 × 2 at every width. */
+.login-demo {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--site-border);
+}
+
+.login-demo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  min-height: 24px;
+}
+
+.login-demo-title {
+  font-size: 0.74rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--auth-card-muted);
+  white-space: nowrap;
+}
+
+.login-demo-toggle.btn {
+  gap: 4px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.login-demo-toggle svg {
+  transition: transform 160ms ease;
+}
+
+.login-demo-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.login-demo .login-demo-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 0;
+}
+
+.login-demo .btn-demo-chip {
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.login-demo-creds {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--site-border);
+  font-size: 0.76rem;
+  animation: fadeInNotice 160ms ease;
+}
+
+.login-demo-creds > div {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
+.login-demo-creds dt {
+  color: var(--auth-card-muted);
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.login-demo-creds dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.login-demo-creds code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  color: var(--site-accent);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+  user-select: all;
+}
+
+html[data-theme="light"] .login-demo-creds {
+  background: #f7faf7;
+  border-color: rgba(26, 36, 32, 0.1);
+}
+
+html[data-theme="light"] .login-demo-creds code {
+  background: rgba(23, 63, 49, 0.08);
+  color: #173f31;
+}
+
+/* Inside the signed-in card the section already has its own divider. */
+.login-quick-switch-section .login-demo {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.login-quick-switch-section .login-demo-head {
+  justify-content: center;
+}
+
+/* Forgot password: link to the support form. */
+.login-forgot-support {
+  color: inherit;
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}

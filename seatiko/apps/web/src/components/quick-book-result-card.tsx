@@ -20,6 +20,8 @@ type Props = {
   dayLabel: string;
   target: Date | null;
   cuisineLabels: Record<string, string>;
+  /** Tables are loading for the booking dialog: slots wait. */
+  opening?: boolean;
   onPickSlot: (timeIso: string, durationMin: number) => void;
   onPickOtherDay: (durationMin: number) => void;
 };
@@ -33,6 +35,7 @@ export function QuickBookResultCard({
   dayLabel,
   target,
   cuisineLabels,
+  opening = false,
   onPickSlot,
   onPickOtherDay,
 }: Props) {
@@ -51,7 +54,8 @@ export function QuickBookResultCard({
 
   return (
     <article
-      className={`qb-card${availability.exact ? " exact" : ""}${slots.length ? "" : " muted"}`}
+      className={`qb-card${availability.exact ? " exact" : ""}${slots.length ? "" : " muted"}${opening ? " is-opening" : ""}`}
+      aria-busy={opening || undefined}
     >
       <Link href={`/venues/${venue.id}`} className="qb-card-photo" tabIndex={-1} aria-hidden="true">
         {photo ? (
@@ -94,6 +98,7 @@ export function QuickBookResultCard({
                 key={slot.start.toISOString()}
                 type="button"
                 className={`chip${isExact ? " is-active" : ""}`}
+                disabled={opening}
                 onClick={() => onPickSlot(slot.start.toISOString(), shown?.durationMin ?? durationMin)}
               >
                 {clock(slot.start)}
@@ -109,6 +114,7 @@ export function QuickBookResultCard({
           <button
             type="button"
             className="btn btn--link qb-card-action"
+            disabled={opening}
             onClick={() => onPickOtherDay(availability.durationMin)}
           >
             {t("qb.pick_other_day")} →

@@ -7,6 +7,7 @@ import { PanelShell } from "@/components/panel-shell";
 import { StatusBadge } from "@/components/status-badge";
 import { useLocale } from "@/components/locale-provider";
 import { SelectMenu } from "@/components/ui/select-menu";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   ApiError,
   adminCRMStatus,
@@ -39,26 +40,42 @@ import {
   type VenueApplication,
 } from "@/lib/api";
 import {
+  applyAppFilter,
   attentionItems,
+  changeHasCriticalFields,
   changeText,
   crmHealth,
   filterApplications,
+  filterChangeRequests,
   filterCompanies,
-  filterOrders,
+  filterOrdersByStatus,
   filterPeople,
   filterReservations,
   formatMoney,
+  formatOrderId,
   isAdminSection,
   matchingActivityActions,
   personName,
+  sortByOldestCreated,
   VENUE_MODERATION_ACTIONS,
   type AdminSection,
   type AppFilter,
+  type ChangeStatusFilter,
+  type OrderPaidFilter,
+  type OrderStatusFilter,
   type ReservationFilter,
   type RoleFilter,
 } from "@/lib/admin-console";
 import { intlLocale, VENUE_TIME_ZONE } from "@/lib/cabinet-bookings";
 import { getSiteCopy } from "@/lib/site-copy";
+import {
+  APP_FILTER_QUEUE,
+  AdminDateMenu,
+  ApplicationDetailModal,
+  PhotoLightbox,
+  RejectPresets,
+  SlaBadge,
+} from "./admin-parts";
 import "./admin.css";
 
 const fill = (template: string, values: Record<string, string | number>) =>
@@ -180,10 +197,12 @@ function ChangeDiff({
   changes,
   patch,
   copy,
+  onPhoto,
 }: {
   changes?: ProfileChangeRequest["changes"];
   patch?: ProfileChangeRequest["patch"];
   copy: AdminCopy["changes"];
+  onPhoto?: (urls: string[], index: number) => void;
 }) {
   const rows = (changes ?? []).filter((c) => c.field !== "photos");
   const added = patch?.add_photos ?? [];
@@ -206,11 +225,16 @@ function ChangeDiff({
           <div key={group.label}>
             <b>{group.label}:</b>
             <div className="ad-diff-photos">
-              {group.urls.map((url) => (
-                <a key={url} href={mediaUrl(url)} target="_blank" rel="noreferrer">
+              {group.urls.map((url, index) => (
+                <button
+                  key={url}
+                  type="button"
+                  className="ad-photo-btn"
+                  onClick={() => (onPhoto ? onPhoto(group.urls, index) : undefined)}
+                >
                   {/* eslint-disable-next-line @next/next/no-img-element -- venue photos from storage */}
                   <img src={mediaUrl(url)} alt="" loading="lazy" width={64} height={48} />
-                </a>
+                </button>
               ))}
             </div>
           </div>
@@ -233,16 +257,24 @@ export default function AdminPage() {
   const [section, setSection] = useState<AdminSection>("overview");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [apps, setApps] = useState<VenueApplication[]>([]);
-  const [filter, setFilter] = useState<AppFilter>("SUBMITTED");
+  const [filter, setFilter] = useState<AppFilter>(APP_FILTER_QUEUE);
   const [people, setPeople] = useState<AdminPerson[]>([]);
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("");
   const [companies, setCompanies] = useState<AdminCompany[]>([]);
   const [reservations, setReservations] = useState<AdminReservationRow[]>([]);
   const [resFilter, setResFilter] = useState<ReservationFilter>("");
   const [orders, setOrders] = useState<AdminOrderRow[]>([]);
+  const [orderStatusFilter, setOrderStatusFilter] = useState<OrderStatusFilter>("");
+  const [orderPaidFilter, setOrderPaidFilter] = useState<OrderPaidFilter>("");
   const [changes, setChanges] = useState<ProfileChangeRequest[]>([]);
+  const [changeStatusFilter, setChangeStatusFilter] = useState<ChangeStatusFilter>("");
   const [activity, setActivity] = useState<VenueActivity[]>([]);
   const [activityCursor, setActivityCursor] = useState<string | undefined>();
+  const [activityFrom, setActivityFrom] = useState("");
+  const [activityTo, setActivityTo] = useState("");
+  const [activityActor, setActivityActor] = useState("");
+  const [activityVenue, setActivityVenue] = useState("");
+  const [activityType, setActivityType] = useState("");
   const [crm, setCrm] = useState<AdminCRMStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [sectionLoading, setSectionLoading] = useState(false);
@@ -254,6 +286,9 @@ export default function AdminPage() {
   const [changeNote, setChangeNote] = useState("");
   const [openChangeId, setOpenChangeId] = useState<string | null>(null);
   const [openActivityId, setOpenActivityId] = useState<string | null>(null);
+  const [detailAppId, setDetailAppId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ urls: string[]; index: number } | null>(null);
+  const [confirmChangeId, setConfirmChangeId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [activityQ, setActivityQ] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -307,7 +342,11 @@ export default function AdminPage() {
         setOverview(stats);
         setCrm(crmStatus);
       } else if (section === "moderation") {
-        const [rows, peopleRows] = await Promise.all([adminListApplications(filter), adminListPeople()]);
+        const statusParam = filter && filter !== "queue" ? filter : undefined;
+        const [rows, peopleRows] = await Promise.all([
+          adminListApplications(statusParam),
+          adminListPeople(),
+        ]);
         setApps(rows);
         setPeople(peopleRows);
       } else if (section === "companies") {
@@ -319,24 +358,36 @@ export default function AdminPage() {
       } else if (section === "orders") {
         setOrders(await adminListOrders());
       } else if (section === "changes") {
-        setChanges(await adminListChangeRequests());
+        const [changeRows, companyRows] = await Promise.all([
+          adminListChangeRequests(),
+          adminListCompanies(),
+        ]);
+        setChanges(changeRows);
+        setCompanies(companyRows);
       } else if (section === "activity") {
         const actions = matchingActivityActions(activityQ, historyActions);
-        const [page, changeRows, appRows, peopleRows] = await Promise.all([
+        const [page, changeRows, appRows, peopleRows, companyRows] = await Promise.all([
           listVenueActivity({
             limit: 50,
             ...(activityQ ? { q: activityQ } : {}),
-            ...(actions.length ? { actions } : {}),
+            ...(actions.length && !activityType ? { actions } : {}),
+            ...(activityFrom ? { from: activityFrom } : {}),
+            ...(activityTo ? { to: activityTo } : {}),
+            ...(activityActor ? { actor: activityActor } : {}),
+            ...(activityVenue ? { venue_id: activityVenue } : {}),
+            ...(activityType ? { type: activityType } : {}),
           }),
           adminListChangeRequests(),
           adminListApplications(),
           adminListPeople(),
+          adminListCompanies(),
         ]);
         setActivity(page.activity);
         setActivityCursor(page.next_cursor);
         setChanges(changeRows);
         setApps(appRows);
         setPeople(peopleRows);
+        setCompanies(companyRows);
       } else if (section === "crm") {
         setCrm(await adminCRMStatus());
       }
@@ -345,7 +396,18 @@ export default function AdminPage() {
     } finally {
       setSectionLoading(false);
     }
-  }, [section, filter, copy.errors.load, activityQ, historyActions]);
+  }, [
+    section,
+    filter,
+    copy.errors.load,
+    activityQ,
+    historyActions,
+    activityFrom,
+    activityTo,
+    activityActor,
+    activityVenue,
+    activityType,
+  ]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void boot(), 0);
@@ -394,18 +456,33 @@ export default function AdminPage() {
     }
   }
 
-  function go(id: AdminSection) {
+  function go(id: AdminSection, nextQuery = "") {
     setSection(id);
     storeSection(id);
-    setQuery("");
+    setQuery(nextQuery);
     setActivityQ("");
     setOk(null);
     setError(null);
     setRejectFor(null);
     setRejectChangeFor(null);
+    setDetailAppId(null);
+    setConfirmChangeId(null);
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 960px)").matches) {
       window.requestAnimationFrame(() => contentRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     }
+  }
+
+  async function approveChange(id: string) {
+    await run(() => adminReviewChangeRequest(id, "APPROVED").then(() => undefined), copy.changes.approved);
+    setConfirmChangeId(null);
+  }
+
+  function requestApproveChange(row: ProfileChangeRequest) {
+    if (changeHasCriticalFields(row)) {
+      setConfirmChangeId(row.id);
+      return;
+    }
+    void approveChange(row.id);
   }
 
   async function reconcile() {
@@ -427,7 +504,12 @@ export default function AdminPage() {
         limit: 50,
         cursor: activityCursor,
         ...(activityQ ? { q: activityQ } : {}),
-        ...(actions.length ? { actions } : {}),
+        ...(actions.length && !activityType ? { actions } : {}),
+        ...(activityFrom ? { from: activityFrom } : {}),
+        ...(activityTo ? { to: activityTo } : {}),
+        ...(activityActor ? { actor: activityActor } : {}),
+        ...(activityVenue ? { venue_id: activityVenue } : {}),
+        ...(activityType ? { type: activityType } : {}),
       });
       setActivity((prev) => [...prev, ...page.activity]);
       setActivityCursor(page.next_cursor);
@@ -464,11 +546,27 @@ export default function AdminPage() {
     () => filterReservations(reservations, query, resFilter, now, (r) => nameOf(r)),
     [reservations, query, resFilter, now, nameOf],
   );
-  const filteredOrders = useMemo(() => filterOrders(orders, query, (o) => nameOf(o)), [orders, query, nameOf]);
-  const filteredApps = useMemo(
-    () => filterApplications(apps, query, (a) => nameOf(a), ownerNameOf),
-    [apps, query, nameOf, ownerNameOf],
+  const filteredOrders = useMemo(
+    () => filterOrdersByStatus(orders, query, (o) => nameOf(o), orderStatusFilter, orderPaidFilter),
+    [orders, query, nameOf, orderStatusFilter, orderPaidFilter],
   );
+  const filteredApps = useMemo(
+    () =>
+      sortByOldestCreated(
+        filterApplications(applyAppFilter(apps, filter), query, (a) => nameOf(a), ownerNameOf),
+      ),
+    [apps, filter, query, nameOf, ownerNameOf],
+  );
+  const filteredChanges = useMemo(
+    () =>
+      sortByOldestCreated(
+        filterChangeRequests(changes, query, changeStatusFilter, (c) =>
+          c.application_name ? nameOf({ name: c.application_name }) : c.application_id,
+        ),
+      ),
+    [changes, query, changeStatusFilter, nameOf],
+  );
+  const detailApp = detailAppId ? appsById.get(detailAppId) ?? null : null;
   const attention = useMemo(() => attentionItems(overview, crm), [overview, crm]);
   const health = crmHealth(crm);
 
@@ -478,12 +576,32 @@ export default function AdminPage() {
   };
 
   const appFilterOptions = [
+    { value: "queue", label: copy.filters.queue },
     { value: "", label: copy.filters.all },
     { value: "SUBMITTED", label: copy.filters.submitted },
     { value: "UNDER_REVIEW", label: copy.filters.underReview },
     { value: "APPROVED", label: copy.filters.approved },
     { value: "REJECTED", label: copy.filters.rejected },
     { value: "PUBLISHED", label: copy.filters.published },
+  ];
+  const changeFilterOptions = [
+    { value: "", label: copy.filters.all },
+    { value: "PENDING", label: copy.filters.pending },
+    { value: "APPROVED", label: copy.filters.approved },
+    { value: "REJECTED", label: copy.filters.rejected },
+  ];
+  const orderStatusOptions = [
+    { value: "", label: copy.filters.all },
+    { value: "PAID", label: copy.statuses.PAID },
+    { value: "PREPARING", label: copy.statuses.PREPARING },
+    { value: "READY", label: copy.statuses.READY },
+    { value: "SERVED", label: copy.statuses.SERVED },
+    { value: "CANCELLED", label: copy.statuses.CANCELLED },
+  ];
+  const orderPaidOptions = [
+    { value: "", label: copy.filters.all },
+    { value: "paid", label: copy.filters.paid },
+    { value: "unpaid", label: copy.filters.unpaid },
   ];
   const roleOptions = [
     { value: "", label: copy.filters.all },
@@ -498,6 +616,49 @@ export default function AdminPage() {
     { value: "upcoming", label: copy.filters.upcoming },
     { value: "past", label: copy.filters.past },
   ];
+  const activityActorOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of activity) {
+      if (entry.actor.user_id) map.set(entry.actor.user_id, entry.actor.name || entry.actor.user_id.slice(0, 8));
+    }
+    for (const person of people) map.set(person.id, personName(person));
+    return [
+      { value: "", label: copy.activity.allActors },
+      ...[...map.entries()]
+        .sort((a, b) => a[1].localeCompare(b[1], intl))
+        .map(([value, label]) => ({ value, label })),
+    ];
+  }, [activity, people, copy.activity.allActors, intl]);
+  const activityVenueOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const company of companies) {
+      map.set(company.application_id, nameOf(company));
+      // published venues are keyed by application in admin companies; activity may use venue_id
+    }
+    for (const app of apps) {
+      map.set(app.id, nameOf(app));
+      if (app.venue_id) map.set(app.venue_id, nameOf(app));
+    }
+    for (const entry of activity) {
+      if (entry.venue_id && entry.target_label) map.set(entry.venue_id, entry.target_label);
+    }
+    return [
+      { value: "", label: copy.activity.allVenues },
+      ...[...map.entries()]
+        .sort((a, b) => a[1].localeCompare(b[1], intl))
+        .map(([value, label]) => ({ value, label })),
+    ];
+  }, [companies, apps, activity, nameOf, copy.activity.allVenues, intl]);
+  const activityTypeOptions = useMemo(() => {
+    const codes = new Set<string>(Object.keys(historyActions));
+    for (const entry of activity) codes.add(entry.action);
+    return [
+      { value: "", label: copy.activity.allTypes },
+      ...[...codes]
+        .sort((a, b) => (historyActions[a] ?? a).localeCompare(historyActions[b] ?? b, intl))
+        .map((value) => ({ value, label: historyActions[value] ?? value })),
+    ];
+  }, [activity, historyActions, copy.activity.allTypes, intl]);
 
   const roleLabel = (role: string) => copy.roles[role as keyof typeof copy.roles] ?? role;
   const formatWhen = (iso: string) =>
@@ -536,13 +697,19 @@ export default function AdminPage() {
     section === "reservations" ||
     section === "orders" ||
     section === "activity" ||
-    section === "moderation";
+    section === "moderation" ||
+    section === "changes";
   const searchPlaceholder =
     section === "activity"
       ? copy.activity.search
       : section === "moderation"
         ? copy.moderation.search
-        : copy.search;
+        : section === "changes"
+          ? copy.changes.search
+          : section === "orders"
+            ? copy.orders.search
+            : copy.search;
+  const cuisineLabels = site.catalog.cuisines as Record<string, string>;
 
   return (
     <PanelShell title={copy.title} subtitle={copy.subtitle} email={user.email}>
@@ -700,11 +867,6 @@ export default function AdminPage() {
                     <small>{fill(copy.stats.ordersHint, { n: overview.orders_paid })}</small>
                   </article>
                   <article className="ad-stat">
-                    <span>{copy.stats.calls}</span>
-                    <strong>{overview.waiter_calls_pending}</strong>
-                    <small>{copy.stats.callsHint}</small>
-                  </article>
-                  <article className="ad-stat">
                     <span>{copy.stats.changes}</span>
                     <strong>{overview.change_requests_open}</strong>
                     <small>{copy.stats.changesHint}</small>
@@ -727,9 +889,7 @@ export default function AdminPage() {
                               ? copy.attention.moderation
                               : item.kind === "changes"
                                 ? copy.attention.changes
-                                : item.kind === "calls"
-                                  ? copy.attention.calls
-                                  : copy.attention.crm}
+                                : copy.attention.crm}
                           </span>
                         </button>
                       ))}
@@ -766,14 +926,17 @@ export default function AdminPage() {
             {section === "moderation" && (
               <>
                 <p className="ad-queue-hint">{copy.moderation.queueHint}</p>
-                <div className="ad-toolbar">
-                  <SelectMenu
-                    value={filter}
-                    onChange={(value) => setFilter(value as AppFilter)}
-                    options={appFilterOptions}
-                    ariaLabel={copy.heading.moderation}
-                    size="compact"
-                  />
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.moderation.status}</span>
+                    <SelectMenu
+                      value={filter}
+                      onChange={(value) => setFilter(value as AppFilter)}
+                      options={appFilterOptions}
+                      ariaLabel={copy.heading.moderation}
+                      size="compact"
+                    />
+                  </label>
                 </div>
                 <div className="ad-table-wrap">
                   <table className="ad-table">
@@ -793,6 +956,15 @@ export default function AdminPage() {
                             <strong>{nameOf(a) || "—"}</strong>
                             {ownerNameOf(a) && <div className="ad-muted">{ownerNameOf(a)}</div>}
                             <div className="ad-muted">{pickLocale(a.address, locale) || pickLocale(a.address, "ru")}</div>
+                            {(a.status === "SUBMITTED" || a.status === "UNDER_REVIEW") && (
+                              <div className="ad-meta-row">
+                                <SlaBadge
+                                  iso={a.submitted_at || a.created_at}
+                                  now={now}
+                                  copy={copy.moderation}
+                                />
+                              </div>
+                            )}
                             {a.lat && a.lng ? (
                               <a href={googleMapCoordinates({ lat: a.lat, lng: a.lng })} target="_blank" rel="noreferrer">
                                 {copy.moderation.mapCheck}
@@ -810,14 +982,28 @@ export default function AdminPage() {
                           </td>
                           <td>
                             <div className="ad-photos">
-                              {a.photo_urls?.slice(0, 3).map((url) => (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img key={url} src={mediaUrl(url)} alt="" />
+                              {a.photo_urls?.slice(0, 3).map((url, index) => (
+                                <button
+                                  key={url}
+                                  type="button"
+                                  className="ad-photo-btn"
+                                  onClick={() => setLightbox({ urls: a.photo_urls ?? [], index })}
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element -- venue photos from storage */}
+                                  <img src={mediaUrl(url)} alt="" />
+                                </button>
                               ))}
                             </div>
                           </td>
                           <td>
                             <div className="ad-row-actions">
+                              <button
+                                type="button"
+                                className="btn btn--secondary btn--sm"
+                                onClick={() => setDetailAppId(a.id)}
+                              >
+                                {copy.moderation.open}
+                              </button>
                               {a.status === "SUBMITTED" && (
                                 <button
                                   type="button"
@@ -852,7 +1038,10 @@ export default function AdminPage() {
                                     type="button"
                                     className="btn btn--danger-outline btn--sm"
                                     disabled={busy}
-                                    onClick={() => setRejectFor(a.id)}
+                                    onClick={() => {
+                                      setRejectFor(a.id);
+                                      setRejectReason("");
+                                    }}
                                   >
                                     {copy.moderation.reject}
                                   </button>
@@ -873,6 +1062,10 @@ export default function AdminPage() {
                             </div>
                             {rejectFor === a.id && (
                               <div className="ad-reject">
+                                <RejectPresets
+                                  presets={copy.moderation.rejectPresets}
+                                  onPick={(value) => setRejectReason(value)}
+                                />
                                 <textarea
                                   value={rejectReason}
                                   onChange={(e) => setRejectReason(e.target.value)}
@@ -1072,8 +1265,30 @@ export default function AdminPage() {
             )}
 
             {section === "orders" && (
+              <>
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.orders.filterStatus}</span>
+                    <SelectMenu
+                      value={orderStatusFilter}
+                      onChange={(value) => setOrderStatusFilter(value as OrderStatusFilter)}
+                      options={orderStatusOptions}
+                      ariaLabel={copy.orders.filterStatus}
+                      size="compact"
+                    />
+                  </label>
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.orders.filterPaid}</span>
+                    <SelectMenu
+                      value={orderPaidFilter}
+                      onChange={(value) => setOrderPaidFilter(value as OrderPaidFilter)}
+                      options={orderPaidOptions}
+                      ariaLabel={copy.orders.filterPaid}
+                      size="compact"
+                    />
+                  </label>
+                </div>
               <div className="ad-table-wrap">
-                <p className="ad-note">{copy.orders.note}</p>
                 <table className="ad-table">
                   <thead>
                     <tr>
@@ -1088,7 +1303,7 @@ export default function AdminPage() {
                     {filteredOrders.map((o) => (
                       <tr key={o.id}>
                         <td>
-                          <strong>#{o.id.slice(0, 8)}</strong>
+                          <strong title={o.id}>{formatOrderId(o.id)}</strong>
                           <div className="ad-muted">{formatWhen(o.created_at)}</div>
                         </td>
                         <td>{nameOf(o)}</td>
@@ -1115,22 +1330,39 @@ export default function AdminPage() {
                   </div>
                 )}
               </div>
+              </>
             )}
 
             {section === "changes" && (
+              <>
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.changes.status}</span>
+                    <SelectMenu
+                      value={changeStatusFilter}
+                      onChange={(value) => setChangeStatusFilter(value as ChangeStatusFilter)}
+                      options={changeFilterOptions}
+                      ariaLabel={copy.changes.status}
+                      size="compact"
+                    />
+                  </label>
+                </div>
               <div className="ad-table-wrap" style={{ padding: "8px 12px 16px" }}>
-                {changes.length === 0 ? (
+                {filteredChanges.length === 0 ? (
                   <div className="ad-empty">
                     <strong>{copy.changes.emptyTitle}</strong>
                     {copy.changes.emptyHint}
                   </div>
                 ) : (
                   <div className="ad-history">
-                    {changes.map((c) => {
+                    {filteredChanges.map((c) => {
                       const open = openChangeId === c.id;
                       const fieldCount = (c.changes ?? []).filter((row) => row.field !== "photos").length;
                       const photoCount = (c.patch?.add_photos?.length ?? 0) + (c.patch?.remove_photos?.length ?? 0);
                       const summaryCount = fieldCount + photoCount;
+                      const venueLabel = c.application_name
+                        ? nameOf({ name: c.application_name })
+                        : c.application_id.slice(0, 8);
                       return (
                         <article key={c.id} className={`ad-history-card${open ? " is-open" : ""}`}>
                           <button
@@ -1140,12 +1372,15 @@ export default function AdminPage() {
                             onClick={() => setOpenChangeId(open ? null : c.id)}
                           >
                             <div className="ad-history-main">
-                              <strong>{c.application_name ? nameOf({ name: c.application_name }) : c.application_id.slice(0, 8)}</strong>
+                              <strong>{venueLabel}</strong>
                               <div className="ad-history-meta">
                                 <span>{copy.changes.kindProfile}</span>
                                 <span>{formatWhen(c.created_at)}</span>
                                 {summaryCount > 0 && (
                                   <span>{fill(copy.changes.fieldsCount, { count: summaryCount })}</span>
+                                )}
+                                {c.status === "PENDING" && (
+                                  <SlaBadge iso={c.created_at} now={now} copy={copy.changes} />
                                 )}
                               </div>
                             </div>
@@ -1160,6 +1395,18 @@ export default function AdminPage() {
                                 <div>
                                   <dt>{copy.changes.kind}</dt>
                                   <dd>{copy.changes.kindProfile}</dd>
+                                </div>
+                                <div>
+                                  <dt>{copy.changes.venue}</dt>
+                                  <dd>
+                                    <button
+                                      type="button"
+                                      className="ad-link"
+                                      onClick={() => go("companies", venueLabel)}
+                                    >
+                                      {venueLabel} · {copy.changes.linkVenue}
+                                    </button>
+                                  </dd>
                                 </div>
                                 <div>
                                   <dt>{copy.changes.submittedBy}</dt>
@@ -1190,7 +1437,12 @@ export default function AdminPage() {
                               <div className="ad-history-diff">
                                 <h4>{copy.changes.fieldsTitle}</h4>
                                 {(c.changes?.length || c.patch?.add_photos?.length || c.patch?.remove_photos?.length) ? (
-                                  <ChangeDiff changes={c.changes} patch={c.patch} copy={copy.changes} />
+                                  <ChangeDiff
+                                    changes={c.changes}
+                                    patch={c.patch}
+                                    copy={copy.changes}
+                                    onPhoto={(urls, index) => setLightbox({ urls, index })}
+                                  />
                                 ) : (
                                   <span className="ad-muted">{copy.changes.noDiff}</span>
                                 )}
@@ -1202,12 +1454,7 @@ export default function AdminPage() {
                                       type="button"
                                       className="btn btn--primary btn--sm"
                                       disabled={busy}
-                                      onClick={() =>
-                                        void run(
-                                          () => adminReviewChangeRequest(c.id, "APPROVED").then(() => undefined),
-                                          copy.changes.approved,
-                                        )
-                                      }
+                                      onClick={() => requestApproveChange(c)}
                                     >
                                       {copy.changes.approve}
                                     </button>
@@ -1225,6 +1472,10 @@ export default function AdminPage() {
                                   </div>
                                   {rejectChangeFor === c.id && (
                                     <div className="ad-reject">
+                                      <RejectPresets
+                                        presets={copy.changes.rejectPresets}
+                                        onPick={(value) => setChangeNote(value)}
+                                      />
                                       <textarea
                                         value={changeNote}
                                         onChange={(e) => setChangeNote(e.target.value)}
@@ -1256,9 +1507,59 @@ export default function AdminPage() {
                   </div>
                 )}
               </div>
+              </>
             )}
 
             {section === "activity" && (
+              <>
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <AdminDateMenu
+                    label={copy.filters.from}
+                    value={activityFrom}
+                    onChange={setActivityFrom}
+                    locale={locale}
+                    placeholder={copy.filters.pickDate}
+                    clearLabel={copy.filters.clearDate}
+                  />
+                  <AdminDateMenu
+                    label={copy.filters.to}
+                    value={activityTo}
+                    onChange={setActivityTo}
+                    locale={locale}
+                    placeholder={copy.filters.pickDate}
+                    clearLabel={copy.filters.clearDate}
+                  />
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.activity.filterActor}</span>
+                    <SelectMenu
+                      value={activityActor}
+                      onChange={setActivityActor}
+                      options={activityActorOptions}
+                      ariaLabel={copy.activity.filterActor}
+                      size="compact"
+                    />
+                  </label>
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.activity.filterVenue}</span>
+                    <SelectMenu
+                      value={activityVenue}
+                      onChange={setActivityVenue}
+                      options={activityVenueOptions}
+                      ariaLabel={copy.activity.filterVenue}
+                      size="compact"
+                    />
+                  </label>
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.activity.filterType}</span>
+                    <SelectMenu
+                      value={activityType}
+                      onChange={setActivityType}
+                      options={activityTypeOptions}
+                      ariaLabel={copy.activity.filterType}
+                      size="compact"
+                    />
+                  </label>
+                </div>
               <div className="ad-table-wrap" style={{ padding: "8px 16px 16px" }}>
                 {activity.length === 0 ? (
                   <div className="ad-empty">
@@ -1321,6 +1622,8 @@ export default function AdminPage() {
                                 ? "SUBMITTED"
                                 : app?.status);
                       const reasonText = linked?.note || entry.note || app?.reject_reason || "";
+                      const actorLabel = entry.actor.name || "—";
+                      const venueLabel = entry.target_label || (app ? nameOf(app) : "");
                       return (
                         <div key={entry.id} className={`ad-activity-row${open ? " is-open" : ""}`}>
                           <div className="ad-activity-when">{formatWhen(entry.created_at)}</div>
@@ -1340,14 +1643,30 @@ export default function AdminPage() {
                             </div>
                             <div className="ad-activity-meta">
                               <span>
-                                {fill(copy.activity.by, {
-                                  name: entry.actor.name || "—",
-                                  role: actorRole,
-                                })}
+                                {entry.actor.user_id ? (
+                                  <button
+                                    type="button"
+                                    className="ad-link"
+                                    onClick={() => go("people", actorLabel)}
+                                    title={copy.activity.openUser}
+                                  >
+                                    {fill(copy.activity.by, { name: actorLabel, role: actorRole })}
+                                  </button>
+                                ) : (
+                                  fill(copy.activity.by, { name: actorLabel, role: actorRole })
+                                )}
                               </span>
-                              {entry.target_label && (
+                              {venueLabel && (
                                 <span>
-                                  {copy.activity.venue}: {entry.target_label}
+                                  {copy.activity.venue}:{" "}
+                                  <button
+                                    type="button"
+                                    className="ad-link"
+                                    onClick={() => go("companies", venueLabel)}
+                                    title={copy.activity.openVenue}
+                                  >
+                                    {venueLabel}
+                                  </button>
                                 </span>
                               )}
                               {entry.note && !open && <span>{entry.note}</span>}
@@ -1448,6 +1767,7 @@ export default function AdminPage() {
                   </div>
                 )}
               </div>
+              </>
             )}
 
             {section === "crm" && (
@@ -1505,6 +1825,62 @@ export default function AdminPage() {
           </div>
         </main>
       </div>
+
+      <ApplicationDetailModal
+        app={detailApp}
+        locale={locale}
+        intl={intl}
+        copy={copy}
+        cuisineLabels={cuisineLabels}
+        ownerName={detailApp ? ownerNameOf(detailApp) : ""}
+        busy={busy}
+        onClose={() => setDetailAppId(null)}
+        onLightbox={(index) =>
+          setLightbox({ urls: detailApp?.photo_urls ?? [], index })
+        }
+        onTake={(id) =>
+          void run(
+            () => adminReviewApplication(id, { status: "UNDER_REVIEW" }).then(() => undefined),
+            copy.moderation.taken,
+          )
+        }
+        onApprove={(id) =>
+          void run(
+            () => adminReviewApplication(id, { status: "APPROVED" }).then(() => undefined),
+            copy.moderation.approved,
+          )
+        }
+        onReject={(id, reason) =>
+          void run(async () => {
+            await adminReviewApplication(id, { status: "REJECTED", reject_reason: reason });
+            setDetailAppId(null);
+          }, copy.moderation.rejected)
+        }
+        onPublish={(id) =>
+          void run(() => adminPublishApplication(id).then(() => undefined), copy.moderation.published)
+        }
+      />
+      <PhotoLightbox
+        urls={lightbox?.urls ?? []}
+        index={lightbox?.index ?? -1}
+        title={copy.moderation.lightbox}
+        closeLabel={copy.moderation.closeLightbox}
+        onClose={() => setLightbox(null)}
+        onIndex={(next) => setLightbox((prev) => (prev ? { ...prev, index: next } : prev))}
+      />
+      <ConfirmDialog
+        open={Boolean(confirmChangeId)}
+        title={copy.changes.confirmCriticalTitle}
+        body={copy.changes.confirmCriticalBody}
+        confirmLabel={copy.changes.confirmCriticalConfirm}
+        cancelLabel={copy.changes.confirmCancel}
+        tone="primary"
+        busy={busy}
+        onConfirm={() => {
+          if (confirmChangeId) void approveChange(confirmChangeId);
+        }}
+        onCancel={() => setConfirmChangeId(null)}
+      />
     </PanelShell>
   );
 }

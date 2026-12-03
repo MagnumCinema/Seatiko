@@ -4,8 +4,12 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-header";
+import { SiteFooter } from "@/components/site-footer";
+import { Button, ButtonLink } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast-provider";
+import { useCurrency } from "@/components/currency-provider";
 import { QtyStepper, VenueMenuBoard, pluralLabel } from "@/components/venue-menu-board";
-import { BoltIcon, MenuBookIcon, TableIcon } from "@/components/venue-icons";
+import { BoltIcon, MapPinIcon, MenuBookIcon, TableIcon } from "@/components/venue-icons";
 import { useLocale } from "@/components/locale-provider";
 import {
   ApiError,
@@ -34,6 +38,8 @@ import {
   type MenuSelection,
 } from "@/lib/menu";
 import { getSiteCopy } from "@/lib/site-copy";
+import { formatBudgetAmount } from "@/lib/discover-preferences";
+import "./menu.css";
 
 export default function VenueMenuPage() {
   const params = useParams<{ id: string }>();
@@ -45,10 +51,16 @@ export default function VenueMenuPage() {
   const reservationId = preorderParam && preorderParam !== "1" ? preorderParam : null;
   const tableParam = searchParams.get("table");
   const { locale, t } = useLocale();
-  const cuisineLabels: Record<string, string> = getSiteCopy(locale).catalog.cuisines;
+  const { currency } = useCurrency();
+  const toast = useToast();
+  const siteCopy = getSiteCopy(locale);
+  const cuisineLabels: Record<string, string> = siteCopy.catalog.cuisines;
   const [venue, setVenue] = useState<Venue | null>(null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"not_found" | "load_failed" | null>(null);
+  // The venue loaded but its menu did not: show a retry instead of "no menu yet".
+  const [menuFailed, setMenuFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [selection, setSelection] = useState<MenuSelection>(() => loadMenuSelection(venueId));
   const [selectionOpen, setSelectionOpen] = useState(false);
@@ -90,16 +102,18 @@ export default function VenueMenuPage() {
     queueMicrotask(() => {
       if (!alive) return;
       setLoading(true);
-      setError(false);
+      setError(null);
+      setMenuFailed(false);
     });
-    Promise.all([fetchVenue(venueId), fetchMenu(venueId).catch(() => [] as MenuItem[])])
+    Promise.all([fetchVenue(venueId), fetchMenu(venueId).catch(() => null)])
       .then(([v, items]) => {
         if (!alive) return;
         setVenue(v);
-        setMenu(items);
+        setMenu(items ?? []);
+        setMenuFailed(items === null);
       })
-      .catch(() => {
-        if (alive) setError(true);
+      .catch((e: unknown) => {
+        if (alive) setError(e instanceof ApiError && e.status === 404 ? "not_found" : "load_failed");
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -107,7 +121,7 @@ export default function VenueMenuPage() {
     return () => {
       alive = false;
     };
-  }, [venueId]);
+  }, [venueId, reloadKey]);
 
   const categories = useMemo(() => groupMenu(menu, locale, t("menu_page.crumb")), [menu, locale, t]);
   const lines = useMemo(() => selectionLines(selection, menu), [selection, menu]);
@@ -143,9 +157,14 @@ export default function VenueMenuPage() {
     setPreorderState("saving");
     setPreorderError(null);
     try {
+      const wasSent = preorder !== null;
       setPreorder(await savePreorder(reservationId, items));
       setPreorderState("idle");
       setSelectionOpen(false);
+      toast.show({
+        message: t(wasSent ? "menu_page.preorder_updated_toast" : "menu_page.preorder_sent_toast"),
+        tone: "success",
+      });
     } catch (error) {
       setPreorderError(preorderErrorKey(error));
       setPreorderState("idle");
@@ -160,6 +179,7 @@ export default function VenueMenuPage() {
       await cancelPreorder(reservationId);
       setPreorder(null);
       setPreorderState("cancelled");
+      toast.show({ message: t("menu_page.preorder_cancelled"), tone: "success" });
     } catch (error) {
       setPreorderError(preorderErrorKey(error));
       setPreorderState("idle");
@@ -233,13 +253,39 @@ export default function VenueMenuPage() {
   }
 
   if (error || !venue) {
+    const notFound = error !== "load_failed";
     return (
       <div className="venue-page">
         <SiteHeader variant="solid" />
-        <div className="venue-page-empty">
-          <h1>{t("venue.not_found")}</h1>
-          <Link href="/">{t("venue.back_map")}</Link>
-        </div>
+        <main className="venue-page-empty venue-empty-state">
+          <span className={`venue-empty-icon${notFound ? "" : " is-error"}`} aria-hidden>
+            {notFound ? <MapPinIcon /> : "!"}
+          </span>
+          <h1>{notFound ? t("venue.not_found") : t("menu_page.load_error_title")}</h1>
+          <p>{notFound ? t("venue.not_found_body") : t("venue.load_error_body")}</p>
+          <div className="venue-empty-actions">
+            {notFound ? (
+              <>
+                <ButtonLink href="/venues" size="lg">
+                  {t("venue.to_catalog")}
+                </ButtonLink>
+                <ButtonLink href="/#map" variant="secondary" size="lg">
+                  {t("venue.to_map")}
+                </ButtonLink>
+              </>
+            ) : (
+              <>
+                <Button size="lg" onClick={() => setReloadKey((key) => key + 1)}>
+                  {t("venue.retry")}
+                </Button>
+                <ButtonLink href="/venues" variant="secondary" size="lg">
+                  {t("venue.to_catalog")}
+                </ButtonLink>
+              </>
+            )}
+          </div>
+        </main>
+        <SiteFooter />
       </div>
     );
   }
@@ -256,7 +302,7 @@ export default function VenueMenuPage() {
       <SiteHeader variant="solid" />
       <div className="venue-page-wrap">
         <nav className="venue-breadcrumb" aria-label={t("nav.breadcrumb")}>
-          <Link href="/">← {t("nav.map")}</Link>
+          <Link href="/venues">← {t("venue.to_catalog")}</Link>
           <span aria-hidden>/</span>
           <Link href={venueHref}>{name}</Link>
           <span aria-hidden>/</span>
@@ -337,19 +383,26 @@ export default function VenueMenuPage() {
               ) : null}
               {cuisine ? <span>{cuisine}</span> : null}
               {venue.average_check ? (
-                <span>{t("menu_page.avg_check", { amount: venue.average_check })}</span>
+                <span>
+                  {t("menu_page.avg_check", {
+                    amount: formatBudgetAmount(venue.average_check, currency),
+                    currency: siteCopy.discover.budgetCurrencies[currency],
+                  })}
+                </span>
               ) : null}
             </div>
-            <div className="menu-hero-actions">
-              <Link className="btn btn--primary btn--lg" href={venueBookingHref(venue.id)}>
-                <BoltIcon />
-                <span>{t("venue.quick_book")}</span>
-              </Link>
-              <Link className="btn btn--secondary btn--lg" href={`${venueHref}#venue-floor`}>
-                <TableIcon />
-                <span>{t("venue.book_scroll")}</span>
-              </Link>
-            </div>
+            {reservationId ? null : (
+              <div className="menu-hero-actions">
+                <Link className="btn btn--primary btn--lg" href={venueBookingHref(venue.id)}>
+                  <BoltIcon />
+                  <span>{t("venue.quick_book")}</span>
+                </Link>
+                <Link className="btn btn--secondary btn--lg" href={`${venueHref}#venue-floor`}>
+                  <TableIcon />
+                  <span>{t("venue.book_scroll")}</span>
+                </Link>
+              </div>
+            )}
           </div>
           {cover ? (
             <div className="menu-hero-media">
@@ -363,26 +416,39 @@ export default function VenueMenuPage() {
         </header>
 
         <section className="venue-section menu-section">
-          <VenueMenuBoard items={menu} selection={selection} onChangeQty={changeQty} />
+          {menuFailed ? (
+            <div className="menu-empty menu-load-error" role="alert">
+              <h2>{t("menu_page.load_error_title")}</h2>
+              <p>{t("venue.load_error_body")}</p>
+              <Button variant="secondary" onClick={() => setReloadKey((key) => key + 1)}>
+                {t("venue.retry")}
+              </Button>
+            </div>
+          ) : (
+            <VenueMenuBoard items={menu} selection={selection} onChangeQty={changeQty} />
+          )}
           {dishCount > 0 ? <p className="menu-note">{t("menu_page.price_note")}</p> : null}
         </section>
 
-        <section className="venue-section menu-cta">
-          <div>
-            <h2>{t("menu_page.cta_title")}</h2>
-            <p>{t("menu_page.cta_body")}</p>
-          </div>
-          <div className="menu-cta-actions">
-            <Link className="btn btn--primary btn--lg" href={venueBookingHref(venue.id)}>
-              <BoltIcon />
-              <span>{t("venue.quick_book")}</span>
-            </Link>
-            <Link className="btn btn--secondary btn--lg" href={venueHref}>
-              {t("menu_page.to_venue")}
-            </Link>
-          </div>
-        </section>
+        {reservationId ? null : (
+          <section className="venue-section menu-cta">
+            <div>
+              <h2>{t("menu_page.cta_title")}</h2>
+              <p>{t("menu_page.cta_body")}</p>
+            </div>
+            <div className="menu-cta-actions">
+              <Link className="btn btn--primary btn--lg" href={venueBookingHref(venue.id)}>
+                <BoltIcon />
+                <span>{t("venue.quick_book")}</span>
+              </Link>
+              <Link className="btn btn--secondary btn--lg" href={venueHref}>
+                {t("menu_page.to_venue")}
+              </Link>
+            </div>
+          </section>
+        )}
       </div>
+      <SiteFooter />
 
       {lines.length > 0 ? (
         <aside className={`menu-selection${selectionOpen ? " open" : ""}`} aria-label={t("menu_page.selection_title")}>
@@ -416,18 +482,15 @@ export default function VenueMenuPage() {
                   : ""}
               </p>
               {reservationId && signedIn && !preorderLocked ? (
-                <button
-                  type="button"
-                  className="btn btn--primary btn--md btn--block menu-selection-send"
-                  disabled={preorderState === "saving" || lines.every(({ item }) => blocked[item.id])}
+                <Button
+                  block
+                  className="menu-selection-send"
+                  loading={preorderState === "saving"}
+                  disabled={lines.every(({ item }) => blocked[item.id])}
                   onClick={() => void sendPreorder()}
                 >
-                  {preorderState === "saving"
-                    ? t("menu_page.preorder_saving")
-                    : preorder
-                      ? t("menu_page.preorder_update")
-                      : t("menu_page.preorder_send")}
-                </button>
+                  {preorder ? t("menu_page.preorder_update") : t("menu_page.preorder_send")}
+                </Button>
               ) : null}
               <button type="button" className="btn btn--ghost btn--sm menu-selection-clear" onClick={clearSelection}>
                 {t("menu_page.selection_clear")}

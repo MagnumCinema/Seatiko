@@ -950,7 +950,17 @@ export async function listApplicationActivity(
  * feed. `venue_id` takes a venue or its application id; `cursor` is next_cursor of the previous page.
  */
 export async function listVenueActivity(
-  params: { venue_id?: string; cursor?: string; limit?: number; q?: string; actions?: string[] } = {},
+  params: {
+    venue_id?: string;
+    cursor?: string;
+    limit?: number;
+    q?: string;
+    actions?: string[];
+    from?: string;
+    to?: string;
+    actor?: string;
+    type?: string;
+  } = {},
 ): Promise<VenueActivityPage> {
   const query = new URLSearchParams();
   if (params.venue_id) query.set("venue_id", params.venue_id);
@@ -958,6 +968,10 @@ export async function listVenueActivity(
   if (params.limit) query.set("limit", String(params.limit));
   if (params.q?.trim()) query.set("q", params.q.trim());
   if (params.actions?.length) query.set("actions", params.actions.join(","));
+  if (params.from) query.set("from", params.from);
+  if (params.to) query.set("to", params.to);
+  if (params.actor) query.set("actor", params.actor);
+  if (params.type) query.set("type", params.type);
   const qs = query.toString();
   const data = await apiFetch<VenueActivityPage>(`/api/v1/restaurant/activity${qs ? `?${qs}` : ""}`);
   return { activity: data.activity ?? [], ...(data.next_cursor ? { next_cursor: data.next_cursor } : {}) };
@@ -1447,6 +1461,11 @@ export async function staffSeatWaitlist(
     { method: "POST", body: { table_id: tableId ?? "" } },
   );
   return data.entry;
+}
+
+/** Free a table or send it to cleaning (BACKEND_TASKS №54); freeing closes the guest's session. */
+export async function staffSetTableStatus(id: string, status: "FREE" | "CLEANING"): Promise<void> {
+  await apiFetch(`/api/v1/staff/tables/${id}/status`, { method: "POST", body: { status } });
 }
 
 export async function staffCloseWaitlist(

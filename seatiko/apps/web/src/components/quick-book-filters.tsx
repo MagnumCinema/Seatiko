@@ -3,13 +3,12 @@
 import { useLocale } from "@/components/locale-provider";
 import { SelectMenu } from "@/components/ui/select-menu";
 
-const MAX_GUESTS = 20;
-
 type Props = {
   guests: number;
   day: number;
   time: string;
   duration: number;
+  maxGuests: number;
   daysAhead: number;
   durations: number[];
   timeOptions: string[];
@@ -19,12 +18,13 @@ type Props = {
   onChange: (patch: Partial<{ guests: number; day: number; time: string; duration: number }>) => void;
 };
 
-/** Sticky filter panel for /book: guests, day chips, time (incl. ASAP), duration. */
+/** Sticky filter panel for /book: day chips, guests, time (incl. ASAP; only upcoming starts today), duration. */
 export function QuickBookFilters({
   guests,
   day,
   time,
   duration,
+  maxGuests,
   daysAhead,
   durations,
   timeOptions,
@@ -56,7 +56,7 @@ export function QuickBookFilters({
             type="button"
             className="stepper-btn"
             aria-label={t("res.guests_more")}
-            disabled={guests >= MAX_GUESTS}
+            disabled={guests >= maxGuests}
             onClick={() => onChange({ guests: guests + 1 })}
           >
             +
@@ -100,7 +100,7 @@ export function QuickBookFilters({
         />
       </label>
 
-      <div className="qb-field">
+      <div className="qb-field qb-field-duration">
         <span className="booking-field-label">{t("res.duration")}</span>
         <div className="booking-slot-days">
           {durations.map((min) => (

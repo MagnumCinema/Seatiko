@@ -1,0 +1,621 @@
+"use client";
+
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
+import {
+  DAY_MS,
+  formatMoney,
+  requestAgeMs,
+  slaLevel,
+  type AppFilter,
+} from "@/lib/admin-console";
+import {
+  addMonths,
+  dayCellState,
+  dayKey,
+  monthStart,
+  monthWeeks,
+  parseDayKey,
+  startOfDay,
+  weekdayHeads,
+} from "@/lib/date-picker";
+import { googleMapCoordinates } from "@/lib/google-map";
+import { mediaUrl, pickLocale, type VenueApplication } from "@/lib/api";
+import { getSiteCopy } from "@/lib/site-copy";
+
+type AdminCopy = ReturnType<typeof getSiteCopy>["admin"];
+type Locale = "ru" | "en" | "ro";
+
+export function SlaBadge({
+  iso,
+  now,
+  copy,
+}: {
+  iso?: string | null;
+  now: number;
+  copy: { age: string; ageHours: string; slaWarn: string; slaDanger: string };
+}) {
+  const ageMs = requestAgeMs(iso, now);
+  const level = slaLevel(ageMs);
+  if (ageMs === null || !level || level === "ok") return null;
+  const days = Math.floor(ageMs / DAY_MS);
+  const hours = Math.max(1, Math.floor(ageMs / (60 * 60 * 1000)));
+  const label =
+    days >= 1
+      ? copy.age.replace("{days}", String(days))
+      : copy.ageHours.replace("{hours}", String(hours));
+  const title = level === "danger" ? copy.slaDanger : copy.slaWarn;
+  return (
+    <span className={`ad-sla ad-sla--${level}`} title={title}>
+      {label}
+    </span>
+  );
+}
+
+export function RejectPresets({
+  presets,
+  onPick,
+}: {
+  presets: readonly string[];
+  onPick: (value: string) => void;
+}) {
+  if (!presets.length) return null;
+  return (
+    <div className="ad-reject-presets" role="group">
+      {presets.map((preset) => (
+        <button key={preset} type="button" className="ad-preset-chip" onClick={() => onPick(preset)}>
+          {preset}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function cuisineNames(
+  codes: string[] | undefined,
+  labels: Record<string, string>,
+): string {
+  if (!codes?.length) return "";
+  return codes.map((code) => labels[code] ?? code).join(", ");
+}
+
+/** Compact custom day field (SelectMenu-style trigger + calendar popover). */
+export function AdminDateMenu({
+  label,
+  value,
+  onChange,
+  locale,
+  placeholder,
+  clearLabel,
+  min,
+  max,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  locale: Locale;
+  placeholder: string;
+  clearLabel: string;
+  min?: Date;
+  max?: Date;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number } | null>(null);
+  const selected = value ? parseDayKey(value) : null;
+  const today = useMemo(() => startOfDay(new Date()), []);
+  const rangeMin = min ?? new Date(today.getFullYear() - 2, 0, 1);
+  const rangeMax = max ?? today;
+  const [anchor, setAnchor] = useState<Date>(() => selected ?? today);
+  const month = useMemo(() => monthStart(anchor), [anchor]);
+  const weeks = useMemo(() => monthWeeks(month), [month]);
+  const heads = useMemo(() => weekdayHeads(locale), [locale]);
+  const monthTitle = useMemo(() => {
+    const raw = month.toLocaleDateString(locale, { month: "long", year: "numeric" });
+    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : raw;
+  }, [month, locale]);
+  const prevMonth = addMonths(month, -1);
+  const nextMonth = addMonths(month, 1);
+  const canPrev =
+    new Date(prevMonth.getFullYear(), prevMonth.getMonth() + 1, 0).getTime() >= startOfDay(rangeMin).getTime();
+  const canNext = startOfDay(nextMonth).getTime() <= startOfDay(rangeMax).getTime();
+  const display = selected
+    ? selected.toLocaleDateString(locale, { day: "2-digit", month: "2-digit", year: "numeric" })
+    : placeholder;
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const place = () => {
+      const rect = triggerRef.current!.getBoundingClientRect();
+      const width = Math.min(Math.max(320, rect.width), window.innerWidth - 24);
+      const left = Math.min(Math.max(12, rect.left), window.innerWidth - width - 12);
+      const popH = popoverRef.current?.offsetHeight ?? 340;
+      const below = rect.bottom + 6;
+      const top =
+        below + popH > window.innerHeight - 12 && rect.top - 6 - popH > 12
+          ? rect.top - 6 - popH
+          : Math.min(below, window.innerHeight - popH - 12);
+      setCoords({ top, left, width });
+    };
+    place();
+    const frame = requestAnimationFrame(place);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, monthTitle, value]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const popover =
+    open && coords && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={popoverRef}
+            className="ad-date-popover"
+            role="dialog"
+            aria-label={label}
+            style={{ top: coords.top, left: coords.left, width: coords.width }}
+          >
+            <div className="day-picker-cal ad-date-cal">
+              <div className="day-picker-cal-head">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm btn--icon"
+                  disabled={!canPrev}
+                  aria-label="‹"
+                  onClick={() => setAnchor(prevMonth)}
+                >
+                  ‹
+                </button>
+                <strong aria-live="polite">{monthTitle}</strong>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm btn--icon"
+                  disabled={!canNext}
+                  aria-label="›"
+                  onClick={() => setAnchor(nextMonth)}
+                >
+                  ›
+                </button>
+              </div>
+              <div className="day-picker-grid" role="grid">
+                <div className="day-picker-row is-heads" role="row">
+                  {heads.map((head) => (
+                    <span key={head} role="columnheader" className="day-picker-wd">
+                      {head}
+                    </span>
+                  ))}
+                </div>
+                {weeks.map((week) => (
+                  <div key={dayKey(week[0])} className="day-picker-row" role="row">
+                    {week.map((day) => {
+                      const cell = dayCellState({
+                        date: day,
+                        min: rangeMin,
+                        max: rangeMax,
+                        today,
+                        selected,
+                        isClosed: () => false,
+                        month,
+                      });
+                      return (
+                        <span key={cell.key} role="gridcell" className="day-picker-cell-wrap">
+                          <button
+                            type="button"
+                            className={[
+                              "day-picker-cell",
+                              cell.outside ? "is-outside" : "",
+                              cell.today ? "is-today" : "",
+                              cell.selected ? "is-active" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                            disabled={!cell.enabled}
+                            onClick={() => {
+                              onChange(dayKey(day));
+                              setOpen(false);
+                            }}
+                          >
+                            {day.getDate()}
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+              {value ? (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm ad-date-clear"
+                  onClick={() => {
+                    onChange("");
+                    setOpen(false);
+                  }}
+                >
+                  {clearLabel}
+                </button>
+              ) : null}
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  return (
+    <div className="ad-filter-field" ref={rootRef}>
+      <span className="ad-filter-label">{label}</span>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`ad-date-trigger${open ? " is-open" : ""}${value ? "" : " is-empty"}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => {
+          if (!open) setAnchor(monthStart(selected ?? today));
+          setOpen(!open);
+        }}
+      >
+        <span>{display}</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" aria-hidden="true">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      {popover}
+    </div>
+  );
+}
+
+export function PhotoLightbox({
+  urls,
+  index,
+  title,
+  closeLabel,
+  onClose,
+  onIndex,
+}: {
+  urls: string[];
+  index: number;
+  title: string;
+  closeLabel: string;
+  onClose: () => void;
+  onIndex: (next: number) => void;
+}) {
+  const open = index >= 0 && index < urls.length;
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowRight") onIndex((index + 1) % urls.length);
+      if (e.key === "ArrowLeft") onIndex((index - 1 + urls.length) % urls.length);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, index, urls.length, onClose, onIndex]);
+
+  if (!open) return null;
+  const src = mediaUrl(urls[index]);
+  return (
+    <div className="ad-lightbox" role="dialog" aria-modal="true" aria-label={title}>
+      <button type="button" className="ad-lightbox-backdrop" aria-label={closeLabel} onClick={onClose} />
+      {/* eslint-disable-next-line @next/next/no-img-element -- venue photos from storage */}
+      <img className="ad-lightbox-img" src={src} alt="" />
+      <div className="ad-lightbox-bar">
+        <span>
+          {index + 1}/{urls.length}
+        </span>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={onClose}>
+          {closeLabel}
+        </button>
+      </div>
+      {urls.length > 1 && (
+        <>
+          <button
+            type="button"
+            className="ad-lightbox-nav ad-lightbox-nav--prev"
+            aria-label="←"
+            onClick={() => onIndex((index - 1 + urls.length) % urls.length)}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            className="ad-lightbox-nav ad-lightbox-nav--next"
+            aria-label="→"
+            onClick={() => onIndex((index + 1) % urls.length)}
+          >
+            ›
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ApplicationDetailModal({
+  app,
+  locale,
+  intl,
+  copy,
+  cuisineLabels,
+  ownerName,
+  busy,
+  onClose,
+  onLightbox,
+  onTake,
+  onApprove,
+  onReject,
+  onPublish,
+}: {
+  app: VenueApplication | null;
+  locale: Locale;
+  intl: string;
+  copy: AdminCopy;
+  cuisineLabels: Record<string, string>;
+  ownerName: string;
+  busy: boolean;
+  onClose: () => void;
+  onLightbox: (index: number) => void;
+  onTake: (id: string) => void;
+  onApprove: (id: string) => void;
+  onReject: (id: string, reason: string) => void;
+  onPublish: (id: string) => void;
+}) {
+  const titleId = useId();
+  const open = Boolean(app);
+
+  if (!app) return null;
+
+  return (
+    <ModalShell open={open} onClose={busy ? () => {} : onClose} size="lg" labelledBy={titleId} className="ad-app-detail">
+      <ModalHeader title={copy.moderation.detailTitle} titleId={titleId} onClose={busy ? undefined : onClose} />
+      <ApplicationDetailBody
+        key={app.id}
+        app={app}
+        locale={locale}
+        intl={intl}
+        copy={copy}
+        cuisineLabels={cuisineLabels}
+        ownerName={ownerName}
+        busy={busy}
+        onLightbox={onLightbox}
+        onTake={onTake}
+        onApprove={onApprove}
+        onReject={onReject}
+        onPublish={onPublish}
+      />
+    </ModalShell>
+  );
+}
+
+function ApplicationDetailBody({
+  app,
+  locale,
+  intl,
+  copy,
+  cuisineLabels,
+  ownerName,
+  busy,
+  onLightbox,
+  onTake,
+  onApprove,
+  onReject,
+  onPublish,
+}: {
+  app: VenueApplication;
+  locale: Locale;
+  intl: string;
+  copy: AdminCopy;
+  cuisineLabels: Record<string, string>;
+  ownerName: string;
+  busy: boolean;
+  onLightbox: (index: number) => void;
+  onTake: (id: string) => void;
+  onApprove: (id: string) => void;
+  onReject: (id: string, reason: string) => void;
+  onPublish: (id: string) => void;
+}) {
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const description = pickLocale(app.description, locale) || pickLocale(app.description, "ru");
+  const address = pickLocale(app.address, locale) || pickLocale(app.address, "ru");
+  const name = pickLocale(app.name, locale) || pickLocale(app.name, "ru");
+  const photos = app.photo_urls ?? [];
+  const cuisine = cuisineNames(app.cuisine, cuisineLabels);
+  const canReview = app.status === "SUBMITTED" || app.status === "UNDER_REVIEW";
+
+  return (
+    <>
+      <ModalBody>
+        <div className="ad-detail-grid">
+          <div>
+            <h3>{name || "—"}</h3>
+            {ownerName && <p className="ad-muted">{ownerName}</p>}
+            {address && <p className="ad-muted">{address}</p>}
+            {app.lat && app.lng ? (
+              <a href={googleMapCoordinates({ lat: app.lat, lng: app.lng })} target="_blank" rel="noreferrer">
+                {copy.moderation.mapCheck}
+              </a>
+            ) : null}
+          </div>
+          <dl className="ad-history-kv">
+            <div>
+              <dt>{copy.moderation.status}</dt>
+              <dd>{copy.statuses[app.status as keyof typeof copy.statuses] ?? app.status}</dd>
+            </div>
+            <div>
+              <dt>{copy.moderation.contacts}</dt>
+              <dd>
+                {app.phone || "—"}
+                <br />
+                {app.email || "—"}
+              </dd>
+            </div>
+            {description && (
+              <div>
+                <dt>{copy.moderation.description}</dt>
+                <dd>{description}</dd>
+              </div>
+            )}
+            {cuisine && (
+              <div>
+                <dt>{copy.moderation.cuisine}</dt>
+                <dd>{cuisine}</dd>
+              </div>
+            )}
+            {app.hours_text && (
+              <div>
+                <dt>{copy.moderation.hours}</dt>
+                <dd>{app.hours_text}</dd>
+              </div>
+            )}
+            {app.average_check > 0 && (
+              <div>
+                <dt>{copy.moderation.averageCheck}</dt>
+                <dd>{formatMoney(app.average_check, intl)}</dd>
+              </div>
+            )}
+            <div>
+              <dt>{copy.moderation.rules}</dt>
+              <dd>
+                {[
+                  app.booking_interval_min
+                    ? copy.moderation.bookingInterval.replace("{n}", String(app.booking_interval_min))
+                    : null,
+                  app.visit_duration_min
+                    ? copy.moderation.visitDuration.replace("{n}", String(app.visit_duration_min))
+                    : null,
+                  app.hold_minutes
+                    ? copy.moderation.holdMinutes.replace("{n}", String(app.hold_minutes))
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "—"}
+              </dd>
+            </div>
+          </dl>
+          <div>
+            <h4>{copy.moderation.photos}</h4>
+            {photos.length === 0 ? (
+              <p className="ad-muted">{copy.moderation.noPhotos}</p>
+            ) : (
+              <div className="ad-photos ad-photos--lg">
+                {photos.map((url, index) => (
+                  <button key={url} type="button" className="ad-photo-btn" onClick={() => onLightbox(index)}>
+                    {/* eslint-disable-next-line @next/next/no-img-element -- venue photos from storage */}
+                    <img src={mediaUrl(url)} alt="" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {rejectOpen && (
+            <div className="ad-reject">
+              <RejectPresets
+                presets={copy.moderation.rejectPresets}
+                onPick={(value) => setRejectReason(value)}
+              />
+              <textarea
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder={copy.moderation.rejectReason}
+              />
+            </div>
+          )}
+        </div>
+      </ModalBody>
+      {(canReview || app.status === "APPROVED" || rejectOpen) && (
+        <ModalFooter>
+          {app.status === "SUBMITTED" && (
+            <button
+              type="button"
+              className="btn btn--secondary btn--md"
+              disabled={busy}
+              onClick={() => onTake(app.id)}
+            >
+              {copy.moderation.take}
+            </button>
+          )}
+          {canReview && !rejectOpen && (
+            <>
+              <button
+                type="button"
+                className="btn btn--primary btn--md"
+                disabled={busy}
+                onClick={() => onApprove(app.id)}
+              >
+                {copy.moderation.approve}
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger-outline btn--md"
+                disabled={busy}
+                onClick={() => setRejectOpen(true)}
+              >
+                {copy.moderation.reject}
+              </button>
+            </>
+          )}
+          {rejectOpen && (
+            <>
+              <button
+                type="button"
+                className="btn btn--secondary btn--md"
+                disabled={busy}
+                onClick={() => {
+                  setRejectOpen(false);
+                  setRejectReason("");
+                }}
+              >
+                {copy.close}
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger btn--md"
+                disabled={busy || rejectReason.trim().length < 3}
+                onClick={() => onReject(app.id, rejectReason.trim())}
+              >
+                {copy.moderation.confirmReject}
+              </button>
+            </>
+          )}
+          {app.status === "APPROVED" && !rejectOpen && (
+            <button
+              type="button"
+              className="btn btn--primary btn--md"
+              disabled={busy}
+              onClick={() => onPublish(app.id)}
+            >
+              {copy.moderation.publish}
+            </button>
+          )}
+        </ModalFooter>
+      )}
+    </>
+  );
+}
+
+export const APP_FILTER_QUEUE: AppFilter = "queue";

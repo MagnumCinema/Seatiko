@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
+import { SiteFooter } from "@/components/site-footer";
 import { VenueMap } from "@/components/venue-map";
 import { GuidedChat } from "@/components/discover/guided-chat";
 import { PreferenceStepper } from "@/components/discover/preference-stepper";
@@ -111,6 +112,12 @@ export function DiscoverWizard() {
     setMapVisible(true);
   }
 
+  /** Filters from the assistant (or the map's "relax" hint) — applied here, the map scrolls into view. */
+  function applyPreferences(next: DiscoverPreferences) {
+    setPrefs({ ...next, budgetCurrency: currency });
+    goToMap();
+  }
+
   function resetPreferences() {
     setPrefs(emptyPreferences());
     setStepIndex(0);
@@ -133,7 +140,7 @@ export function DiscoverWizard() {
             onStepChange={handleStepChange}
             onGoToMap={goToMap}
           />
-          <GuidedChat collapsedDefault={true} />
+          <GuidedChat collapsedDefault={true} onApply={applyPreferences} />
         </div>
 
         {stepIndex >= 1 || filtered || mapVisible ? (
@@ -155,11 +162,15 @@ export function DiscoverWizard() {
               <p>{copy.mapBody}</p>
             </div>
             <div id="discover-map-view">
-              <VenueMap preferences={filtered ? prefs : undefined} />
+              <VenueMap
+                preferences={filtered ? prefs : undefined}
+                onPreferencesChange={setPrefs}
+              />
             </div>
           </section>
         ) : null}
       </main>
+      <SiteFooter />
     </div>
   );
 }

@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { VenueMap } from "@/components/venue-map";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { getSiteCopy } from "@/lib/site-copy";
+import { AUTH_CHANGE_EVENT } from "@/lib/header-auth";
+import { fetchMe, getToken } from "@/lib/api";
 
 /* Mini SVG icons matching the redesigned owner cabinet */
 function HomeIcon() {
@@ -157,7 +159,7 @@ const DASHBOARD_MOCK: Record<
     overview: "Смены, зал и брони в реальном времени",
     tabs: {
       overview: "Обзор",
-      shifts: "График смен",
+      shifts: "Смены",
       floor: "План зала",
       menu: "Меню",
       staff: "Персонал",
@@ -165,7 +167,7 @@ const DASHBOARD_MOCK: Record<
     metrics: [
       { label: "Свободно сейчас", value: "9 / 14", note: "столов готовы" },
       { label: "Брони сегодня", value: "28", note: "+14% за неделю" },
-      { label: "На смене", value: "6 / 8", note: "4 официанта · 2 повара" },
+      { label: "На смене", value: "6 / 8", note: "4 в зале · 2 кухня" },
       { label: "Меню активно", value: "42", note: "2 в стоп-листе" },
     ],
     floorTitle: "План зала",
@@ -190,15 +192,15 @@ const DASHBOARD_MOCK: Record<
     overview: "Shifts, floor plan & bookings live",
     tabs: {
       overview: "Overview",
-      shifts: "Shift roster",
+      shifts: "Shifts",
       floor: "Floor plan",
       menu: "Menu",
       staff: "Team",
     },
     metrics: [
       { label: "Free right now", value: "9 / 14", note: "tables open" },
-      { label: "Bookings today", value: "28", note: "+14% vs last week" },
-      { label: "On shift", value: "6 / 8", note: "4 waiters · 2 cooks" },
+      { label: "Bookings today", value: "28", note: "+14% this week" },
+      { label: "On shift", value: "6 / 8", note: "4 floor · 2 kitchen" },
       { label: "Active menu", value: "42", note: "2 in stop-list" },
     ],
     floorTitle: "Floor plan",
@@ -219,19 +221,19 @@ const DASHBOARD_MOCK: Record<
     workspaceLabel: "Cabinet proprietar",
     publishedBadge: "Publicat",
     today: "La Plăcinte · Azi",
-    greeting: "Prezentare local",
+    greeting: "Starea localului",
     overview: "Ture, plan sală și rezervări în timp real",
     tabs: {
       overview: "Prezentare",
-      shifts: "Program ture",
+      shifts: "Ture",
       floor: "Plan sală",
       menu: "Meniu",
       staff: "Echipă",
     },
     metrics: [
       { label: "Libere acum", value: "9 / 14", note: "mese disponibile" },
-      { label: "Rezervări azi", value: "28", note: "+14% săptămâna aceasta" },
-      { label: "În tură", value: "6 / 8", note: "4 ospătari · 2 bucătari" },
+      { label: "Rezervări azi", value: "28", note: "+14% în 7 zile" },
+      { label: "În tură", value: "6 / 8", note: "4 sală · 2 bucătărie" },
       { label: "Meniu activ", value: "42", note: "2 în stop-list" },
     ],
     floorTitle: "Plan sală",
@@ -249,11 +251,42 @@ const DASHBOARD_MOCK: Record<
   },
 };
 
+/** True when a restaurant owner is signed in: the page then leads to the cabinet, not to sign-up. */
+function useIsOwner() {
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const check = () => {
+      if (!getToken()) {
+        setIsOwner(false);
+        return;
+      }
+      fetchMe()
+        .then((user) => {
+          if (alive) setIsOwner(user.role === "restaurant");
+        })
+        .catch(() => {
+          if (alive) setIsOwner(false);
+        });
+    };
+    check();
+    window.addEventListener(AUTH_CHANGE_EVENT, check);
+    return () => {
+      alive = false;
+      window.removeEventListener(AUTH_CHANGE_EVENT, check);
+    };
+  }, []);
+  return isOwner;
+}
+
 export default function BusinessPage() {
   const { locale } = useLocale();
   const copy = getSiteCopy(locale).business;
   const mock = DASHBOARD_MOCK[locale] ?? DASHBOARD_MOCK.ru;
   const [previewTab, setPreviewTab] = useState<PreviewTab>("overview");
+  const isOwner = useIsOwner();
+  const steps = getSiteCopy(locale).register.steps;
+  const reviewNote = getSiteCopy(locale).register.review;
 
   return (
     <div className="landing business-premium">
@@ -269,12 +302,20 @@ export default function BusinessPage() {
             </h1>
             <p>{copy.body}</p>
             <div className="landing-ctas">
-              <Link href="/register" className="btn btn--primary btn--lg">
-                {copy.connect} <span>→</span>
-              </Link>
-              <Link href="/login?role=restaurant" className="btn btn--secondary btn--lg">
-                {copy.cabinet}
-              </Link>
+              {isOwner ? (
+                <Link href="/cabinet" className="btn btn--primary btn--lg">
+                  {copy.openCabinet} <span aria-hidden="true">→</span>
+                </Link>
+              ) : (
+                <>
+                  <Link href="/register" className="btn btn--primary btn--lg">
+                    {copy.connect} <span aria-hidden="true">→</span>
+                  </Link>
+                  <Link href="/login?role=restaurant" className="btn btn--secondary btn--lg">
+                    {copy.cabinet}
+                  </Link>
+                </>
+              )}
             </div>
             <div className="business-proof">
               {copy.proofs.map((proof) => (
@@ -285,10 +326,7 @@ export default function BusinessPage() {
             </div>
           </div>
 
-          <div
-            className="dashboard-preview"
-            aria-label={mock.previewAria}
-          >
+          <div className="dashboard-preview" role="region" aria-label={mock.previewAria}>
             <div className="dashboard-topbar">
               <div>
                 <span className="site-brand-mark">S</span>
@@ -308,6 +346,7 @@ export default function BusinessPage() {
                 <button
                   type="button"
                   className={`dashboard-nav-btn ${previewTab === "overview" ? "on" : ""}`}
+                  aria-pressed={previewTab === "overview"}
                   onClick={() => setPreviewTab("overview")}
                 >
                   <HomeIcon />
@@ -316,6 +355,7 @@ export default function BusinessPage() {
                 <button
                   type="button"
                   className={`dashboard-nav-btn ${previewTab === "shifts" ? "on" : ""}`}
+                  aria-pressed={previewTab === "shifts"}
                   onClick={() => setPreviewTab("shifts")}
                 >
                   <CalendarClockIcon />
@@ -325,16 +365,17 @@ export default function BusinessPage() {
                 <button
                   type="button"
                   className={`dashboard-nav-btn ${previewTab === "floor" ? "on" : ""}`}
+                  aria-pressed={previewTab === "floor"}
                   onClick={() => setPreviewTab("floor")}
                 >
                   <LayoutGridIcon />
                   <span>{mock.tabs.floor}</span>
                 </button>
-                <span className="dashboard-nav-btn static">
+                <span className="dashboard-nav-btn static" aria-hidden="true">
                   <ListMenuIcon />
                   <span>{mock.tabs.menu}</span>
                 </span>
-                <span className="dashboard-nav-btn static">
+                <span className="dashboard-nav-btn static" aria-hidden="true">
                   <UsersIcon />
                   <span>{mock.tabs.staff}</span>
                 </span>
@@ -415,7 +456,10 @@ export default function BusinessPage() {
                         <i className="booked">14 · 6p</i>
                         <i>15 · 2p</i>
                         <i className="busy">16 · 4p</i>
-                        <i>19 · 4p</i>
+                        <i>17 · 2p</i>
+                        <i>18 · 4p</i>
+                        <i className="booked">19 · 8p</i>
+                        <i>20 · 2p</i>
                       </div>
                     </article>
 
@@ -477,7 +521,7 @@ export default function BusinessPage() {
         <section className="business-benefits">
           <div className="section-heading centered">
             <span className="eyebrow">{copy.benefitsEyebrow}</span>
-            <h2 style={{ whiteSpace: "pre-line" }}>{copy.benefitsTitle}</h2>
+            <h2 className="business-pre">{copy.benefitsTitle}</h2>
           </div>
           <div className="benefit-grid">
             {copy.benefits.map(([title, body], index) => {
@@ -500,11 +544,29 @@ export default function BusinessPage() {
           </div>
         </section>
 
+        <section className="business-steps" aria-labelledby="business-steps-title">
+          <div className="section-heading split">
+            <div>
+              <span className="eyebrow">{copy.stepsEyebrow}</span>
+              <h2 id="business-steps-title">{copy.stepsTitle}</h2>
+            </div>
+            <span className="business-steps-note">{reviewNote}</span>
+          </div>
+          <ol className="business-steps-list">
+            {steps.map((step, index) => (
+              <li key={step}>
+                <span className="business-steps-num" aria-hidden="true">{index + 1}</span>
+                <p>{step}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
         <section className="business-map-block">
           <div className="section-heading split">
             <div>
               <span className="eyebrow">{copy.mapEyebrow}</span>
-              <h2 style={{ whiteSpace: "pre-line" }}>{copy.mapTitle}</h2>
+              <h2 className="business-pre">{copy.mapTitle}</h2>
             </div>
             <p>{copy.mapBody}</p>
           </div>
@@ -513,11 +575,19 @@ export default function BusinessPage() {
 
         <section className="business-final-cta">
           <span className="eyebrow">{copy.finalEyebrow}</span>
-          <h2 style={{ whiteSpace: "pre-line" }}>{copy.finalTitle}</h2>
+          <h2 className="business-pre">{copy.finalTitle}</h2>
           <p>{copy.finalBody}</p>
-          <Link href="/register" className="btn btn--primary btn--lg btn--shimmer">
-            {copy.finalAction} <span>→</span>
-          </Link>
+          <div className="business-final-actions">
+            <Link
+              href={isOwner ? "/cabinet" : "/register"}
+              className="btn btn--primary btn--lg btn--shimmer"
+            >
+              {isOwner ? copy.openCabinet : copy.finalAction} <span aria-hidden="true">→</span>
+            </Link>
+            <Link href="/support?topic=VENUE" className="btn btn--secondary btn--lg">
+              {copy.ask}
+            </Link>
+          </div>
         </section>
       </main>
       <SiteFooter />
