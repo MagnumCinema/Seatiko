@@ -70,6 +70,10 @@ export function presentVenue(v: VenueRecord) {
     turnover_buffer_min: turnoverBuffer(v),
     free_cancel_before_min: freeCancelBefore(v),
     ...omitEmpty({ hours_text: v.hoursText }),
+    // Structured hours by weekday with dated exceptions (BACKEND_TASKS №32), when the owner set them.
+    ...(v.openingHours ? { opening_hours: v.openingHours } : {}),
+    // Banquet contacts (BACKEND_TASKS №62): phone for events and a Telegram login without '@'.
+    ...omitEmpty({ event_phone: v.eventPhone, event_telegram: v.eventTelegram }),
   };
 }
 
@@ -91,7 +95,7 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     lng: app.lng,
     averageCheck: app.averageCheck,
     openNow: true,
-    imageUrl: app.photoUrls[0] ?? '',
+    imageUrl: app.coverUrl && app.photoUrls.includes(app.coverUrl) ? app.coverUrl : (app.photoUrls[0] ?? ''),
     photoUrls: app.photoUrls,
     phone: '',
     website: app.website,
@@ -121,6 +125,10 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     freeCancelBeforeMin: null,
     totalSeats: 0,
     hoursText: '',
+    openingHours: app.openingHours,
+    floorLayout: app.floorLayout,
+    eventPhone: app.eventPhone,
+    eventTelegram: app.eventTelegram,
     freeTables: 0,
     tableCount: 0,
     // Rules the owner set before publication (BACKEND_TASKS №37) over the defaults above.

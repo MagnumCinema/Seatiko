@@ -9,6 +9,19 @@ const roleBody = z.object({
   in_schedule: z.boolean().optional(),
   position: z.number().int().min(0).max(1000).optional(),
   permissions: z.array(z.string().max(64)).max(50).optional(),
+  /** BACKEND_TASKS №31: "on these weekdays (1–7), all day or from–to, at least min people". */
+  min_staffing: z
+    .array(
+      z.object({
+        id: z.string().max(40).optional(),
+        days: z.array(z.number().int()).max(7),
+        from: z.string().nullable().optional(),
+        to: z.string().nullable().optional(),
+        min: z.number().int(),
+      }),
+    )
+    .max(20)
+    .optional(),
 });
 const presetBody = z.object({ keys: z.array(z.string().max(64)).max(30).optional() });
 

@@ -67,7 +67,10 @@ export class FloorService {
   async scanQr(userId: string, venueId: string, tableId: string, token: string) {
     const code = token.trim();
     if (!code) throw badRequest('invalid_qr_token');
-    if (!(await this.catalog.publishedVenue(venueId))) throw notFound('not_found');
+    // A code printed before publication names the application; it stands for the venue it became.
+    const venue = await this.catalog.publishedVenueOf(venueId);
+    if (!venue) throw notFound('not_found');
+    venueId = venue.id;
     const id = randomUUID();
     await this.repo.transaction(async (tx) => {
       const t = await this.repo.lockTable(tx, tableId);

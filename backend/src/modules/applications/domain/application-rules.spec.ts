@@ -1,9 +1,9 @@
-import { applicationComplete, applyPatch, canReview, photoChangeProblem, type Profile, validChangeRequest, validPatch, validWebsite, venueChanges } from './application-rules.js';
+import { applicationComplete, applyPatch, canReview, coverOf, photoChangeProblem, type Profile, telegramLogin, validChangeRequest, validPatch, validPhotoOrder, validWebsite, venueChanges } from './application-rules.js';
 
 const t = (s: string) => ({ ru: s, en: s, ro: s });
 const empty: Profile = {
   name: t(''), description: t(''), address: t(''), cuisine: [], venueType: '', phone: '', email: '', website: '', cityId: 'city-balti',
-  lat: 0, lng: 0, priceLevel: 0, averageCheck: 0, hoursText: '', photoUrls: [],
+  lat: 0, lng: 0, priceLevel: 0, averageCheck: 0, hoursText: '', photoUrls: [], openingHours: null, eventPhone: '', eventTelegram: '',
 };
 
 describe('application rules', () => {
@@ -101,5 +101,42 @@ describe('application rules', () => {
   it('gives the live venue only the fields a change request changed', () => {
     const { next, changed } = applyPatch({ ...empty, phone: '+373 1' }, { hours_text: 'Пн–Вс 11:00–23:00', email: 'new@oliva.md', lat: 47.7 });
     expect(venueChanges(next, changed)).toEqual({ hoursText: 'Пн–Вс 11:00–23:00', lat: 47.7 });
+  });
+
+  it('cover and photo order (№25)', () => {
+    expect(coverOf({ coverUrl: '', photoUrls: ['a', 'b'] })).toBe('a');
+    expect(coverOf({ coverUrl: 'b', photoUrls: ['a', 'b'] })).toBe('b');
+    expect(coverOf({ coverUrl: 'gone', photoUrls: ['a'] })).toBe('a');
+    expect(coverOf({ coverUrl: '', photoUrls: [] })).toBe('');
+    expect(validPhotoOrder(['a', 'b', 'c'], ['c', 'a', 'b'])).toBe(true);
+    expect(validPhotoOrder(['a', 'b', 'c'], ['c', 'a'])).toBe(false);
+    expect(validPhotoOrder(['a', 'b'], ['a', 'a'])).toBe(false);
+    expect(validPhotoOrder(['a', 'b'], ['a', 'x'])).toBe(false);
+  });
+
+  it('banquet contacts (№62)', () => {
+    const city = () => true;
+    expect(telegramLogin(' @seatiko_bar ')).toBe('seatiko_bar');
+    expect(telegramLogin('https://t.me/seatiko_bar')).toBe('seatiko_bar');
+    expect(validPatch({ event_telegram: '@seatiko_bar', event_phone: '+373 (69) 12-34-56' }, empty, city)).toBe(true);
+    expect(validPatch({ event_telegram: 'ab' }, empty, city)).toBe(false);
+    expect(validPatch({ event_phone: '12' }, empty, city)).toBe(false);
+    expect(validPatch({ event_phone: '' }, empty, city)).toBe(true);
+    const { next, changes } = applyPatch(empty, { event_telegram: '@seatiko_bar', event_phone: ' +37369123456 ' });
+    expect(next).toMatchObject({ eventTelegram: 'seatiko_bar', eventPhone: '+37369123456' });
+    expect(changes.map((c) => c.field)).toEqual(['event_phone', 'event_telegram']);
+    expect(venueChanges(next, ['event_phone', 'event_telegram'])).toEqual({ eventPhone: '+37369123456', eventTelegram: 'seatiko_bar' });
+  });
+
+  it('structured hours write hours_text; a new free-text line drops them (№32)', () => {
+    const week = [null, ...Array(6).fill({ open: '10:00', close: '22:00' })];
+    expect(validPatch({ opening_hours: { week: Array(7).fill(null), exceptions: [] } }, empty, () => true)).toBe(false);
+    const { next, changed } = applyPatch(empty, { opening_hours: { week, exceptions: [] }, hours_text: 'ignored' });
+    expect(next.hoursText).toBe('Пн выходной, Вт–Вс 10:00–22:00');
+    expect(changed).toEqual(['opening_hours', 'hours']);
+    expect(venueChanges(next, changed)).toMatchObject({ hoursText: next.hoursText, openingHours: next.openingHours });
+    const text = applyPatch(next, { hours_text: 'Пн–Вс 09:00–21:00' });
+    expect(text.next).toMatchObject({ openingHours: null, hoursText: 'Пн–Вс 09:00–21:00' });
+    expect(applyPatch(next, { hours_text: next.hoursText }).changed).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 /**
- * Minimum staffing per role, kept in this browser until the API stores it with the role
- * (BACKEND_TASKS №31). Per venue: { [roleKey]: StaffingRule[] }.
+ * Minimum staffing per role (BACKEND_TASKS №31). The API keeps it with the role (`min_staffing`);
+ * the cabinet remembers what it loaded here, per venue: { [roleKey]: StaffingRule[] }. Rules this
+ * browser saved before (localStorage) are still read until the cabinet moves them to the server.
  */
 import { ALL_WEEKDAYS, parseTime, STAFFING_MAX, type StaffingByRole, type StaffingRule } from "@/lib/shift-schedule";
 
@@ -42,7 +43,28 @@ export function sanitizeStaffing(raw: unknown): StaffingByRole {
   return out;
 }
 
+const fromServer = new Map<string, StaffingByRole>();
+
+/** Remembers the rules of the venue's roles as the API sent them and tells the planner. */
+export function rememberRoleStaffing(venueId: string, roles: Array<{ key: string; min_staffing?: unknown }>) {
+  if (!venueId || typeof window === "undefined") return;
+  const next: StaffingByRole = {};
+  for (const role of roles) {
+    const clean = sanitizeRules(role.min_staffing);
+    if (clean.length) next[role.key] = clean;
+  }
+  if (JSON.stringify(fromServer.get(venueId)) === JSON.stringify(next)) return;
+  fromServer.set(venueId, next);
+  window.dispatchEvent(new CustomEvent(STAFFING_EVENT, { detail: { venueId } }));
+}
+
+/** The venue's rules: the server's once loaded, else what this browser saved before. */
 export function readStaffing(venueId: string): StaffingByRole {
+  return fromServer.get(venueId) ?? readLocalStaffing(venueId);
+}
+
+/** Rules this browser saved before the server kept them. */
+export function readLocalStaffing(venueId: string): StaffingByRole {
   if (!venueId || typeof window === "undefined") return {};
   try {
     return sanitizeStaffing(JSON.parse(window.localStorage.getItem(PREFIX + venueId) || "{}"));
@@ -51,19 +73,13 @@ export function readStaffing(venueId: string): StaffingByRole {
   }
 }
 
-/** Saves one role's rules; returns false when the browser does not keep data (private mode). */
-export function writeRoleStaffing(venueId: string, roleKey: string, rules: StaffingRule[]): boolean {
-  if (!venueId || typeof window === "undefined") return false;
-  const next = readStaffing(venueId);
-  const clean = sanitizeRules(rules);
-  if (clean.length) next[roleKey] = clean;
-  else delete next[roleKey];
+/** Forgets the browser's copy once the server has the rules. */
+export function dropLocalStaffing(venueId: string) {
+  if (!venueId || typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(PREFIX + venueId, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent(STAFFING_EVENT, { detail: { venueId } }));
-    return true;
+    window.localStorage.removeItem(PREFIX + venueId);
   } catch {
-    return false;
+    // Storage unavailable: nothing to drop.
   }
 }
 

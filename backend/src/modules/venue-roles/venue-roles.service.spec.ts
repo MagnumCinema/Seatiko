@@ -118,4 +118,20 @@ describe('VenueRolesService', () => {
     expect(await service.resolveKey('venue-1', 'Cashier')).toBe('cashier');
     expect(await code(service.resolveKey('venue-1', 'pilot'))).toBe('unknown_role');
   });
+
+  it('keeps the minimum staffing of a role; a shift planner may set it without managing roles (№31)', async () => {
+    const owner = setup({ type: 'restaurant' });
+    await owner.service.ensure('venue-1');
+    const waiter = owner.roles.find((r) => r.key === 'waiter')!;
+    const saved = await owner.service.update('owner', 'venue-1', waiter.id, { min_staffing: [{ days: [6, 5, 5], from: '18:00', to: '23:00', min: 3 }] });
+    expect(saved.min_staffing).toEqual([{ days: [5, 6], from: '18:00', to: '23:00', min: 3 }]);
+    expect(await code(owner.service.update('owner', 'venue-1', waiter.id, { min_staffing: [{ days: [], min: 1 }] }))).toBe('invalid_min_staffing');
+    expect(await code(owner.service.update('owner', 'venue-1', waiter.id, { min_staffing: [{ days: [1], from: '10:00', to: '10:00', min: 1 }] }))).toBe('invalid_min_staffing');
+
+    const planner = setup({ type: 'restaurant', member: ['venue.shifts_manage'] });
+    await planner.service.ensure('venue-1');
+    const cook = planner.roles.find((r) => r.key === 'cook')!;
+    expect((await planner.service.update('lead', 'venue-1', cook.id, { min_staffing: [{ days: [1, 2], min: 2 }] })).min_staffing).toEqual([{ days: [1, 2], min: 2 }]);
+    expect(await code(planner.service.update('lead', 'venue-1', cook.id, { name: 'Повар', min_staffing: [] }))).toBe('permission_required');
+  });
 });

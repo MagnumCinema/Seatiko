@@ -35,6 +35,29 @@ const memberBody = z
   .refine((b) => b.role !== undefined || b.name !== undefined || b.phone !== undefined, { message: 'bad_request' });
 const futureShifts = (v?: string) => (v === 'keep' ? 'keep' : 'delete');
 const onShiftBody = z.object({ on_shift: z.boolean().optional() });
+const patternStaff = z.array(z.object({ staff_id: z.string().min(1), phase: z.number().int().min(0).max(30).optional() })).max(30);
+const patternBody = z.object({
+  kind: z.enum(['cycle', 'weekdays']),
+  on_days: z.number().int().optional(),
+  off_days: z.number().int().optional(),
+  weekdays: z.array(z.number().int()).max(7).optional(),
+  start_date: z.string(),
+  end_date: z.string(),
+  start_time: z.string(),
+  end_time: z.string(),
+  staff: patternStaff,
+  note: z.string().max(500).optional(),
+  allow_short_rest: z.boolean().optional(),
+});
+const patternPatchBody = z.object({
+  from_date: z.string().optional(),
+  end_date: z.string().optional(),
+  start_time: z.string().optional(),
+  end_time: z.string().optional(),
+  staff: patternStaff.optional(),
+  note: z.string().max(500).optional(),
+  allow_short_rest: z.boolean().optional(),
+});
 
 /** Team and schedule in the restaurant cabinet (roles restaurant, admin). */
 @Roles('staff', 'restaurant', 'admin')
@@ -116,6 +139,29 @@ export class StaffTeamController {
   @HttpCode(200)
   async swap(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('shiftId') shiftId: string, @Body({ schema: swapBody }) body: z.infer<typeof swapBody>) {
     return { shift: await this.team.swap(user.id, id, shiftId, body.new_staff_id) };
+  }
+
+  /** Shift series: 2/2, 3/3, any on/off cycle or weekdays (BACKEND_TASKS №32). */
+  @Get('shift-patterns')
+  async patterns(@CurrentUser() user: AuthUser, @Param('venueId') id: string) {
+    return { patterns: await this.team.patterns(user.id, id) };
+  }
+
+  @Post('shift-patterns')
+  createPattern(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Body({ schema: patternBody }) body: z.infer<typeof patternBody>) {
+    return this.team.createPattern(user.id, id, body);
+  }
+
+  /** Changes the series from `from_date` (default today): hours, people, end, note. */
+  @Patch('shift-patterns/:patternId')
+  updatePattern(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('patternId') patternId: string, @Body({ schema: patternPatchBody }) body: z.infer<typeof patternPatchBody>) {
+    return this.team.updatePattern(user.id, id, patternId, body);
+  }
+
+  /** ?from=YYYY-MM-DD (default today): its shifts from that day go; from its first day the series too. */
+  @Delete('shift-patterns/:patternId')
+  deletePattern(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('patternId') patternId: string, @Query('from') from?: string) {
+    return this.team.deletePattern(user.id, id, patternId, from);
   }
 
   @Delete('shifts/:shiftId')

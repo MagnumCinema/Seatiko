@@ -1,13 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { notFound } from '../../core/errors/domain-error.js';
-import { Clock, dbDate, venueLocalTime } from '../../core/time/time.js';
+import { Clock, dbDate, formatTime, venueLocalTime } from '../../core/time/time.js';
+import { tableRotation } from './domain/table-rotation.js';
 import { DEFAULT_CITY_ID } from '../../database/reference/cities.js';
 import type { MenuLang } from '../menu/domain/menu-rules.js';
 import { CatalogRepository, type Db, type TableRecord, type VenueRecord } from './catalog.repository.js';
 import { presentCity, presentPublicMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
-import { type AvailabilityQuery, type AvailabilityTable, searchAvailability, venueAvailability } from './domain/availability.js';
+import { type AvailabilityQuery, type AvailabilityTable, estimatedFreeAt, searchAvailability, venueAvailability } from './domain/availability.js';
 import { bookingDisabledReason, quotedWaitMinutes, turnoverBuffer, visitMinutes } from './domain/booking-rules.js';
-import { hoursOnWeekday, weekdayOf } from './domain/opening-hours.js';
+import { hoursOnDate } from './domain/opening-hours.js';
 import { venueSchedule } from './domain/schedule.js';
 
 const DAY = 24 * 3600_000;
@@ -68,6 +69,17 @@ export class CatalogService {
     throw notFound('venue_not_found');
   }
 
+  /**
+   * The published venue behind `id`: a venue id, or the id of the application it was published from
+   * (QR codes printed before publication carry the application id, BACKEND_TASKS №27).
+   */
+  async publishedVenueOf(id: string): Promise<VenueRecord | undefined> {
+    const venue = await this.repo.getVenue(id);
+    if (venue) return venue;
+    const app = await this.repo.getApplication(id);
+    return app?.venueId ? this.repo.getVenue(app.venueId) : undefined;
+  }
+
   /** A published venue (not an application preview), or undefined. Inside a transaction pass `tx`. */
   publishedVenue(id: string, tx?: Db): Promise<VenueRecord | undefined> {
     return this.repo.getVenue(id, tx);
@@ -92,9 +104,37 @@ export class CatalogService {
     return venue;
   }
 
+  /**
+   * The floor plan guests see: tables with their turn and, for seated ones, when they should be free
+   * (`estimated_free_at`, BACKEND_TASKS №62), and the bar / kitchen / entrance layout (№28). An
+   * unpublished application's preview shows its draft plan, every table free.
+   */
   async listTables(venueId: string) {
-    await this.requireVenue(venueId);
-    return (await this.repo.listTables(venueId)).map(presentTable);
+    const venue = await this.repo.getVenue(venueId);
+    if (!venue) {
+      const app = await this.repo.getApplication(venueId);
+      if (!app || app.venueId) throw notFound('venue_not_found');
+      const tables = [...app.floorTables]
+        .sort((a, b) => a.number - b.number)
+        .map((t) => ({ id: t.id, venue_id: app.id, number: t.number, seats: t.seats, status: 'FREE', x: t.x, y: t.y, zone: t.zone || 'hall', rotation: tableRotation(app.floorLayout, t.number) }));
+      return { tables, floor_layout: app.floorLayout };
+    }
+    const rows = await this.repo.listTables(venueId);
+    const now = this.clock.now();
+    const seated = rows.filter((t) => t.status === 'OCCUPIED');
+    const upcoming = seated.length ? await this.repo.activeBlocks(seated.map((t) => t.id), now, new Date(now.getTime() + DAY)) : [];
+    const visitMs = visitMinutes(venue) * 60_000;
+    const tables = rows.map((t) => {
+      const base = { ...presentTable(t), rotation: tableRotation(venue.floorLayout, t.number) };
+      if (t.status !== 'OCCUPIED') return base;
+      const next = upcoming
+        .map((b) => (b.tableId === t.id ? dbDate(b.from) : null))
+        .filter((d): d is Date => d !== null && d.getTime() > now.getTime())
+        .sort((a, b) => a.getTime() - b.getTime())[0];
+      const free = estimatedFreeAt(t.occupiedSince ? dbDate(t.occupiedSince) : null, now, visitMs, next);
+      return { ...base, estimated_free_at: free ? formatTime(free) : null };
+    });
+    return { tables, floor_layout: venue.floorLayout };
   }
 
   /** The guest menu in the owner's order, texts in `lang` with fallbacks (BACKEND_TASKS №24, №46). */
@@ -132,7 +172,7 @@ export class CatalogService {
     }));
     return dates.map((d) => {
       const day = venueLocalTime(d.year, d.month, d.day, 12 * 60);
-      const open = hoursOnWeekday(venue.hoursText, weekdayOf(d)) !== null;
+      const open = hoursOnDate(venue, d) !== null;
       const free =
         open &&
         bookable &&

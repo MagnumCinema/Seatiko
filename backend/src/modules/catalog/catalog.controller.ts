@@ -68,8 +68,8 @@ export class CatalogController {
   }
 
   @Get('venues/:id/tables')
-  async tables(@Param('id') id: string) {
-    return { tables: await this.catalog.listTables(id) };
+  tables(@Param('id') id: string) {
+    return this.catalog.listTables(id);
   }
 
   /** The busy board; ?from=&to= (YYYY-MM-DD, venue days, at most 62) limits it to those days (BACKEND_TASKS №65). */

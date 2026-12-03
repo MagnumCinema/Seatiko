@@ -46,6 +46,32 @@ export class MediaStorage {
     return url.startsWith(prefix) ? url.slice(prefix.length).split('/').map(decodeURIComponent).join('/') : undefined;
   }
 
+  /** Every file whose key starts with `prefix`, with its size and when it was written. */
+  async list(prefix: string): Promise<Array<{ key: string; size: number; lastModified: Date }>> {
+    const out: Array<{ key: string; size: number; lastModified: Date }> = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.disk.list({ prefix, cursor });
+      out.push(...page.entries.map((e) => ({ key: e.key, size: e.size, lastModified: e.lastModified })));
+      cursor = page.cursor;
+    } while (cursor);
+    return out;
+  }
+
+  /** Deletes every file under `prefix` (best effort); returns how many were deleted. */
+  async deletePrefix(prefix: string): Promise<number> {
+    if (!prefix.endsWith('/')) throw new Error(`deletePrefix needs a folder prefix: ${prefix}`);
+    let files: Array<{ key: string }> = [];
+    try {
+      files = await this.list(prefix);
+    } catch (error) {
+      this.logger.warn(`list ${prefix}: ${String(error)}`);
+      return 0;
+    }
+    for (const f of files) await this.delete(f.key);
+    return files.length;
+  }
+
   /** Best effort: a missing file is not an error. */
   async delete(key: string): Promise<void> {
     if (!key) return;

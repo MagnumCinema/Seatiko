@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { staffMembers, users, workShifts } from '../../database/schema/index.js';
+import { shiftPatterns, staffMembers, users, workShifts } from '../../database/schema/index.js';
 
 /** The database or a transaction on it. */
 export type Tx = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
@@ -10,6 +10,7 @@ export type Tx = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'exe
 export type MemberRow = typeof staffMembers.$inferSelect;
 export type ShiftRow = typeof workShifts.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
+export type PatternRow = typeof shiftPatterns.$inferSelect;
 
 /** Venue team and its work schedule. */
 @Injectable()
@@ -169,5 +170,43 @@ export class StaffTeamRepository {
 
   async deleteShift(id: string): Promise<void> {
     await this.db.delete(workShifts).where(eq(workShifts.id, id));
+  }
+
+  // —— Shift series (BACKEND_TASKS №32) ——
+
+  async insertPattern(row: typeof shiftPatterns.$inferInsert): Promise<PatternRow> {
+    const [created] = await this.db.insert(shiftPatterns).values(row).returning();
+    return created;
+  }
+
+  async pattern(id: string): Promise<PatternRow | undefined> {
+    const [row] = await this.db.select().from(shiftPatterns).where(eq(shiftPatterns.id, id));
+    return row;
+  }
+
+  patternsOf(venueId: string): Promise<PatternRow[]> {
+    return this.db.select().from(shiftPatterns).where(eq(shiftPatterns.venueId, venueId)).orderBy(asc(shiftPatterns.startDate), asc(shiftPatterns.createdAt));
+  }
+
+  async updatePattern(id: string, patch: Partial<typeof shiftPatterns.$inferInsert>): Promise<PatternRow> {
+    const [row] = await this.db.update(shiftPatterns).set(patch).where(eq(shiftPatterns.id, id)).returning();
+    return row;
+  }
+
+  async deletePattern(id: string): Promise<void> {
+    await this.db.delete(shiftPatterns).where(eq(shiftPatterns.id, id));
+  }
+
+  /** Shifts of a series from a day on (all of them without `from`). */
+  patternShifts(patternId: string, from?: string): Promise<ShiftRow[]> {
+    return this.db
+      .select()
+      .from(workShifts)
+      .where(and(eq(workShifts.patternId, patternId), from ? gte(workShifts.date, from) : undefined))
+      .orderBy(asc(workShifts.date), asc(workShifts.startTime));
+  }
+
+  async deleteShifts(ids: string[]): Promise<void> {
+    if (ids.length) await this.db.delete(workShifts).where(inArray(workShifts.id, ids));
   }
 }

@@ -1,11 +1,19 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorators.js';
+import { floorLayoutSchema } from './domain/floor-layout.js';
 import { parseReservationQuery } from './domain/reservation-list.js';
 import { VenueAdminService } from './venue-admin.service.js';
 
+const printQuery = z.object({
+  format: z.enum(['pdf', 'html']).default('pdf'),
+  lang: z.enum(['ru', 'en', 'ro']).default('ru'),
+  plan: z.enum(['0', '1', 'true', 'false']).optional(),
+});
 const tablesBody = z.object({
-  tables: z.array(z.object({ number: z.number().int(), seats: z.number().int(), x: z.number().default(0), y: z.number().default(0), zone: z.string().optional() })),
+  tables: z.array(z.object({ number: z.number().int(), seats: z.number().int(), x: z.number().default(0), y: z.number().default(0), zone: z.string().optional() })).max(300),
+  /** Bar, kitchen, entrance and rotation (BACKEND_TASKS №28); left out = the stored layout stays. */
+  layout: floorLayoutSchema.optional(),
 });
 const rulesBody = z.object({
   booking_interval_min: z.number().int().optional(),
@@ -47,18 +55,33 @@ export class VenueAdminController {
 
   @Put('venues/:venueId/tables')
   async tables(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Body({ schema: tablesBody }) body: z.infer<typeof tablesBody>) {
-    return { tables: await this.venues.replaceTables(user.id, id, body.tables) };
+    return this.venues.replaceTables(user.id, id, body.tables, body.layout);
   }
 
+  /** Tables with QR tokens and the floor layout; for an unpublished application its draft plan. */
   @Get('venues/:venueId/qr')
-  async qr(@CurrentUser() user: AuthUser, @Param('venueId') id: string) {
-    return { tables: await this.venues.qr(user.id, id) };
+  qr(@CurrentUser() user: AuthUser, @Param('venueId') id: string) {
+    return this.venues.qr(user.id, id);
+  }
+
+  /** BACKEND_TASKS №27: ?format=pdf|html (pdf), lang=ru|en|ro (ru), plan=1 adds the floor plan page. */
+  @Get('venues/:venueId/qr/print')
+  async qrPrint(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Query({ schema: printQuery }) q: z.infer<typeof printQuery>) {
+    const sheet = await this.venues.qrSheet(user.id, id, { format: q.format, lang: q.lang, plan: q.plan === '1' || q.plan === 'true' });
+    const body = typeof sheet.body === 'string' ? sheet.body : new Uint8Array(sheet.body);
+    return new Response(body, {
+      headers: {
+        'Content-Type': sheet.type,
+        'Content-Disposition': `${sheet.type === 'application/pdf' ? 'attachment' : 'inline'}; filename="${sheet.file}"`,
+        'Cache-Control': 'private, no-store',
+      },
+    });
   }
 
   @Post('venues/:venueId/qr/regenerate')
   @HttpCode(200)
-  async regenerate(@CurrentUser() user: AuthUser, @Param('venueId') id: string) {
-    return { tables: await this.venues.regenerateQr(user.id, id) };
+  regenerate(@CurrentUser() user: AuthUser, @Param('venueId') id: string) {
+    return this.venues.regenerateQr(user.id, id);
   }
 
   @Patch('venues/:venueId/booking-rules')

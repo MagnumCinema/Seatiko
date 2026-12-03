@@ -3,7 +3,7 @@
 // send is refused, and nothing the site offers is.
 import { venueLocalParts } from '../../../core/time/time.js';
 import { DEFAULT_BOOKING_INTERVAL_MIN, DEFAULT_BOOKING_HORIZON_DAYS, DEFAULT_MIN_NOTICE_MIN, horizonDays, minNotice } from './booking-rules.js';
-import { hoursOnWeekday, localDayNumber, weekdayOf } from './opening-hours.js';
+import { type HoursSource, hoursOnDate, localDayNumber, previousDay } from './opening-hours.js';
 
 /** Defaults (MIN_LEAD_MIN, BOOKING_DAYS_AHEAD on the web); a venue may set its own (№39). */
 export const MIN_BOOKING_LEAD_MIN = DEFAULT_MIN_NOTICE_MIN;
@@ -15,7 +15,7 @@ const DAY_MIN = 24 * 60;
 /** Why a start is refused; the API answers 400 invalid_time with this as `reason`. */
 export type BookingTimeProblem = 'too_soon' | 'too_far' | 'closed' | 'off_grid';
 
-export type BookingTimeVenue = { hoursText: string; bookingIntervalMin: number; bookingHorizonDays?: number | null; minNoticeMin?: number | null };
+export type BookingTimeVenue = HoursSource & { bookingIntervalMin: number; bookingHorizonDays?: number | null; minNoticeMin?: number | null };
 
 /** Is this venue-local day still inside the booking window that starts today (`days` long)? */
 export function withinBookingDays(day: Date, now: Date, days = BOOKING_DAYS_AHEAD): boolean {
@@ -38,11 +38,10 @@ export function bookingTimeProblem(v: BookingTimeVenue, start: Date, durationMin
   if (ahead >= horizonDays(v)) return 'too_far';
 
   const minute = local.hour * 60 + local.minute;
-  const weekday = weekdayOf(local);
-  // Its own day, then the previous day's opening that runs past midnight.
+  // Its own day, then the previous day's opening that runs past midnight (dated exceptions count, №32).
   const candidates = [
-    { hours: hoursOnWeekday(v.hoursText, weekday), at: minute },
-    { hours: hoursOnWeekday(v.hoursText, (weekday + 6) % 7), at: minute + DAY_MIN },
+    { hours: hoursOnDate(v, local), at: minute },
+    { hours: hoursOnDate(v, previousDay(local)), at: minute + DAY_MIN },
   ];
   const fit = candidates.find((c) => c.hours && c.at >= c.hours.openMin && c.at + durationMin <= c.hours.closeMin);
   if (!fit?.hours) return 'closed';

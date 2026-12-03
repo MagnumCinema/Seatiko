@@ -18,6 +18,7 @@ import {
   applyPatch,
   type ProfileChange,
   canReview,
+  coverOf,
   DEFAULT_LAYOUT,
   MAX_APPLICATION_PHOTOS,
   photoChangeProblem,
@@ -26,6 +27,7 @@ import {
   reviewAction,
   validChangeRequest,
   validPatch,
+  validPhotoOrder,
   venueChanges,
 } from './domain/application-rules.js';
 import {
@@ -61,6 +63,7 @@ const CHANGEABLE = ['APPROVED', 'PUBLISHED'];
 const profileOf = (a: ApplicationRow): Profile => ({
   name: a.name, description: a.description, address: a.address, cuisine: a.cuisine, venueType: a.venueType, phone: a.phone, email: a.email, website: a.website,
   cityId: a.cityId, lat: a.lat, lng: a.lng, priceLevel: a.priceLevel, averageCheck: a.averageCheck, hoursText: a.hoursText, photoUrls: a.photoUrls,
+  openingHours: a.openingHours, eventPhone: a.eventPhone, eventTelegram: a.eventTelegram,
 });
 
 export function presentApplication(a: ApplicationRow) {
@@ -83,7 +86,12 @@ export function presentApplication(a: ApplicationRow) {
     price_level: a.priceLevel,
     average_check: a.averageCheck,
     photo_urls: a.photoUrls,
+    // The photo shown first (BACKEND_TASKS №25): the chosen cover, else the first photo.
+    cover_url: coverOf(a),
     hours_text: a.hoursText,
+    ...(a.openingHours ? { opening_hours: a.openingHours } : {}),
+    ...(a.eventPhone ? { event_phone: a.eventPhone } : {}),
+    ...(a.eventTelegram ? { event_telegram: a.eventTelegram } : {}),
     ...(a.rejectReason ? { reject_reason: a.rejectReason } : {}),
     ...(a.venueId ? { venue_id: a.venueId } : {}),
     ...Object.fromEntries(
@@ -246,14 +254,53 @@ export class ApplicationsService {
     return presentApplication(app);
   }
 
+  /**
+   * Deletes the application and its venue; once that is committed, their files leave storage too
+   * (BACKEND_TASKS №51): everything under venues/<application>/ and venues/<venue>/, and our own
+   * photos of their dishes stored elsewhere.
+   */
   async remove(userId: string, id: string) {
-    await this.repo.transaction(async (tx) => {
+    const gone = await this.repo.transaction(async (tx) => {
       const app = await this.repo.lock(tx, id);
       if (!app) throw notFound('not_found');
       if (app.ownerUserId !== userId && (await this.repo.userRole(userId, tx)) !== 'admin') throw forbidden();
+      const venueIds = [app.id, ...(app.venueId ? [app.venueId] : [])];
+      const dishes = await this.repo.menuImages(tx, venueIds);
+      const files = [...app.photoUrls, app.coverUrl, ...dishes.urls].filter(Boolean);
       await this.repo.remove(tx, app);
+      return { venueIds, files, keys: dishes.keys };
     });
+    for (const venueId of gone.venueIds) {
+      await this.media.deletePrefix(`venues/${venueId}/`);
+      await this.media.deletePrefix(`menu/${venueId}/`);
+    }
+    await this.deleteFiles(gone.files);
+    for (const key of gone.keys) await this.media.delete(key);
     return { ok: true };
+  }
+
+  /**
+   * One-off clean-up of storage (BACKEND_TASKS №51): files under venues/<id>/ whose application or venue
+   * is gone, and uploads nothing uses any more (a change-request photo never sent, a replaced dish photo)
+   * older than a day. `dryRun` only lists them.
+   */
+  /**
+   * Files under venues/<id>/ (venue and application photos) and menu/<venue id>/ (dish photos) whose
+   * owner is gone, and files nothing references that are older than `minAgeHours` (an upload is saved
+   * a moment after the file is stored, so a younger one may still be on its way).
+   */
+  async cleanupOrphanMedia(dryRun: boolean, minAgeHours = 24) {
+    const { ids, urls, keys } = await this.repo.mediaInUse();
+    const used = new Set([...keys, ...[...urls].map((url) => this.media.keyOf(url)).filter((k): k is string => Boolean(k))]);
+    const cutoff = this.clock.now().getTime() - minAgeHours * 3600_000;
+    const files = [...(await this.media.list('venues/')), ...(await this.media.list('menu/'))];
+    const orphans = files.filter((f) => {
+      const owner = f.key.split('/')[1] ?? '';
+      if (!ids.has(owner)) return true;
+      return !used.has(f.key) && f.lastModified.getTime() < cutoff;
+    });
+    if (!dryRun) for (const f of orphans) await this.media.delete(f.key);
+    return { dry_run: dryRun, deleted: dryRun ? 0 : orphans.length, files: orphans.map((f) => ({ key: f.key, size: f.size })), bytes: orphans.reduce((n, f) => n + f.size, 0) };
   }
 
   async activity(userId: string, id: string) {
@@ -325,6 +372,7 @@ export class ApplicationsService {
       if (idx < 0) throw notFound('not_found');
       const row = await this.repo.update(tx, id, {
         photoUrls: cur.photoUrls.filter((_, i) => i !== idx),
+        ...(cur.coverUrl === url ? { coverUrl: '' } : {}),
         ...(cur.status === 'REJECTED' ? { status: 'DRAFT', rejectReason: '' } : {}),
         updatedAt: this.now(),
       });
@@ -333,6 +381,46 @@ export class ApplicationsService {
     });
     const key = this.media.keyOf(url);
     if (key) await this.media.delete(key);
+    return presentApplication(updated);
+  }
+
+  /**
+   * A new order of the venue's photos (BACKEND_TASKS №25): every current photo exactly once. The photos
+   * themselves were checked already, so the order applies at once in any status, to the live venue too.
+   */
+  async reorderPhotos(ownerId: string, id: string, order: string[]) {
+    return this.arrangePhotos(ownerId, id, (cur) => {
+      if (!validPhotoOrder(cur.photoUrls, order)) throw badRequest('invalid_photos');
+      return { photoUrls: order, coverUrl: cur.coverUrl };
+    });
+  }
+
+  /** The photo shown first on the venue page, the catalog and the map (BACKEND_TASKS №25); one of the venue's photos. */
+  async setCover(ownerId: string, id: string, url: string) {
+    return this.arrangePhotos(ownerId, id, (cur) => {
+      if (!cur.photoUrls.includes(url)) throw badRequest('invalid_photos');
+      return { photoUrls: cur.photoUrls, coverUrl: url };
+    });
+  }
+
+  private async arrangePhotos(ownerId: string, id: string, arrange: (cur: ApplicationRow) => { photoUrls: string[]; coverUrl: string }) {
+    const updated = await this.repo.transaction(async (tx) => {
+      const cur = await this.repo.lock(tx, id);
+      if (!cur) throw notFound('not_found');
+      if (cur.ownerUserId !== ownerId && (await this.repo.userRole(ownerId, tx)) !== 'admin') throw forbidden();
+      const next = arrange(cur);
+      const orderChanged = next.photoUrls.some((url, i) => url !== cur.photoUrls[i]);
+      const coverBefore = coverOf(cur);
+      const coverAfter = coverOf(next);
+      if (!orderChanged && coverBefore === coverAfter && next.coverUrl === cur.coverUrl) return cur;
+      const row = await this.repo.update(tx, id, { photoUrls: next.photoUrls, coverUrl: next.coverUrl, updatedAt: this.now() });
+      if (cur.venueId) await this.repo.updateVenue(tx, cur.venueId, { photoUrls: next.photoUrls, imageUrl: coverAfter });
+      const changes: ProfileChange[] = [];
+      if (orderChanged) changes.push({ field: 'photo_order', before: cur.photoUrls, after: next.photoUrls });
+      if (coverBefore !== coverAfter) changes.push({ field: 'cover', before: coverBefore, after: coverAfter });
+      if (changes.length) await this.record(tx, id, ownerId, coverBefore !== coverAfter && !orderChanged ? 'COVER_CHANGED' : 'PHOTOS_REORDERED', { changed: changes.map((c) => c.field), changes });
+      return row;
+    });
     return presentApplication(updated);
   }
 
@@ -572,11 +660,16 @@ export class ApplicationsService {
         lng: cur.lng,
         averageCheck: cur.averageCheck,
         openNow: true,
-        imageUrl: cur.photoUrls[0] ?? '',
+        imageUrl: coverOf(cur),
         photoUrls: cur.photoUrls,
         phone: cur.phone,
         website: cur.website,
         hoursText: cur.hoursText,
+        openingHours: cur.openingHours,
+        eventPhone: cur.eventPhone,
+        eventTelegram: cur.eventTelegram,
+        // The floor plan prepared before publication (BACKEND_TASKS №28).
+        floorLayout: cur.floorLayout,
         sessionStartBeforeMin: or(cur.sessionStartBeforeMin, 60),
         releaseBeforeMin: or(cur.releaseBeforeMin, 15),
         bookingIntervalMin: or(cur.bookingIntervalMin, 30),
@@ -589,12 +682,13 @@ export class ApplicationsService {
         // Rules set before publication (BACKEND_TASKS №37) win over the older columns.
         ...cur.bookingRules,
       });
+      // The owner's draft plan keeps its table ids and QR tokens (codes printed before the launch work);
+      // without one the venue starts from the default plan.
       await this.repo.insertTables(
         tx,
-        DEFAULT_LAYOUT.map((p, i) => {
-          const tableId = randomUUID();
-          return { id: tableId, venueId, number: i + 1, seats: p.seats, status: 'FREE', x: p.x, y: p.y, zone: p.zone, qrToken: randomQr() };
-        }),
+        cur.floorTables.length
+          ? cur.floorTables.map((t) => ({ id: t.id, venueId, number: t.number, seats: t.seats, status: 'FREE', x: t.x, y: t.y, zone: t.zone, qrToken: t.qrToken }))
+          : DEFAULT_LAYOUT.map((p, i) => ({ id: randomUUID(), venueId, number: i + 1, seats: p.seats, status: 'FREE', x: p.x, y: p.y, zone: p.zone, qrToken: randomQr() })),
       );
       await this.repo.moveToVenue(tx, id, venueId);
       const now = this.now();
@@ -739,7 +833,7 @@ export class ApplicationsService {
         // The live venue gets only the requested fields; the rest of its profile is left as it is.
         const venuePatch = {
           ...venueChanges(next, changed),
-          ...(changed.includes('photos') ? { photoUrls: next.photoUrls, imageUrl: next.photoUrls[0] ?? '' } : {}),
+          ...(changed.includes('photos') ? { photoUrls: next.photoUrls, imageUrl: coverOf({ coverUrl: app.coverUrl, photoUrls: next.photoUrls }) } : {}),
         };
         if (app.venueId && Object.keys(venuePatch).length) await this.repo.updateVenue(tx, app.venueId, venuePatch);
         await this.record(tx, app.id, adminId, 'PROFILE_CHANGE_APPROVED', { changed, changes, changeRequestId: c.id, note: reviewed.note });

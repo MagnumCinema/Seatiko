@@ -46,6 +46,13 @@ describe("buildBookingSlots", () => {
     const blocked = slots.filter((s) => !s.available).map((s) => label(s.start));
     expect(blocked).toEqual(["10:30", "11:00", "11:30"]);
   });
+
+  it("treats seated guests with no known end as busy for one visit from now", () => {
+    const busy = [{ starts_at: at(9, 0).toISOString(), ends_at: null }];
+    const slots = buildBookingSlots({ day: at(0), now: at(10, 0), hours, durationMin: 60, busy });
+    const available = slots.filter((s) => s.available).map((s) => label(s.start));
+    expect(available[0]).toBe("11:00");
+  });
 });
 
 describe("buildAnyTableSlots", () => {
