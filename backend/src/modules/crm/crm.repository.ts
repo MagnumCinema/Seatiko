@@ -64,6 +64,20 @@ export class CrmRepository {
     await this.db.update(crmLinks).set({ hash: '' }).where(eq(crmLinks.twentyId, twentyId));
   }
 
+  /** One object forgets its hash: the next sync sends it again (BACKEND_TASKS №84). */
+  async invalidateOne(kind: string, seatikoId: string): Promise<void> {
+    await this.db.update(crmLinks).set({ hash: '' }).where(and(eq(crmLinks.kind, kind), eq(crmLinks.seatikoId, seatikoId)));
+  }
+
+  /** The link of one object, if the CRM has it. */
+  async link(kind: string, seatikoId: string): Promise<{ twentyId: string; syncedAt: string } | undefined> {
+    const [row] = await this.db
+      .select({ twentyId: crmLinks.twentyId, syncedAt: crmLinks.syncedAt })
+      .from(crmLinks)
+      .where(and(eq(crmLinks.kind, kind), eq(crmLinks.seatikoId, seatikoId)));
+    return row;
+  }
+
   /** Every link forgets its hash: the next sync sends everything (a full reconcile). */
   async invalidateAll(): Promise<void> {
     await this.db.update(crmLinks).set({ hash: '' });

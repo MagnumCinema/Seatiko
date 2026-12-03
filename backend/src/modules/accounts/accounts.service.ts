@@ -8,6 +8,7 @@ import { squareJpeg } from '../../integrations/storage/image.js';
 import { type GoogleAccount, GoogleIdTokenVerifier } from '../../integrations/google/google-id-token.verifier.js';
 import { MediaStorage } from '../../integrations/storage/media-storage.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { PlatformAuditService } from '../platform-audit/platform-audit.js';
 import { presentUser } from './accounts.presenter.js';
 import { AccountsRepository, type UserRecord } from './accounts.repository.js';
 
@@ -42,13 +43,16 @@ export class AccountsService {
     private readonly notifications: NotificationsService,
     private readonly clock: Clock,
     private readonly google: GoogleIdTokenVerifier,
+    private readonly audit?: PlatformAuditService,
   ) {}
 
   private now() {
     return this.clock.now().toISOString();
   }
 
-  private async session(user: UserRecord) {
+  private async session(user: UserRecord, method = 'password') {
+    // An admin's sign-in goes to the platform journal (BACKEND_TASKS №79).
+    if (user.role === 'admin') await this.audit?.record({ actorId: user.id, action: 'admin.login', target: { type: 'user', id: user.id }, after: { method } });
     return { token: await this.tokens.issue(user.id, user.email), user: presentUser(user) };
   }
 
@@ -132,7 +136,7 @@ export class AccountsService {
 
   private async googleSession(user: UserRecord) {
     if (user.deletedAt) throw unauthorized('invalid_credentials');
-    return { ...(await this.session(user)), created: false };
+    return { ...(await this.session(user, 'google')), created: false };
   }
 
   async identities(userId: string) {

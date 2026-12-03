@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { type SQL, and, desc, eq, getTableColumns, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import {
   applicationActivities,
+  applicationNotes,
   applications,
   menuItems,
   profileChangeRequests,
@@ -19,6 +20,17 @@ import {
 export type ApplicationRow = typeof applications.$inferSelect;
 export type ActivityRow = typeof applicationActivities.$inferSelect;
 export type ChangeRow = typeof profileChangeRequests.$inferSelect;
+export type NoteRow = typeof applicationNotes.$inferSelect;
+
+/** Admin list filters (BACKEND_TASKS №75, №77): `assignee` is a user id or `none`. */
+export type AdminListFilter = { q: string; statuses: string[]; assignee?: string; limit?: number; offset: number };
+
+const escapeLike = (q: string) => q.replace(/[\\%_]/g, (c) => `\\${c}`);
+const anyLocale = (col: typeof applications.name, pattern: string) =>
+  sql`(${col}->>'ru' ilike ${pattern} or ${col}->>'en' ilike ${pattern} or ${col}->>'ro' ilike ${pattern})`;
+const ownerName = sql`coalesce(nullif(trim(${users.displayName}), ''), trim(${users.firstName} || ' ' || ${users.lastName}))`;
+const assigneeIs = (col: typeof applications.assigneeUserId | typeof profileChangeRequests.assigneeUserId, assignee?: string): SQL | undefined =>
+  assignee === undefined ? undefined : assignee === 'none' ? isNull(col) : eq(col, assignee);
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 export type Db = Database | Tx;
 
@@ -60,6 +72,113 @@ export class ApplicationsRepository {
 
   all(status?: string): Promise<ApplicationRow[]> {
     return this.db.select().from(applications).where(status ? eq(applications.status, status) : undefined).orderBy(desc(applications.updatedAt));
+  }
+
+  /** The moderation list: search, statuses, assignee and a page (BACKEND_TASKS №75, №77). */
+  async adminList(f: AdminListFilter): Promise<{ rows: ApplicationRow[]; total: number }> {
+    const p = `%${escapeLike(f.q)}%`;
+    const where = and(
+      f.statuses.length ? inArray(applications.status, f.statuses) : undefined,
+      assigneeIs(applications.assigneeUserId, f.assignee),
+      f.q
+        ? or(
+            anyLocale(applications.name, p),
+            ilike(applications.phone, p),
+            ilike(applications.email, p),
+            ilike(users.email, p),
+            sql`${ownerName} ilike ${p}`,
+            eq(applications.id, f.q),
+            eq(applications.venueId, f.q),
+          )
+        : undefined,
+    );
+    const page = this.db
+      .select(getTableColumns(applications))
+      .from(applications)
+      .leftJoin(users, eq(users.id, applications.ownerUserId))
+      .where(where)
+      .orderBy(desc(applications.updatedAt), desc(applications.id))
+      .offset(f.offset);
+    const [rows, [total]] = await Promise.all([
+      f.limit === undefined ? page : page.limit(f.limit),
+      this.db.select({ n: sql<number>`count(*)::int` }).from(applications).leftJoin(users, eq(users.id, applications.ownerUserId)).where(where),
+    ]);
+    return { rows, total: total?.n ?? 0 };
+  }
+
+  /** Change requests for the moderation list: search (venue name, owner), statuses, assignee and a page. */
+  async adminChanges(f: AdminListFilter): Promise<{ rows: ChangeRow[]; total: number }> {
+    const p = `%${escapeLike(f.q)}%`;
+    const where = and(
+      f.statuses.length ? inArray(profileChangeRequests.status, f.statuses) : undefined,
+      assigneeIs(profileChangeRequests.assigneeUserId, f.assignee),
+      f.q
+        ? or(anyLocale(applications.name, p), ilike(users.email, p), sql`${ownerName} ilike ${p}`, eq(profileChangeRequests.id, f.q), eq(applications.id, f.q))
+        : undefined,
+    );
+    const from = () =>
+      this.db
+        .select(getTableColumns(profileChangeRequests))
+        .from(profileChangeRequests)
+        .innerJoin(applications, eq(applications.id, profileChangeRequests.applicationId))
+        .leftJoin(users, eq(users.id, profileChangeRequests.ownerUserId));
+    const page = from().where(where).orderBy(desc(profileChangeRequests.createdAt), desc(profileChangeRequests.id)).offset(f.offset);
+    const [rows, [total]] = await Promise.all([
+      f.limit === undefined ? page : page.limit(f.limit),
+      this.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(profileChangeRequests)
+        .innerJoin(applications, eq(applications.id, profileChangeRequests.applicationId))
+        .leftJoin(users, eq(users.id, profileChangeRequests.ownerUserId))
+        .where(where),
+    ]);
+    return { rows, total: total?.n ?? 0 };
+  }
+
+  async notes(appId: string): Promise<Array<NoteRow & { authorName: string }>> {
+    return this.db
+      .select({ ...getTableColumns(applicationNotes), authorName: sql<string>`coalesce(${ownerName}, ${users.email}, '')` })
+      .from(applicationNotes)
+      .leftJoin(users, eq(users.id, applicationNotes.authorUserId))
+      .where(eq(applicationNotes.applicationId, appId))
+      .orderBy(desc(applicationNotes.createdAt), desc(applicationNotes.id));
+  }
+
+  async note(id: string, db: Db = this.db): Promise<NoteRow | undefined> {
+    const [row] = await db.select().from(applicationNotes).where(eq(applicationNotes.id, id));
+    return row;
+  }
+
+  async insertNote(db: Db, row: typeof applicationNotes.$inferInsert): Promise<NoteRow> {
+    const [created] = await db.insert(applicationNotes).values(row).returning();
+    return created;
+  }
+
+  async updateNote(db: Db, id: string, patch: Partial<typeof applicationNotes.$inferInsert>): Promise<NoteRow> {
+    const [row] = await db.update(applicationNotes).set(patch).where(eq(applicationNotes.id, id)).returning();
+    return row;
+  }
+
+  async deleteNote(db: Db, id: string): Promise<void> {
+    await db.delete(applicationNotes).where(eq(applicationNotes.id, id));
+  }
+
+  /** Notes per application (for the list badge). */
+  async noteCounts(appIds: string[]): Promise<Map<string, number>> {
+    if (!appIds.length) return new Map();
+    const rows = await this.db
+      .select({ id: applicationNotes.applicationId, n: sql<number>`count(*)::int` })
+      .from(applicationNotes)
+      .where(inArray(applicationNotes.applicationId, appIds))
+      .groupBy(applicationNotes.applicationId);
+    return new Map(rows.map((r) => [r.id, r.n]));
+  }
+
+  /** Suspension of the published venues (BACKEND_TASKS №78), by venue id. */
+  async venueStates(venueIds: string[], db: Db = this.db): Promise<Map<string, { suspendedAt: string | null; suspendReason: string }>> {
+    if (!venueIds.length) return new Map();
+    const rows = await db.select({ id: venues.id, suspendedAt: venues.suspendedAt, suspendReason: venues.suspendReason }).from(venues).where(inArray(venues.id, venueIds));
+    return new Map(rows.map((r) => [r.id, { suspendedAt: r.suspendedAt, suspendReason: r.suspendReason }]));
   }
 
   async insert(db: Db, row: typeof applications.$inferInsert): Promise<ApplicationRow> {
@@ -171,6 +290,11 @@ export class ApplicationsRepository {
       .where(inArray(users.id, unique));
     for (const row of rows) out.set(row.id, row.name);
     return out;
+  }
+
+  async changeById(id: string): Promise<ChangeRow | undefined> {
+    const [row] = await this.db.select().from(profileChangeRequests).where(eq(profileChangeRequests.id, id));
+    return row;
   }
 
   async lockChange(tx: Tx, id: string): Promise<ChangeRow | undefined> {

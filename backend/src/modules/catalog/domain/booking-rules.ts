@@ -28,11 +28,13 @@ export function partyLimits(v: { minPartySize?: number | null; maxPartySize?: nu
 }
 
 /** Why guests cannot book a venue online (BACKEND_TASKS №60), for the text they see. */
-export type BookingDisabledReason = 'not_published' | 'no_tables' | 'paused_by_owner';
+export type BookingDisabledReason = 'not_published' | 'suspended' | 'no_tables' | 'paused_by_owner';
 
 /** Null when the venue takes online bookings. */
-export function bookingDisabledReason(v: { preview?: true; tableCount: number; bookingPaused: boolean }): BookingDisabledReason | null {
+export function bookingDisabledReason(v: { preview?: true; tableCount: number; bookingPaused: boolean; suspendedAt?: string | null }): BookingDisabledReason | null {
   if (v.preview) return 'not_published';
+  // Taken off the site by an admin (BACKEND_TASKS №78).
+  if (v.suspendedAt) return 'suspended';
   if (v.tableCount === 0) return 'no_tables';
   if (v.bookingPaused) return 'paused_by_owner';
   return null;

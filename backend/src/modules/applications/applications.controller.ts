@@ -5,7 +5,22 @@ import { z } from 'zod';
 import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorators.js';
 import { badRequest } from '../../core/errors/domain-error.js';
 import { MAX_IMAGE_BYTES, sniffImage } from '../../integrations/storage/image.js';
+import { parseEnumFilter, parseListQuery, pageInfo, queryValue, type RawQuery } from '../admin/domain/list-query.js';
 import { ApplicationsService } from './applications.service.js';
+
+const APPLICATION_STATUSES = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'PUBLISHED'] as const;
+const CHANGE_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN'] as const;
+const assignBody = z.object({ assignee_user_id: z.string().min(1).nullable() });
+const noteBody = z.object({ body: z.string(), change_request_id: z.string().optional() });
+const noteEditBody = z.object({ body: z.string() });
+const reasonBody = z.object({ reason: z.string() });
+
+/** `assignee=me|none|<user id>` of the moderation lists (BACKEND_TASKS №77). */
+function assigneeFilter(raw: RawQuery, me: string): string | undefined {
+  const v = queryValue(raw, 'assignee')?.trim();
+  if (!v) return undefined;
+  return v === 'me' ? me : v;
+}
 
 const text = z.object({ ru: z.string().default(''), en: z.string().default(''), ro: z.string().default('') });
 const patchBody = z.object({
@@ -132,9 +147,62 @@ export class ApplicationsController {
 export class AdminApplicationsController {
   constructor(private readonly apps: ApplicationsService) {}
 
+  /**
+   * ?q=&status=SUBMITTED,UNDER_REVIEW&assignee=me|none|<id>&limit=&cursor= (BACKEND_TASKS №75, №77).
+   * Without `limit` every match is returned, as before.
+   */
   @Get('applications')
-  async list(@Query('status') status?: string) {
-    return { applications: await this.apps.all(status) };
+  async list(@CurrentUser() user: AuthUser, @Query() raw: RawQuery) {
+    const q = parseListQuery(raw);
+    const statuses = parseEnumFilter(raw, 'status', APPLICATION_STATUSES);
+    const { rows, total } = await this.apps.adminList({ ...q, statuses, assignee: assigneeFilter(raw, user.id) });
+    return { applications: rows, ...pageInfo(total, q, rows.length) };
+  }
+
+  @Get('applications/:id')
+  async get(@Param('id') id: string) {
+    return { application: await this.apps.adminGet(id) };
+  }
+
+  /** Who works the application; null clears (BACKEND_TASKS №77). */
+  @Patch('applications/:id/assignee')
+  async assign(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: assignBody }) body: z.infer<typeof assignBody>) {
+    return { application: await this.apps.assign(user.id, id, body.assignee_user_id) };
+  }
+
+  /** Internal notes, never shown to the owner (BACKEND_TASKS №77). */
+  @Get('applications/:id/notes')
+  async notes(@Param('id') id: string) {
+    return { notes: await this.apps.notes(id) };
+  }
+
+  @Post('applications/:id/notes')
+  async addNote(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: noteBody }) body: z.infer<typeof noteBody>) {
+    return { note: await this.apps.addNote(user.id, id, body.body, body.change_request_id ?? '') };
+  }
+
+  @Patch('applications/:id/notes/:noteId')
+  async editNote(@CurrentUser() user: AuthUser, @Param('id') id: string, @Param('noteId') noteId: string, @Body({ schema: noteEditBody }) body: z.infer<typeof noteEditBody>) {
+    return { note: await this.apps.editNote(user.id, id, noteId, body.body) };
+  }
+
+  @Delete('applications/:id/notes/:noteId')
+  deleteNote(@CurrentUser() user: AuthUser, @Param('id') id: string, @Param('noteId') noteId: string) {
+    return this.apps.deleteNote(user.id, id, noteId);
+  }
+
+  /** Takes a published venue off the site with a reason (BACKEND_TASKS №78). */
+  @Post('applications/:id/suspend')
+  @HttpCode(200)
+  async suspend(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: reasonBody }) body: z.infer<typeof reasonBody>) {
+    return { application: await this.apps.suspend(user.id, id, body.reason) };
+  }
+
+  /** Puts a suspended venue back on the site. */
+  @Post('applications/:id/restore')
+  @HttpCode(200)
+  async restore(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return { application: await this.apps.restore(user.id, id) };
   }
 
   @Post('applications/:id/review')
@@ -149,9 +217,18 @@ export class AdminApplicationsController {
     return this.apps.publish(user.id, id);
   }
 
+  /** ?q=&status=PENDING&assignee=me|none|<id>&limit=&cursor= (BACKEND_TASKS №75, №77). */
   @Get('change-requests')
-  async changes() {
-    return { change_requests: await this.apps.changes() };
+  async changes(@CurrentUser() user: AuthUser, @Query() raw: RawQuery) {
+    const q = parseListQuery(raw);
+    const statuses = parseEnumFilter(raw, 'status', CHANGE_STATUSES);
+    const { rows, total } = await this.apps.adminChanges({ ...q, statuses, assignee: assigneeFilter(raw, user.id) });
+    return { change_requests: rows, ...pageInfo(total, q, rows.length) };
+  }
+
+  @Patch('change-requests/:id/assignee')
+  async assignChange(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: assignBody }) body: z.infer<typeof assignBody>) {
+    return { change_request: await this.apps.assignChange(user.id, id, body.assignee_user_id) };
   }
 
   @Post('change-requests/:id/review')

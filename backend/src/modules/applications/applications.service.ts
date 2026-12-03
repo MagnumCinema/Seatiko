@@ -8,6 +8,9 @@ import type { ApplicationPatch } from '../../database/schema/restaurant.js';
 import { photoJpeg } from '../../integrations/storage/image.js';
 import { MediaStorage } from '../../integrations/storage/media-storage.js';
 import { CatalogService } from '../catalog/catalog.service.js';
+import type { ModerationEvent } from '../notifications/moderation-mail.js';
+import { OwnerNotifier } from '../notifications/owner-notifier.js';
+import { PlatformAuditService } from '../platform-audit/platform-audit.js';
 import { VenueRolesService } from '../venue-roles/venue-roles.service.js';
 import {
   applicationComplete,
@@ -24,7 +27,31 @@ import {
   validPatch,
   venueChanges,
 } from './domain/application-rules.js';
-import { type ActivityRow, type ApplicationRow, ApplicationsRepository, type ChangeRow, type Db } from './applications.repository.js';
+import {
+  type ActivityRow,
+  type AdminListFilter,
+  type ApplicationRow,
+  ApplicationsRepository,
+  type ChangeRow,
+  type Db,
+  type NoteRow,
+} from './applications.repository.js';
+
+/** The longest internal note of a moderator (BACKEND_TASKS №77). */
+export const MAX_NOTE_LENGTH = 2000;
+/** The longest reason of a suspension (BACKEND_TASKS №78). */
+export const MAX_REASON_LENGTH = 500;
+
+const presentNote = (n: NoteRow & { authorName?: string }) => ({
+  id: n.id,
+  application_id: n.applicationId,
+  ...(n.changeRequestId ? { change_request_id: n.changeRequestId } : {}),
+  author_user_id: n.authorUserId,
+  author_name: n.authorName ?? '',
+  body: n.body,
+  created_at: formatDbTime(n.createdAt),
+  updated_at: formatDbTime(n.updatedAt),
+});
 
 const EDITABLE = ['DRAFT', 'REJECTED'];
 /** Statuses whose profile changes go through change requests (BACKEND_TASKS №50: approved, not yet published, too). */
@@ -119,6 +146,17 @@ const presentChange = (
   ...(extra.changes ? { changes: extra.changes } : {}),
 });
 
+/** What only the admin console sees of an application: who works it, notes, suspension (№77, №78). */
+const adminExtras = (
+  a: ApplicationRow,
+  extra: { assigneeName?: string; notes?: number; venue?: { suspendedAt: string | null; suspendReason: string } } = {},
+) => ({
+  assignee_user_id: a.assigneeUserId ?? null,
+  ...(extra.assigneeName ? { assignee_name: extra.assigneeName } : {}),
+  notes_count: extra.notes ?? 0,
+  ...(extra.venue?.suspendedAt ? { suspended_at: formatDbTime(extra.venue.suspendedAt), suspend_reason: extra.venue.suspendReason } : {}),
+});
+
 /** Where photos uploaded for change requests of an application are stored. */
 const changePhotoPrefix = (appId: string) => `venues/${appId}/changes/`;
 
@@ -131,7 +169,18 @@ export class ApplicationsService {
     private readonly media: MediaStorage,
     private readonly roles: VenueRolesService,
     private readonly clock: Clock,
+    private readonly owners: OwnerNotifier,
+    private readonly audit: PlatformAuditService,
   ) {}
+
+  /**
+   * Tells the owner how moderation went (BACKEND_TASKS №76): in-app (stored in this transaction) and
+   * by email. Only on a real change of status, so a repeated call does not notify twice; the caller
+   * runs the returned function after commit.
+   */
+  private notifyOwner(tx: Db, kind: ModerationEvent, app: ApplicationRow, note = '') {
+    return this.owners.notify(tx, kind, { ownerId: app.ownerUserId, applicationId: app.id, venueId: app.venueId, name: app.name, note });
+  }
 
   private now() {
     return this.clock.now().toISOString();
@@ -304,24 +353,202 @@ export class ApplicationsService {
     return (await this.repo.all(status || undefined)).map(presentApplication);
   }
 
+  /**
+   * A moderator's decision. REJECTED is allowed from APPROVED too, until publication (BACKEND_TASKS №78).
+   * Taking an application in work assigns it to the moderator when nobody works it (№77). The owner
+   * is notified of APPROVED and REJECTED when the status changes (№76).
+   */
   async review(adminId: string, id: string, status: string, rejectReason = '') {
     if (!(REVIEW_STATUSES as readonly string[]).includes(status)) throw badRequest('invalid_status');
-    if (status === 'REJECTED' && !rejectReason.trim()) throw badRequest('reject_reason_required');
+    rejectReason = rejectReason.trim();
+    if (status === 'REJECTED' && !rejectReason) throw badRequest('reject_reason_required');
+    if (rejectReason.length > MAX_REASON_LENGTH) throw badRequest('reason_too_long');
+    let publish: () => Promise<void> = async () => {};
     const app = await this.repo.transaction(async (tx) => {
       const cur = await this.repo.lock(tx, id);
       if (!cur) throw notFound('not_found');
       if (!canReview(cur.status) || cur.venueId) throw conflict('invalid_status');
       const now = this.now();
       const decided = status === 'APPROVED' || status === 'REJECTED';
-      const row = await this.repo.update(tx, id, { status, rejectReason: status === 'REJECTED' ? rejectReason : '', ...(decided ? { reviewedAt: now } : {}), updatedAt: now });
+      const row = await this.repo.update(tx, id, {
+        status,
+        rejectReason: status === 'REJECTED' ? rejectReason : '',
+        ...(decided ? { reviewedAt: now } : {}),
+        ...(status === 'UNDER_REVIEW' && !cur.assigneeUserId ? { assigneeUserId: adminId } : {}),
+        updatedAt: now,
+      });
       await this.record(tx, id, adminId, reviewAction(status), { note: rejectReason });
+      if (cur.status !== status && decided) {
+        publish = await this.notifyOwner(tx, status === 'APPROVED' ? 'APPLICATION_APPROVED' : 'APPLICATION_REJECTED', row, rejectReason);
+        await this.audit.record(
+          { actorId: adminId, action: status === 'APPROVED' ? 'application.approved' : 'application.rejected', target: { type: 'application', id }, before: { status: cur.status }, after: { status }, note: rejectReason },
+          tx,
+        );
+      }
       return row;
     });
+    await publish();
     return presentApplication(app);
+  }
+
+  /** The moderation list with search, filters and pages (BACKEND_TASKS №75), with what only admins see. */
+  async adminList(f: AdminListFilter) {
+    const { rows, total } = await this.repo.adminList(f);
+    const [names, notes, venues] = await Promise.all([
+      this.repo.userNames(rows.map((a) => a.assigneeUserId ?? '')),
+      this.repo.noteCounts(rows.map((a) => a.id)),
+      this.repo.venueStates(rows.map((a) => a.venueId ?? '').filter(Boolean)),
+    ]);
+    return {
+      rows: rows.map((a) => ({
+        ...presentApplication(a),
+        ...adminExtras(a, { assigneeName: names.get(a.assigneeUserId ?? ''), notes: notes.get(a.id), venue: a.venueId ? venues.get(a.venueId) : undefined }),
+      })),
+      total,
+    };
+  }
+
+  /** An application with the admin-only fields. */
+  async adminGet(id: string) {
+    const a = await this.repo.byId(id);
+    if (!a) throw notFound('not_found');
+    const [names, notes, venues] = await Promise.all([
+      this.repo.userNames([a.assigneeUserId ?? '']),
+      this.repo.noteCounts([a.id]),
+      this.repo.venueStates(a.venueId ? [a.venueId] : []),
+    ]);
+    return { ...presentApplication(a), ...adminExtras(a, { assigneeName: names.get(a.assigneeUserId ?? ''), notes: notes.get(a.id), venue: a.venueId ? venues.get(a.venueId) : undefined }) };
+  }
+
+  /** An admin who may be assigned; null clears. 400 invalid_assignee for anyone else. */
+  private async checkAssignee(assigneeId: string | null, db?: Db): Promise<void> {
+    if (assigneeId !== null && (await this.repo.userRole(assigneeId, db)) !== 'admin') throw badRequest('invalid_assignee');
+  }
+
+  /** Who works the application (BACKEND_TASKS №77); in the platform journal, not in the owner's. */
+  async assign(adminId: string, id: string, assigneeId: string | null) {
+    await this.repo.transaction(async (tx) => {
+      const cur = await this.repo.lock(tx, id);
+      if (!cur) throw notFound('not_found');
+      await this.checkAssignee(assigneeId, tx);
+      if ((cur.assigneeUserId ?? null) === assigneeId) return;
+      await this.repo.update(tx, id, { assigneeUserId: assigneeId });
+      await this.audit.record({ actorId: adminId, action: 'application.assigned', target: { type: 'application', id }, before: { assignee_user_id: cur.assigneeUserId ?? null }, after: { assignee_user_id: assigneeId } }, tx);
+    });
+    return this.adminGet(id);
+  }
+
+  /** Who works a change request (BACKEND_TASKS №77). */
+  async assignChange(adminId: string, changeId: string, assigneeId: string | null) {
+    const change = await this.repo.transaction(async (tx) => {
+      const c = await this.repo.lockChange(tx, changeId);
+      if (!c) throw notFound('not_found');
+      await this.checkAssignee(assigneeId, tx);
+      if ((c.assigneeUserId ?? null) === assigneeId) return c;
+      // In the platform journal only: the owner's journal does not show who moderates (№77).
+      await this.audit.record({ actorId: adminId, action: 'change_request.assigned', target: { type: 'change_request', id: c.id }, before: { assignee_user_id: c.assigneeUserId ?? null }, after: { assignee_user_id: assigneeId } }, tx);
+      return this.repo.updateChange(tx, changeId, { assigneeUserId: assigneeId });
+    });
+    const names = await this.repo.userNames([change.assigneeUserId ?? '']);
+    return { ...presentChange(change), assignee_user_id: change.assigneeUserId ?? null, ...(names.get(change.assigneeUserId ?? '') ? { assignee_name: names.get(change.assigneeUserId ?? '') } : {}) };
+  }
+
+  /** Internal notes of an application, newest first (admins only, BACKEND_TASKS №77). */
+  async notes(id: string) {
+    if (!(await this.repo.byId(id))) throw notFound('not_found');
+    return (await this.repo.notes(id)).map(presentNote);
+  }
+
+  async addNote(adminId: string, id: string, body: string, changeRequestId = '') {
+    body = body.trim();
+    if (!body) throw badRequest('note_required');
+    if (body.length > MAX_NOTE_LENGTH) throw badRequest('note_too_long');
+    if (!(await this.repo.byId(id))) throw notFound('not_found');
+    if (changeRequestId) {
+      const change = await this.repo.changeById(changeRequestId);
+      if (!change || change.applicationId !== id) throw badRequest('invalid_change_request');
+    }
+    const now = this.now();
+    const row = await this.repo.transaction((tx) =>
+      this.repo.insertNote(tx, { id: randomUUID(), applicationId: id, changeRequestId, authorUserId: adminId, body, createdAt: now, updatedAt: now }),
+    );
+    const names = await this.repo.userNames([adminId]);
+    return presentNote({ ...row, authorName: names.get(adminId) });
+  }
+
+  /** Only the author edits or deletes a note. */
+  private async ownNote(adminId: string, id: string, noteId: string) {
+    const note = await this.repo.note(noteId);
+    if (!note || note.applicationId !== id) throw notFound('not_found');
+    if (note.authorUserId !== adminId) throw forbidden('not_note_author');
+    return note;
+  }
+
+  async editNote(adminId: string, id: string, noteId: string, body: string) {
+    body = body.trim();
+    if (!body) throw badRequest('note_required');
+    if (body.length > MAX_NOTE_LENGTH) throw badRequest('note_too_long');
+    await this.ownNote(adminId, id, noteId);
+    const row = await this.repo.transaction((tx) => this.repo.updateNote(tx, noteId, { body, updatedAt: this.now() }));
+    const names = await this.repo.userNames([adminId]);
+    return presentNote({ ...row, authorName: names.get(adminId) });
+  }
+
+  async deleteNote(adminId: string, id: string, noteId: string) {
+    await this.ownNote(adminId, id, noteId);
+    await this.repo.transaction((tx) => this.repo.deleteNote(tx, noteId));
+    return { ok: true };
+  }
+
+  /**
+   * An admin takes a published venue off the site (BACKEND_TASKS №78): it leaves the catalog, the map
+   * and search and takes no bookings; existing bookings stay. Journaled; the owner is told the reason.
+   */
+  async suspend(adminId: string, id: string, reason: string) {
+    reason = reason.trim();
+    if (!reason) throw badRequest('reason_required');
+    if (reason.length > MAX_REASON_LENGTH) throw badRequest('reason_too_long');
+    let publish: () => Promise<void> = async () => {};
+    await this.repo.transaction(async (tx) => {
+      const cur = await this.repo.lock(tx, id);
+      if (!cur) throw notFound('not_found');
+      if (cur.status !== 'PUBLISHED' || !cur.venueId) throw conflict('not_published');
+      const state = (await this.repo.venueStates([cur.venueId], tx)).get(cur.venueId);
+      if (state?.suspendedAt) throw conflict('already_suspended');
+      const now = this.now();
+      await this.repo.updateVenue(tx, cur.venueId, { suspendedAt: now, suspendReason: reason });
+      await this.repo.update(tx, id, { updatedAt: now });
+      await this.record(tx, id, adminId, 'VENUE_SUSPENDED', { changed: ['suspended'], changes: [{ field: 'suspended', before: false, after: true }], note: reason });
+      publish = await this.notifyOwner(tx, 'VENUE_SUSPENDED', cur, reason);
+      await this.audit.record({ actorId: adminId, action: 'venue.suspended', target: { type: 'venue', id: cur.venueId }, before: { suspended: false }, after: { suspended: true }, note: reason }, tx);
+    });
+    await publish();
+    return this.adminGet(id);
+  }
+
+  /** The venue is back on the site. */
+  async restore(adminId: string, id: string) {
+    let publish: () => Promise<void> = async () => {};
+    await this.repo.transaction(async (tx) => {
+      const cur = await this.repo.lock(tx, id);
+      if (!cur) throw notFound('not_found');
+      if (cur.status !== 'PUBLISHED' || !cur.venueId) throw conflict('not_published');
+      const state = (await this.repo.venueStates([cur.venueId], tx)).get(cur.venueId);
+      if (!state?.suspendedAt) throw conflict('not_suspended');
+      const now = this.now();
+      await this.repo.updateVenue(tx, cur.venueId, { suspendedAt: null, suspendReason: '' });
+      await this.repo.update(tx, id, { updatedAt: now });
+      await this.record(tx, id, adminId, 'VENUE_RESTORED', { changed: ['suspended'], changes: [{ field: 'suspended', before: true, after: false }] });
+      publish = await this.notifyOwner(tx, 'VENUE_RESTORED', cur);
+      await this.audit.record({ actorId: adminId, action: 'venue.restored', target: { type: 'venue', id: cur.venueId }, before: { suspended: true }, after: { suspended: false } }, tx);
+    });
+    await publish();
+    return this.adminGet(id);
   }
 
   /** Approved → a live venue with a booking-ready floor plan and signed table QR codes. */
   async publish(adminId: string, id: string) {
+    let publish: () => Promise<void> = async () => {};
     const app = await this.repo.transaction(async (tx) => {
       const cur = await this.repo.lock(tx, id);
       if (!cur) throw notFound('not_found');
@@ -369,8 +596,11 @@ export class ApplicationsService {
       const now = this.now();
       const row = await this.repo.update(tx, id, { status: 'PUBLISHED', venueId, publishedAt: now, updatedAt: now });
       await this.record(tx, id, adminId, 'APPLICATION_PUBLISHED');
+      publish = await this.notifyOwner(tx, 'APPLICATION_PUBLISHED', row);
+      await this.audit.record({ actorId: adminId, action: 'application.published', target: { type: 'application', id }, before: { status: cur.status }, after: { status: 'PUBLISHED', venue_id: venueId } }, tx);
       return row;
     });
+    await publish();
     return { application: presentApplication(app), venue_id: app.venueId };
   }
 
@@ -452,29 +682,43 @@ export class ApplicationsService {
   }
 
   async changes(ownerId?: string) {
-    const rows = await this.repo.changes(ownerId);
+    return this.presentChanges(await this.repo.changes(ownerId), false);
+  }
+
+  /** The moderation list of change requests: search, statuses, assignee, pages (BACKEND_TASKS №75, №77). */
+  async adminChanges(f: AdminListFilter) {
+    const { rows, total } = await this.repo.adminChanges(f);
+    return { rows: await this.presentChanges(rows, true), total };
+  }
+
+  private async presentChanges(rows: ChangeRow[], admin: boolean) {
     const apps = new Map((await this.repo.byIds([...new Set(rows.map((c) => c.applicationId))])).map((a) => [a.id, a]));
     const decidedIds = rows.filter((c) => c.status !== 'PENDING').map((c) => c.id);
     const journalDiffs = await this.repo.changeRequestDiffs(decidedIds);
     const names = await this.repo.userNames([
       ...rows.map((c) => c.ownerUserId),
       ...rows.map((c) => c.reviewedBy).filter(Boolean),
+      ...(admin ? rows.map((c) => c.assigneeUserId ?? '') : []),
     ]);
     return rows.map((c) => {
       const app = apps.get(c.applicationId);
       const live = app && c.status === 'PENDING' ? applyPatch(profileOf(app), c.patch).changes : undefined;
       const changes = live?.length ? live : journalDiffs.get(c.id);
-      return presentChange(c, {
+      const json = presentChange(c, {
         applicationName: app?.name,
         ownerName: names.get(c.ownerUserId),
         reviewedByName: c.reviewedBy ? names.get(c.reviewedBy) : undefined,
         ...(changes?.length ? { changes } : {}),
       });
+      if (!admin) return json;
+      const assigneeName = c.assigneeUserId ? names.get(c.assigneeUserId) : undefined;
+      return { ...json, assignee_user_id: c.assigneeUserId ?? null, ...(assigneeName ? { assignee_name: assigneeName } : {}) };
     });
   }
 
   async reviewChange(adminId: string, changeId: string, status: string, note = '') {
     let dropped: string[] = [];
+    let publish: () => Promise<void> = async () => {};
     const change = await this.repo.transaction(async (tx) => {
       const c = await this.repo.lockChange(tx, changeId);
       if (!c) throw notFound('not_found');
@@ -497,6 +741,8 @@ export class ApplicationsService {
         await this.record(tx, app.id, adminId, 'PROFILE_CHANGE_APPROVED', { changed, changes, changeRequestId: c.id, note: reviewed.note });
         // Photos taken down leave storage once the venue no longer shows them.
         dropped = (c.patch.remove_photos ?? []).filter((url) => !next.photoUrls.includes(url));
+        publish = await this.notifyOwner(tx, 'CHANGE_REQUEST_APPROVED', app, reviewed.note);
+        await this.audit.record({ actorId: adminId, action: 'change_request.approved', target: { type: 'change_request', id: c.id }, after: { fields: changed }, note: reviewed.note }, tx);
         return this.repo.updateChange(tx, changeId, { status: 'APPROVED', ...reviewed });
       }
       if (status === 'REJECTED') {
@@ -509,10 +755,13 @@ export class ApplicationsService {
           note: reviewed.note,
         });
         dropped = await this.unusedUploads(tx, c, c.patch.add_photos ?? []);
+        if (app) publish = await this.notifyOwner(tx, 'CHANGE_REQUEST_REJECTED', app, reviewed.note);
+        await this.audit.record({ actorId: adminId, action: 'change_request.rejected', target: { type: 'change_request', id: c.id }, note: reviewed.note }, tx);
         return this.repo.updateChange(tx, changeId, { status: 'REJECTED', ...reviewed });
       }
       throw badRequest('bad_request');
     });
+    await publish();
     await this.deleteFiles(dropped);
     return presentChange(change);
   }

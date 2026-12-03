@@ -5504,10 +5504,31 @@ paths:
     get:
       operationId: AdminOverview
       summary: Admin Overview
+      description: >-
+        A snapshot; with `period` or `from`/`to` (BACKEND_TASKS №85) also the period's figures, the period of the same
+        length before it and trends (delta and delta_pct, null when the previous value is 0).
       tags:
         - Administration
       security:
         - BearerAuth: []
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum: ['7d', '30d', '90d']
+          description: The last N local days, today included.
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+          description: Included; defaults to today.
       responses:
         '200':
           description: OK
@@ -5524,10 +5545,20 @@ paths:
     get:
       operationId: AdminListPeople
       summary: Admin List People
+      description: Search (email, name, phone, id), role filter and pages (BACKEND_TASKS №75).
       tags:
         - Administration
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminQ'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: role
+          in: query
+          schema:
+            type: string
+          description: guest, restaurant, staff, admin; several separated by commas.
       responses:
         '200':
           description: OK
@@ -5540,6 +5571,13 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/AdminPerson'
+                  total:
+                    type: integer
+                    description: Rows matching the search and filters.
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: Pass as `cursor` for the next page; null on the last one (or without `limit`).
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/outbox:
@@ -5595,10 +5633,30 @@ paths:
     get:
       operationId: AdminListCompanies
       summary: Admin List Companies
+      description: Search (name, owner, phone, email, application or venue id), filters and pages (BACKEND_TASKS №75), operational counts (№82).
       tags:
         - Administration
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminQ'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+          description: Application status; several separated by commas.
+        - name: suspended
+          in: query
+          schema:
+            type: string
+          description: true / false (BACKEND_TASKS №78).
+        - name: booking_paused
+          in: query
+          schema:
+            type: string
+          description: true / false.
       responses:
         '200':
           description: OK
@@ -5611,16 +5669,48 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/AdminCompany'
+                  total:
+                    type: integer
+                    description: Rows matching the search and filters.
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: Pass as `cursor` for the next page; null on the last one (or without `limit`).
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/reservations:
     get:
       operationId: AdminListReservations
       summary: Admin List Reservations
+      description: Search (id prefix, guest, venue), filters and pages (BACKEND_TASKS №75), newest booking time first.
       tags:
         - Administration
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminQ'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+          description: PENDING, CONFIRMED, CHECKED_IN, CANCELLED, NO_SHOW; several separated by commas.
+        - name: venue_id
+          in: query
+          schema:
+            type: string
+          description: One venue.
+        - name: from
+          in: query
+          schema:
+            type: string
+          description: First local day of the booking time (YYYY-MM-DD).
+        - name: to
+          in: query
+          schema:
+            type: string
+          description: Last local day, included (YYYY-MM-DD).
       responses:
         '200':
           description: OK
@@ -5633,16 +5723,43 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/AdminReservationRow'
+                  total:
+                    type: integer
+                    description: Rows matching the search and filters.
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: Pass as `cursor` for the next page; null on the last one (or without `limit`).
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/orders:
     get:
       operationId: AdminListOrders
       summary: Admin List Orders
+      description: Search (id prefix, check number, guest, venue), filters and pages (BACKEND_TASKS №75), newest first.
       tags:
         - Administration
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminQ'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+          description: Order status; several separated by commas.
+        - name: paid
+          in: query
+          schema:
+            type: string
+          description: true / false.
+        - name: venue_id
+          in: query
+          schema:
+            type: string
+          description: One venue.
       responses:
         '200':
           description: OK
@@ -5655,6 +5772,13 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/AdminOrderRow'
+                  total:
+                    type: integer
+                    description: Rows matching the search and filters.
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: Pass as `cursor` for the next page; null on the last one (or without `limit`).
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/adult-permission-log:
@@ -5723,16 +5847,26 @@ paths:
     get:
       operationId: AdminListApplications
       summary: Admin List Applications
+      description: Search, status and assignee filters and pages (BACKEND_TASKS №75, №77); with the admin-only fields.
       tags:
         - Administration
       security:
         - BearerAuth: []
       parameters:
+        - $ref: '#/components/parameters/AdminQ'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
         - name: status
           in: query
           required: false
           schema:
             type: string
+          description: Several separated by commas.
+        - name: assignee
+          in: query
+          schema:
+            type: string
+          description: me, none or a user id (BACKEND_TASKS №77).
       responses:
         '200':
           description: OK
@@ -5744,13 +5878,249 @@ paths:
                   applications:
                     type: array
                     items:
-                      $ref: '#/components/schemas/VenueApplication'
+                      $ref: '#/components/schemas/AdminApplication'
+                  total:
+                    type: integer
+                    description: Rows matching the search and filters.
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: Pass as `cursor` for the next page; null on the last one (or without `limit`).
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/applications/{id}:
+    get:
+      operationId: AdminGetApplication
+      summary: One application with the admin-only fields
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  application:
+                    $ref: '#/components/schemas/AdminApplication'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/applications/{id}/assignee:
+    patch:
+      operationId: AdminAssignApplication
+      summary: Who works the application (BACKEND_TASKS №77)
+      description: The assignee must be an admin (400 invalid_assignee); null clears. Journaled. "В работу" (review UNDER_REVIEW) assigns the moderator when nobody works it.
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssigneeReq'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  application:
+                    $ref: '#/components/schemas/AdminApplication'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/applications/{id}/notes:
+    get:
+      operationId: AdminListApplicationNotes
+      summary: Internal notes of an application, newest first (never shown to the owner, BACKEND_TASKS №77)
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApplicationNote'
+        default:
+          $ref: '#/components/responses/APIError'
+    post:
+      operationId: AdminAddApplicationNote
+      summary: Add an internal note (1–2000 characters; 400 note_required / note_too_long)
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                change_request_id:
+                  type: string
+                  description: The note is about this change request of the application.
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  note:
+                    $ref: '#/components/schemas/ApplicationNote'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/applications/{id}/notes/{noteId}:
+    patch:
+      operationId: AdminEditApplicationNote
+      summary: Edit an internal note (its author only, else 403 not_note_author)
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+        - name: noteId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  note:
+                    $ref: '#/components/schemas/ApplicationNote'
+        default:
+          $ref: '#/components/responses/APIError'
+    delete:
+      operationId: AdminDeleteApplicationNote
+      summary: Delete an internal note (its author only)
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+        - name: noteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/applications/{id}/suspend:
+    post:
+      operationId: AdminSuspendVenue
+      summary: Take a published venue off the site (BACKEND_TASKS №78)
+      description: >-
+        The venue leaves the catalog, the map and search and takes no bookings (venue_not_bookable, reason suspended);
+        existing bookings and the owner's cabinet keep working. 409 not_published / already_suspended. Journaled, the
+        owner is notified (VENUE_SUSPENDED, in-app and email).
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonReq'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  application:
+                    $ref: '#/components/schemas/AdminApplication'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/applications/{id}/restore:
+    post:
+      operationId: AdminRestoreVenue
+      summary: Put a suspended venue back on the site (409 not_suspended)
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  application:
+                    $ref: '#/components/schemas/AdminApplication'
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/applications/{id}/review:
     post:
       operationId: AdminReviewApplication
       summary: Admin Review Application
+      description: >-
+        UNDER_REVIEW, APPROVED or REJECTED (with reject_reason). REJECTED is allowed from APPROVED until publication
+        (BACKEND_TASKS №78). The owner is notified of APPROVED / REJECTED once per change of status (№76).
       tags:
         - Administration
       security:
@@ -5811,10 +6181,25 @@ paths:
     get:
       operationId: AdminListProfileChangeRequests
       summary: Admin List Profile Change Requests
+      description: Search (venue name, owner, id), status and assignee filters and pages (BACKEND_TASKS №75, №77).
       tags:
         - Administration
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminQ'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+          description: PENDING, APPROVED, REJECTED, WITHDRAWN; several separated by commas.
+        - name: assignee
+          in: query
+          schema:
+            type: string
+          description: me, none or a user id.
       responses:
         '200':
           description: OK
@@ -5827,6 +6212,41 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ProfileChangeRequest'
+                  total:
+                    type: integer
+                    description: Rows matching the search and filters.
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: Pass as `cursor` for the next page; null on the last one (or without `limit`).
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/change-requests/{id}/assignee:
+    patch:
+      operationId: AdminAssignChangeRequest
+      summary: Who works a change request (BACKEND_TASKS №77)
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssigneeReq'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  change_request:
+                    $ref: '#/components/schemas/ProfileChangeRequest'
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/change-requests/{id}/review:
@@ -5868,13 +6288,245 @@ paths:
                     $ref: '#/components/schemas/ProfileChangeRequest'
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/admin/companies/{id}:
+    get:
+      operationId: AdminGetCompany
+      summary: The restaurant drawer, by application or venue id (BACKEND_TASKS №82)
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  company:
+                    $ref: '#/components/schemas/AdminCompany'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/companies/{id}/booking-pause:
+    patch:
+      operationId: AdminPauseBookings
+      summary: Pause or resume online booking of a published venue (BACKEND_TASKS №82)
+      description: >-
+        A reason is required to pause (400 reason_required). Goes to the venue journal (RULES_UPDATED, booking_paused)
+        and the platform journal; the owner is notified (in-app and email). 409 not_published.
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paused]
+              properties:
+                paused:
+                  type: boolean
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  company:
+                    $ref: '#/components/schemas/AdminCompany'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/reservations/{id}/cancel:
+    post:
+      operationId: AdminCancelReservation
+      summary: Seatiko support cancels a booking (BACKEND_TASKS №83)
+      description: >-
+        The same effect as the venue's cancellation (tables and an unstarted preorder released, the venue journal,
+        the guest's RESERVATION_CANCELLED), with cancelled_by support. 409 invalid_status for a booking already
+        cancelled, a no-show or a seated guest. In the platform journal.
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonReq'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reservation:
+                    $ref: '#/components/schemas/Reservation'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/orders/{id}:
+    get:
+      operationId: AdminGetOrder
+      summary: One order for the payments tab (BACKEND_TASKS №81)
+      description: Lines with sums, payment state, the guest, the table session and the booking. Refunds wait for a payment provider (payment.refundable is false).
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order:
+                    $ref: '#/components/schemas/AdminOrderDetail'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/audit:
+    get:
+      operationId: AdminListAudit
+      summary: The platform journal, newest first (BACKEND_TASKS №79)
+      description: >-
+        Admin sign-ins (admin.login), moderation (application.*, change_request.*), suspensions and booking pauses
+        (venue.*), support cancellations (reservation.cancelled), CRM syncs (crm.*), role changes and blocks (user.*).
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: from
+          in: query
+          schema:
+            type: string
+          description: First local day (YYYY-MM-DD).
+        - name: to
+          in: query
+          schema:
+            type: string
+          description: Last local day, included.
+        - name: actor
+          in: query
+          schema:
+            type: string
+          description: The acting user id.
+        - name: action
+          in: query
+          schema:
+            type: string
+          description: Exact actions separated by commas, or one family without a dot (venue = venue.*).
+        - name: target_type
+          in: query
+          schema:
+            type: string
+          description: user, application, venue, reservation, crm…
+        - name: target_id
+          in: query
+          schema:
+            type: string
+          description: The target id.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  audit:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PlatformAuditEntry'
+                  next_cursor:
+                    type: string
+                    nullable: true
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/integrations/twenty/sync:
+    post:
+      operationId: SyncCRMObject
+      summary: Send one person, restaurant or booking to Twenty again (BACKEND_TASKS №84)
+      description: >-
+        A restaurant may be given by application or venue id. 404 when Seatiko has no such object, 422 not_in_crm when
+        the CRM does not keep it (demo data, admins, guests without bookings at real venues), 502 crm_record_failed with
+        Twenty's message, 502 crm_token_invalid (with `hint`) when Twenty refuses TWENTY_API_KEY, 503 crm_disabled.
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [object, id]
+              properties:
+                object:
+                  type: string
+                  enum: [people, companies, reservations]
+                id:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [synchronized]
+                  object:
+                    type: string
+                  id:
+                    type: string
+                  twenty_id:
+                    type: string
+                  synced_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/admin/integrations/twenty/reconcile:
     post:
       operationId: ReconcileCRM
       summary: Reconcile CRM
       tags:
         - Administration
-      description: Reconciles eligible Seatiko users, applications and reservations with Twenty.
+      description: >-
+        Reconciles eligible Seatiko users, applications and reservations with Twenty. 502 crm_token_invalid (with
+        `hint`) when Twenty refuses TWENTY_API_KEY after one retry, 502 crm_sync_failed otherwise. In the platform journal.
       security:
         - BearerAuth: []
       responses:
@@ -5895,6 +6547,34 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  parameters:
+    PathId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    AdminQ:
+      name: q
+      in: query
+      schema:
+        type: string
+        maxLength: 200
+      description: Text to look for (case-insensitive).
+    AdminLimit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+      description: Rows per page; without it every match is returned.
+    AdminCursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+      description: The next_cursor of the previous page.
   responses:
     APIError:
       description: Request failed. The response includes a machine-readable error code.
@@ -5903,6 +6583,133 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    AssigneeReq:
+      type: object
+      required: [assignee_user_id]
+      properties:
+        assignee_user_id:
+          type: string
+          nullable: true
+    ReasonReq:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    AdminApplication:
+      allOf:
+        - $ref: '#/components/schemas/VenueApplication'
+        - type: object
+          properties:
+            assignee_user_id:
+              type: string
+              nullable: true
+            assignee_name:
+              type: string
+            notes_count:
+              type: integer
+            suspended_at:
+              type: string
+              format: date-time
+            suspend_reason:
+              type: string
+    ApplicationNote:
+      type: object
+      properties:
+        id:
+          type: string
+        application_id:
+          type: string
+        change_request_id:
+          type: string
+        author_user_id:
+          type: string
+        author_name:
+          type: string
+        body:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    PlatformAuditEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        actor_user_id:
+          type: string
+          nullable: true
+        actor_role:
+          type: string
+        actor_name:
+          type: string
+        actor_email:
+          type: string
+        action:
+          type: string
+        target_type:
+          type: string
+        target_id:
+          type: string
+        before:
+          type: object
+          nullable: true
+        after:
+          type: object
+          nullable: true
+        note:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    AdminOrderDetail:
+      allOf:
+        - $ref: '#/components/schemas/Order'
+        - type: object
+          properties:
+            items_count:
+              type: integer
+            guest:
+              type: object
+              nullable: true
+              properties:
+                id: { type: string }
+                name: { type: string }
+                email: { type: string }
+                phone: { type: string }
+            payment:
+              type: object
+              properties:
+                status: { type: string, enum: [PAID, UNPAID, CANCELLED] }
+                method: { type: string, nullable: true }
+                paid_at: { type: string, format: date-time, nullable: true }
+                check_number: { type: string, nullable: true }
+                amount: { type: integer }
+                refundable: { type: boolean }
+            session:
+              type: object
+              nullable: true
+              properties:
+                id: { type: string }
+                status: { type: string }
+                table_id: { type: string }
+                table_number: { type: integer }
+                started_at: { type: string, format: date-time }
+                closed_at: { type: string, format: date-time }
+            reservation:
+              type: object
+              nullable: true
+              properties:
+                id: { type: string }
+                status: { type: string }
+                reserved_for: { type: string, format: date-time }
+                guests: { type: integer }
+                table_number: { type: integer }
     AdminCompany:
       type: object
       properties:
@@ -5935,6 +6742,39 @@ components:
         updated_at:
           type: string
           format: date-time
+        table_count:
+          type: integer
+        reservations_active:
+          type: integer
+          description: PENDING, CONFIRMED and CHECKED_IN bookings.
+        bookings_paused:
+          type: boolean
+        bookings_paused_reason:
+          type: string
+          description: Set when an admin paused booking.
+        booking_disabled_reason:
+          type: string
+          nullable: true
+          enum: [not_published, suspended, no_tables, paused_by_owner]
+        suspended_at:
+          type: string
+          format: date-time
+        suspend_reason:
+          type: string
+        assignee_user_id:
+          type: string
+          nullable: true
+        tables_free:
+          type: integer
+          description: Drawer only (GET /admin/companies/{id}), as the fields below.
+        seats_total:
+          type: integer
+        reservations_upcoming:
+          type: integer
+        reservations_30d:
+          type: integer
+        revenue_paid_30d_mdl:
+          type: integer
         crm_object:
           type: string
     AdminOrderRow:
@@ -6004,6 +6844,44 @@ components:
           type: string
         orders_by_status:
           type: string
+        period:
+          type: object
+          description: With a period only (BACKEND_TASKS №85).
+          properties:
+            preset: { type: string, enum: ['7d', '30d', '90d', custom] }
+            from: { type: string, format: date }
+            to: { type: string, format: date }
+            days: { type: integer }
+        previous_period:
+          type: object
+          properties:
+            from: { type: string, format: date }
+            to: { type: string, format: date }
+        figures:
+          $ref: '#/components/schemas/AdminPeriodFigures'
+        previous_figures:
+          $ref: '#/components/schemas/AdminPeriodFigures'
+        trends:
+          type: object
+          description: For each figure key.
+          additionalProperties:
+            type: object
+            properties:
+              value: { type: integer }
+              previous: { type: integer }
+              delta: { type: integer }
+              delta_pct: { type: number, nullable: true }
+    AdminPeriodFigures:
+      type: object
+      properties:
+        revenue_paid_mdl: { type: integer }
+        orders_paid: { type: integer }
+        reservations: { type: integer, description: Made in the period. }
+        reservations_cancelled: { type: integer }
+        orders: { type: integer }
+        applications_submitted: { type: integer }
+        venues_published: { type: integer }
+        new_users: { type: integer }
     AdminPerson:
       type: object
       properties:
@@ -6285,6 +7163,14 @@ components:
           nullable: true
         last_error:
           type: string
+        last_error_code:
+          type: string
+          enum: [crm_token_invalid, crm_sync_failed]
+        hint:
+          type: string
+          description: What to do, e.g. how to replace TWENTY_API_KEY (BACKEND_TASKS №84).
+        failed_records:
+          type: integer
     City:
       type: object
       properties:
@@ -7223,7 +8109,7 @@ components:
         booking_disabled_reason:
           type: string
           nullable: true
-          enum: [not_published, no_tables, paused_by_owner]
+          enum: [not_published, suspended, no_tables, paused_by_owner]
           description: Why online booking is off; null when bookable. POST /reservations answers 409 venue_not_bookable (with `reason`).
         image_url:
           type: string
@@ -7524,6 +8410,21 @@ components:
             - WAITLIST_EXPIRED
             - TABLE_RELEASE_DUE
             - TABLE_RELEASE_EXTENDED
+            - APPLICATION_APPROVED
+            - APPLICATION_REJECTED
+            - APPLICATION_PUBLISHED
+            - CHANGE_REQUEST_APPROVED
+            - CHANGE_REQUEST_REJECTED
+            - VENUE_SUSPENDED
+            - VENUE_RESTORED
+            - BOOKING_PAUSED_BY_ADMIN
+            - BOOKING_RESUMED_BY_ADMIN
+        application_id:
+          type: string
+          description: The application a moderation notification is about (BACKEND_TASKS №76).
+        note:
+          type: string
+          description: The reject reason or the moderator's note.
         venue_id:
           type: string
         venue_name:

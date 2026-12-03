@@ -50,8 +50,29 @@ export const applications = pgTable(
     /** The last moderation decision (APPROVED or REJECTED), BACKEND_TASKS №19. */
     reviewedAt: ts('reviewed_at'),
     publishedAt: ts('published_at'),
+    /** The admin who works the application (BACKEND_TASKS №77); null = nobody yet. Never shown to the owner. */
+    assigneeUserId: text(),
   },
   (t) => [index().on(t.ownerUserId), index().on(t.status)],
+);
+
+/**
+ * Moderators' internal notes on an application or one of its change requests (BACKEND_TASKS №77).
+ * Admin only: never returned to the owner.
+ */
+export const applicationNotes = pgTable(
+  'application_notes',
+  {
+    id: text().primaryKey(),
+    applicationId: text().notNull().references(() => applications.id, { onDelete: 'cascade' }),
+    /** The change request the note is about; '' = the application itself. */
+    changeRequestId: text().notNull().default(''),
+    authorUserId: text().notNull(),
+    body: text().notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [index().on(t.applicationId, t.createdAt)],
 );
 
 /** A draft's booking rules, by the venue column they become on publication. */
@@ -164,6 +185,8 @@ export const profileChangeRequests = pgTable(
     /** When and by whom it was approved, rejected or withdrawn. */
     reviewedAt: ts('reviewed_at'),
     reviewedBy: text().notNull().default(''),
+    /** The admin who works the request (BACKEND_TASKS №77); null = nobody yet. */
+    assigneeUserId: text(),
   },
   (t) => [index().on(t.status)],
 );

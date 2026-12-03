@@ -53,6 +53,14 @@ export const venues = pgTable(
     confirmMinGuests: integer(),
     /** The owner paused online booking (BACKEND_TASKS №60). */
     bookingPaused: boolean().notNull().default(false),
+    /** Why booking is paused when an admin paused it (BACKEND_TASKS №82); '' = paused by the owner or not paused. */
+    bookingPausedReason: text().notNull().default(''),
+    /**
+     * Taken off the site by an admin (BACKEND_TASKS №78): not in the catalog, on the map or bookable,
+     * until the admin puts it back. The owner's cabinet keeps working.
+     */
+    suspendedAt: ts('suspended_at'),
+    suspendReason: text().notNull().default(''),
     /** Minutes a guest called from the waitlist has to come before the call expires; null = 10. */
     waitlistCallMin: integer(),
     // BACKEND_TASKS №39–41: null = the Seatiko default.

@@ -17,7 +17,7 @@ export const reservations = pgTable(
     durationMin: integer().notNull().default(0),
     /** PENDING (waits for the venue) | CONFIRMED | CHECKED_IN | CANCELLED | NO_SHOW */
     status: text().notNull(),
-    /** Who cancelled: '' | guest | venue | system. */
+    /** Who cancelled: '' | guest | venue | system | support (Seatiko support from the admin console, BACKEND_TASKS №83). */
     cancelledBy: text().notNull().default(''),
     /** The venue's reason, shown to the guest. */
     cancelReason: text().notNull().default(''),

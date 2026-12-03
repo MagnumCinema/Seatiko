@@ -22,6 +22,8 @@ import { addDays } from '../staff-team/domain/shift-rules.js';
 /** Emitted by services after a change the CRM should see; the sync runs shortly after. */
 export const SEATIKO_CHANGED = 'seatiko.changed';
 const MAX_BACKOFF_MS = 5 * 60_000;
+/** Wait before the one retry after a 401 (BACKEND_TASKS №84). */
+const TOKEN_RETRY_MS = 1_500;
 /** Restaurant reports (30 days, 12 months) are recomputed at most this often; syncs in between reuse them. */
 const FIGURES_EVERY_MS = 10 * 60_000;
 type PayFigures = { payrollEnabled: boolean; staffWithPay: number; laborPct30d: number | null; lastClosedPayPeriod: string | null; payrollExports: number };
@@ -33,6 +35,10 @@ export type CrmStatus = {
   last_success_at?: string;
   last_error_at?: string;
   last_error?: string;
+  /** A stable code for the last error (BACKEND_TASKS №84): crm_token_invalid when Twenty refused the API key. */
+  last_error_code?: string;
+  /** What to do about it. */
+  hint?: string;
   webhook_configured: boolean;
   last_webhook_at?: string;
   /** Rows the last sync could not send (the rest went through). */
@@ -57,6 +63,26 @@ const KEY_FIELD: Record<CrmKind, string> = {
 };
 
 const iso = (d: Date) => formatTime(d);
+
+/** The objects an admin may sync one by one (BACKEND_TASKS №84), by the name the console uses. */
+export const SYNC_OBJECTS = { people: 'person', companies: 'company', reservations: 'reservation' } as const;
+export type SyncObject = keyof typeof SYNC_OBJECTS;
+
+export const TOKEN_HINT =
+  'Twenty refused TWENTY_API_KEY (401). Create a new key in Twenty: Settings → APIs & Webhooks → Create key, put it into TWENTY_API_KEY in .env and restart the API (docs/TWENTY_CRM_INTEGRATION.md).';
+
+/** Twenty answered 401: the API key is wrong, revoked or expired (not a passing failure). */
+export const isTokenError = (error: unknown) => /returned 401\b/.test(String(error instanceof Error ? error.message : error));
+
+/** A failed CRM call as the admin API reports it. */
+export class CrmSyncError extends Error {
+  constructor(
+    readonly code: 'crm_token_invalid' | 'crm_sync_failed',
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 /** A change our own API key made (Twenty marks its source API): not a person's edit. */
 function isEcho(data: TwentyRecord | undefined): boolean {
@@ -159,17 +185,48 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   private async run(client: TwentyClient): Promise<void> {
     this.state.running = true;
     try {
-      await this.sync(client);
+      try {
+        await this.sync(client);
+      } catch (error) {
+        // One 401 may be a token being rotated or a restarting CRM: try once more before calling the key bad.
+        if (!isTokenError(error)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, TOKEN_RETRY_MS));
+        await this.sync(client);
+      }
       this.failures = 0;
-      Object.assign(this.state, { healthy: true, last_success_at: iso(this.clock.now()), last_error: undefined });
+      Object.assign(this.state, { healthy: true, last_success_at: iso(this.clock.now()), last_error: undefined, last_error_code: undefined, hint: undefined });
     } catch (error) {
       this.failures++;
-      Object.assign(this.state, { healthy: false, last_error: String(error instanceof Error ? error.message : error).slice(0, 500), last_error_at: iso(this.clock.now()) });
+      const token = isTokenError(error);
+      Object.assign(this.state, {
+        healthy: false,
+        last_error: String(error instanceof Error ? error.message : error).slice(0, 500),
+        last_error_at: iso(this.clock.now()),
+        last_error_code: token ? 'crm_token_invalid' : 'crm_sync_failed',
+        hint: token ? TOKEN_HINT : undefined,
+      });
       this.logger.warn(`Twenty CRM reconciliation failed: ${this.state.last_error}`);
-      throw error;
+      throw new CrmSyncError(token ? 'crm_token_invalid' : 'crm_sync_failed', this.state.last_error ?? '');
     } finally {
       this.state.running = false;
     }
+  }
+
+  /**
+   * Sends one Seatiko object to the CRM again (BACKEND_TASKS №84): its link forgets the last payload
+   * and an incremental sync runs, so only it (and whatever else changed) is sent. Returns its Twenty id,
+   * or why it is not there: `not_in_crm` (the CRM keeps only some objects: real restaurants, people the
+   * team works with, their bookings) or the error Twenty gave for it.
+   */
+  async syncOne(object: SyncObject, seatikoId: string): Promise<{ twentyId: string | null; error?: string; syncedAt?: string }> {
+    if (!this.client) throw new Error('Twenty CRM integration is disabled');
+    const kind = SYNC_OBJECTS[object];
+    await this.repo.invalidateOne(kind, seatikoId);
+    await this.reconcile();
+    const failure = this.runFailures.find((f) => f.kind === kind && f.id === seatikoId);
+    if (failure) return { twentyId: null, error: failure.error };
+    const link = await this.repo.link(kind, seatikoId);
+    return link ? { twentyId: link.twentyId, syncedAt: formatDbTime(link.syncedAt) } : { twentyId: null, error: 'not_in_crm' };
   }
 
   private async sync(client: TwentyClient): Promise<void> {

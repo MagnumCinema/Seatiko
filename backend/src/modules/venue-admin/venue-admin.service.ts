@@ -145,7 +145,8 @@ export class VenueAdminService {
     if (!validBookingRules(next)) throw badRequest('bad_request');
     const allowPreorder = input.allow_preorder ?? v.allowPreorder;
     const bookingPaused = input.booking_paused ?? v.bookingPaused;
-    if (venue) await this.repo.updateVenue(venueId, { ...next, allowPreorder, bookingPaused });
+    // Resuming clears an admin's pause reason (BACKEND_TASKS №82).
+    if (venue) await this.repo.updateVenue(venueId, { ...next, allowPreorder, bookingPaused, ...(bookingPaused ? {} : { bookingPausedReason: '' }) });
     else await this.repo.setApplicationRules(venueId, { ...next, allowPreorder, bookingPaused }, this.clock.now().toISOString());
     const snake = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).map(([k, val]) => [k.replace(/[A-Z0-9]+/g, (c) => `_${c.toLowerCase()}`), val]));
     const before = snake({ ...Object.fromEntries(Object.keys(next).map((k) => [k, v[k as keyof typeof v]])), allowPreorder: v.allowPreorder, bookingPaused: v.bookingPaused });

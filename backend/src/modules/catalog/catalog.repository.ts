@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { applications, cities, collections, menuItems, reservations, reservationTables, tables, venues, waitlistEntries } from '../../database/schema/index.js';
 
@@ -46,11 +46,12 @@ export class CatalogRepository {
     return row;
   }
 
+  /** Venues on the site: an admin's suspended ones are left out (BACKEND_TASKS №78). */
   listVenues(cityId?: string): Promise<VenueRecord[]> {
     return this.db
       .select({ ...venueColumns(), freeTables, tableCount, totalSeats })
       .from(venues)
-      .where(cityId ? eq(venues.cityId, cityId) : undefined)
+      .where(and(isNull(venues.suspendedAt), cityId ? eq(venues.cityId, cityId) : undefined))
       .orderBy(asc(venues.id));
   }
 
@@ -70,7 +71,7 @@ export class CatalogRepository {
       .selectDistinct({ id: tables.venueId })
       .from(tables)
       .innerJoin(venues, eq(venues.id, tables.venueId))
-      .where(and(sql`${tables.seats} > 0`, eq(venues.bookingPaused, false)));
+      .where(and(sql`${tables.seats} > 0`, eq(venues.bookingPaused, false), isNull(venues.suspendedAt)));
     return new Set(rows.map((r) => r.id));
   }
 

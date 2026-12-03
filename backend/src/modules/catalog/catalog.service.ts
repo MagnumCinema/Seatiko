@@ -78,8 +78,11 @@ export class CatalogService {
     return this.repo.menuItemsByIds(ids, tx);
   }
 
+  /** The public venue card; a venue an admin suspended is gone from the site (BACKEND_TASKS №78). */
   async getVenue(id: string) {
-    return presentVenue(await this.getVenueRecord(id));
+    const venue = await this.getVenueRecord(id);
+    if (venue.suspendedAt) throw notFound('venue_not_found');
+    return presentVenue(venue);
   }
 
   /** Published venue only (tables, schedule, menu, waitlist). */
