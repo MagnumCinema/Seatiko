@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
 import {
   DAY_MS,
@@ -101,6 +102,9 @@ export function AdminDateMenu({
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number } | null>(null);
   const selected = value ? parseDayKey(value) : null;
   const today = useMemo(() => startOfDay(new Date()), []);
   const rangeMin = min ?? new Date(today.getFullYear() - 2, 0, 1);
@@ -122,10 +126,37 @@ export function AdminDateMenu({
     ? selected.toLocaleDateString(locale, { day: "2-digit", month: "2-digit", year: "numeric" })
     : placeholder;
 
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const place = () => {
+      const rect = triggerRef.current!.getBoundingClientRect();
+      const width = Math.min(Math.max(320, rect.width), window.innerWidth - 24);
+      const left = Math.min(Math.max(12, rect.left), window.innerWidth - width - 12);
+      const popH = popoverRef.current?.offsetHeight ?? 340;
+      const below = rect.bottom + 6;
+      const top =
+        below + popH > window.innerHeight - 12 && rect.top - 6 - popH > 12
+          ? rect.top - 6 - popH
+          : Math.min(below, window.innerHeight - popH - 12);
+      setCoords({ top, left, width });
+    };
+    place();
+    const frame = requestAnimationFrame(place);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, monthTitle, value]);
+
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -138,10 +169,106 @@ export function AdminDateMenu({
     };
   }, [open]);
 
+  const popover =
+    open && coords && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={popoverRef}
+            className="ad-date-popover"
+            role="dialog"
+            aria-label={label}
+            style={{ top: coords.top, left: coords.left, width: coords.width }}
+          >
+            <div className="day-picker-cal ad-date-cal">
+              <div className="day-picker-cal-head">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm btn--icon"
+                  disabled={!canPrev}
+                  aria-label="‹"
+                  onClick={() => setAnchor(prevMonth)}
+                >
+                  ‹
+                </button>
+                <strong aria-live="polite">{monthTitle}</strong>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm btn--icon"
+                  disabled={!canNext}
+                  aria-label="›"
+                  onClick={() => setAnchor(nextMonth)}
+                >
+                  ›
+                </button>
+              </div>
+              <div className="day-picker-grid" role="grid">
+                <div className="day-picker-row is-heads" role="row">
+                  {heads.map((head) => (
+                    <span key={head} role="columnheader" className="day-picker-wd">
+                      {head}
+                    </span>
+                  ))}
+                </div>
+                {view.weeks.map((week) => (
+                  <div key={dayKey(week[0])} className="day-picker-row" role="row">
+                    {week.map((day) => {
+                      const cell = dayCellState({
+                        date: day,
+                        min: rangeMin,
+                        max: rangeMax,
+                        today,
+                        selected,
+                        isClosed: () => false,
+                      });
+                      return (
+                        <span key={cell.key} role="gridcell" className="day-picker-cell-wrap">
+                          <button
+                            type="button"
+                            className={[
+                              "day-picker-cell",
+                              cell.outside ? "is-outside" : "",
+                              cell.today ? "is-today" : "",
+                              cell.selected ? "is-active" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                            disabled={!cell.enabled}
+                            onClick={() => {
+                              onChange(dayKey(day));
+                              setOpen(false);
+                            }}
+                          >
+                            {day.getDate()}
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+              {value ? (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm ad-date-clear"
+                  onClick={() => {
+                    onChange("");
+                    setOpen(false);
+                  }}
+                >
+                  {clearLabel}
+                </button>
+              ) : null}
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div className="ad-filter-field" ref={rootRef}>
       <span className="ad-filter-label">{label}</span>
       <button
+        ref={triggerRef}
         type="button"
         className={`ad-date-trigger${open ? " is-open" : ""}${value ? "" : " is-empty"}`}
         aria-haspopup="dialog"
@@ -156,90 +283,7 @@ export function AdminDateMenu({
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
-      {open && (
-        <div className="ad-date-popover" role="dialog" aria-label={label}>
-          <div className="day-picker-cal ad-date-cal">
-            <div className="day-picker-cal-head">
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm btn--icon"
-                disabled={!canPrev}
-                aria-label="‹"
-                onClick={() => setAnchor(prevMonth)}
-              >
-                ‹
-              </button>
-              <strong aria-live="polite">{monthTitle}</strong>
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm btn--icon"
-                disabled={!canNext}
-                aria-label="›"
-                onClick={() => setAnchor(nextMonth)}
-              >
-                ›
-              </button>
-            </div>
-            <div className="day-picker-grid" role="grid">
-              <div className="day-picker-row is-heads" role="row">
-                {heads.map((head) => (
-                  <span key={head} role="columnheader" className="day-picker-wd">
-                    {head}
-                  </span>
-                ))}
-              </div>
-              {view.weeks.map((week) => (
-                <div key={dayKey(week[0])} className="day-picker-row" role="row">
-                  {week.map((day) => {
-                    const cell = dayCellState({
-                      date: day,
-                      min: rangeMin,
-                      max: rangeMax,
-                      today,
-                      selected,
-                      isClosed: () => false,
-                    });
-                    return (
-                      <span key={cell.key} role="gridcell" className="day-picker-cell-wrap">
-                        <button
-                          type="button"
-                          className={[
-                            "day-picker-cell",
-                            cell.outside ? "is-outside" : "",
-                            cell.today ? "is-today" : "",
-                            cell.selected ? "is-active" : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          disabled={!cell.enabled}
-                          onClick={() => {
-                            onChange(dayKey(day));
-                            setOpen(false);
-                          }}
-                        >
-                          {day.getDate()}
-                        </button>
-                      </span>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-            {value ? (
-              <button
-                type="button"
-                className="btn btn--ghost btn--sm ad-date-clear"
-                onClick={() => {
-                  onChange("");
-                  setOpen(false);
-                }}
-              >
-                {clearLabel}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      )}
+      {popover}
     </div>
   );
 }
