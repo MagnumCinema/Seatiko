@@ -217,6 +217,8 @@ export function GuestProfile({ user, onUserUpdated, onLogout }: GuestProfileProp
       <div className="guest-tab-content">
         {tab === "bookings" ? (
           <AccountBookings
+            // Remount once loaded so a ?reservation= link opens the right sub-tab.
+            key={bookingsState}
             reservations={reservations}
             setReservations={setReservations}
             inquiries={inquiries}
