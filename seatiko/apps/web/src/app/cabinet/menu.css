@@ -679,6 +679,8 @@ html[data-theme="light"] .cm-fieldset { background: #ffffff; }
 }
 .cm-photo-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .cm-photo-input { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 4px; }
+.cm-photo-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.cm-photo-actions .cm-link-btn { white-space: nowrap; }
 
 /* Guest preview: the real guest-menu components, read-only. */
 .cm-preview {

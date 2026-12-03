@@ -28,11 +28,16 @@ import { allergenLabel } from "@/components/menu-dish-popup";
 import { SelectMenu } from "@/components/ui/select-menu";
 import { FlameIcon, LeafIcon, MenuBookIcon, SearchIcon } from "@/components/venue-icons";
 import {
+  ApiError,
+  bulkOwnerMenu,
+  deleteOwnerMenuCategory,
   deleteOwnerMenuItem,
   listOwnerMenu,
   mediaUrl,
+  renameOwnerMenuCategory,
   stopOwnerMenuItem,
   updateOwnerMenuItem,
+  uploadOwnerMenuPhoto,
   upsertOwnerMenuItem,
   type LocaleCode,
   type LocalizedString,
@@ -42,6 +47,7 @@ import { pluralize } from "@/lib/cabinet-helpers";
 import {
   NEW_CATEGORY,
   categoryKeyOf,
+  changedFields,
   draftFromItem,
   duplicateDraft,
   emptyDraft,
@@ -50,11 +56,9 @@ import {
   formatPrice,
   groupByCategory,
   isFiltered,
-  itemToPayload,
   menuCategories,
   menuStats,
   missingLocales,
-  runBatch,
   textIn,
   trimText,
   finalizeText,
@@ -227,11 +231,27 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
     }
   }
 
-  async function saveDish(payload: MenuItemPayload, itemId?: string, next = false): Promise<boolean> {
+  /**
+   * Saves the editor: a new dish, or only the changed fields of an existing one with its version
+   * (a dish changed in another window is not overwritten). A picked photo file is uploaded after.
+   */
+  async function saveDish(payload: MenuItemPayload, itemId?: string, next = false, photo?: File | null): Promise<boolean | string> {
     try {
-      const saved = itemId
-        ? await updateOwnerMenuItem(venueId, itemId, payload)
+      const current = itemId ? items.find((i) => i.id === itemId) : undefined;
+      let saved = itemId
+        ? await updateOwnerMenuItem(venueId, itemId, {
+            ...(current ? changedFields(payload, current) : payload),
+            ...(current?.version !== undefined ? { version: current.version } : {}),
+          } as MenuItemPayload)
         : await upsertOwnerMenuItem(venueId, payload);
+      let photoFailed = false;
+      if (photo && saved?.id) {
+        try {
+          saved = await uploadOwnerMenuPhoto(venueId, saved.id, photo);
+        } catch {
+          photoFailed = true;
+        }
+      }
       if (saved?.id) {
         setItems((list) => (itemId ? list.map((i) => (i.id === itemId ? saved : i)) : [...list, saved]));
       }
@@ -239,13 +259,18 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
       // «Save & new»: a fresh form in the same category, for typing in a whole menu.
       if (next) openEditor("new", emptyDraft(categoryKeyOf(payload.category)));
       else setEditor(null);
-      setNotice({
-        kind: "success",
-        text: (itemId ? m.saved : payload.stopped ? m.addedStopped : m.added).replace("{name}", name),
-      });
+      setNotice(
+        photoFailed
+          ? { kind: "error", text: m.photoUploadFailed.replace("{name}", name) }
+          : { kind: "success", text: (itemId ? m.saved : payload.stopped ? m.addedStopped : m.added).replace("{name}", name) },
+      );
       void refresh();
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "menu_item_conflict") {
+        void refresh();
+        return m.editConflict;
+      }
       return false;
     }
   }
@@ -292,16 +317,27 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
 
   // ---------- Bulk and category actions ----------
 
+  /**
+   * One server request for many dishes (one transaction). Returns the ids that failed;
+   * all of them when the request itself failed.
+   */
   async function runBulk(
     targets: MenuItem[],
-    task: (item: MenuItem) => Promise<unknown>,
+    request: () => Promise<{ menu: MenuItem[]; failedIds?: string[] }>,
     success: string,
-  ): Promise<MenuItem[]> {
+  ): Promise<string[]> {
     if (targets.length === 0) return [];
     setBusy(true);
     setNotice(null);
-    const { failed } = await runBatch(targets, task);
-    await refresh();
+    let failed: string[];
+    try {
+      const result = await request();
+      setItems(result.menu);
+      failed = result.failedIds ?? [];
+    } catch {
+      failed = targets.map((item) => item.id);
+      await refresh();
+    }
     setBusy(false);
     setNotice(
       failed.length > 0
@@ -311,6 +347,11 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
     return failed;
   }
 
+  async function bulkRequest(body: Parameters<typeof bulkOwnerMenu>[1]) {
+    const { results, menu } = await bulkOwnerMenu(venueId, body);
+    return { menu, failedIds: results.filter((r) => !r.ok).map((r) => r.id) };
+  }
+
   const selectedItems = useMemo(() => items.filter((item) => selected?.has(item.id)), [items, selected]);
 
   // Stop / resume / move keep the selection, so the owner can do the next step with the same dishes.
@@ -318,7 +359,7 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
     const targets = selectedItems.filter((item) => !!item.stopped !== stopped);
     await runBulk(
       targets,
-      (item) => stopOwnerMenuItem(venueId, item.id, stopped),
+      () => bulkRequest({ action: stopped ? "stop" : "resume", item_ids: targets.map((item) => item.id) }),
       fill(stopped ? m.bulkStopped : m.bulkResumed, { dishes: dishes(targets.length) }),
     );
   }
@@ -329,7 +370,7 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
     const targets = selectedItems.filter((item) => categoryKeyOf(item.category) !== category.key);
     await runBulk(
       targets,
-      (item) => updateOwnerMenuItem(venueId, item.id, itemToPayload(item, { category: { ...category.names } })),
+      () => bulkRequest({ action: "move", item_ids: targets.map((item) => item.id), category: category.key }),
       fill(m.bulkMoved, { category: textIn(category.names, locale), dishes: dishes(targets.length) }),
     );
   }
@@ -348,8 +389,14 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
       confirm.kind === "dishes"
         ? fill(m.bulkDeleted, { dishes: dishes(targets.length) })
         : m.categoryDeleted.replace("{name}", textIn(confirm.category.names, locale));
-    const failed = await runBulk(targets, (item) => deleteOwnerMenuItem(venueId, item.id), success);
-    if (confirm.kind === "dishes") setSelected(new Set(failed.map((item) => item.id)));
+    const failed = await runBulk(
+      targets,
+      confirm.kind === "dishes"
+        ? () => bulkRequest({ action: "delete", item_ids: targets.map((item) => item.id) })
+        : async () => ({ menu: await deleteOwnerMenuCategory(venueId, confirm.category.key) }),
+      success,
+    );
+    if (confirm.kind === "dishes") setSelected(new Set(failed));
     setConfirm(null);
   }
 
@@ -357,7 +404,7 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
     const targets = items.filter((item) => categoryKeyOf(item.category) === category.key);
     const failed = await runBulk(
       targets,
-      (item) => updateOwnerMenuItem(venueId, item.id, itemToPayload(item, { category: names })),
+      async () => ({ menu: await renameOwnerMenuCategory(venueId, category.key, names) }),
       m.categoryRenamed.replace("{name}", textIn(names, locale)),
     );
     if (failed.length === 0) {
@@ -683,7 +730,7 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
           categories={categories}
           venueId={venueId}
           suspended={confirm !== null}
-          onSave={(payload, next) => saveDish(payload, editor.itemId, next)}
+          onSave={(payload, next, photo) => saveDish(payload, editor.itemId, next, photo)}
           onClose={() => setEditor(null)}
           onDelete={editingItem ? () => setConfirm({ kind: "dish", item: editingItem }) : undefined}
           onDuplicate={editingItem ? () => duplicate(editingItem) : undefined}
@@ -732,6 +779,19 @@ function MenuWorkspace({ venueId }: { venueId: string }) {
       />
     </section>
   );
+}
+
+const TIME_LOCALES: Record<LocaleCode, string> = { ru: "ru-RU", en: "en-GB", ro: "ro-RO" };
+
+/** "10:00" today, else "04.12 10:00" (venue time). */
+function returnTime(iso: string, locale: LocaleCode): string {
+  const at = new Date(iso);
+  const zone = "Europe/Chisinau";
+  const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: zone });
+  const time = at.toLocaleTimeString(TIME_LOCALES[locale], { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (day(at) === day(new Date())) return time;
+  const date = at.toLocaleDateString(TIME_LOCALES[locale], { timeZone: zone, day: "2-digit", month: "2-digit" });
+  return `${date} ${time}`;
 }
 
 const DishRow = memo(function DishRow({
@@ -829,6 +889,16 @@ const DishRow = memo(function DishRow({
           {item.contains_alcohol || item.requires_age_18 ? (
             <span className="menu-tag adult" title={t("menu_page.tag_alcohol_label")}>
               {t("menu_page.tag_alcohol")}
+            </span>
+          ) : null}
+          {item.stopped && (item.stopped_until || item.stopped_by?.name) ? (
+            <span className="cm-row-allergens cm-row-stop">
+              {[
+                item.stopped_until ? m.stopReturns.replace("{time}", returnTime(item.stopped_until, locale)) : "",
+                item.stopped_by?.name ? m.stopBy.replace("{name}", item.stopped_by.name) : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </span>
           ) : null}
           {allergens.length > 0 ? (
