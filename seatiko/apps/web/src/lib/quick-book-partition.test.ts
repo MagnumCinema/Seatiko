@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  effectiveTime,
   emptyKind,
   partitionQuickBookResults,
   type QuickBookRow,
+  upcomingTimes,
 } from "./quick-book-partition";
 import type { VenueAvailability } from "./venue-availability";
 
@@ -105,5 +107,22 @@ describe("emptyKind", () => {
         resultsCount: 3,
       }),
     ).toBe("no-slots");
+  });
+});
+
+describe("upcomingTimes / effectiveTime", () => {
+  const options = ["10:00", "10:30", "14:00", "14:30", "23:00"];
+  const now = new Date(2026, 11, 3, 14, 5);
+
+  it("drops passed starts only for today", () => {
+    expect(upcomingTimes(options, 0, now)).toEqual(["14:30", "23:00"]);
+    expect(upcomingTimes(options, 1, now)).toEqual(options);
+  });
+
+  it("falls back to asap when the chosen start passed", () => {
+    const today = upcomingTimes(options, 0, now);
+    expect(effectiveTime("10:00", today)).toBe("asap");
+    expect(effectiveTime("14:30", today)).toBe("14:30");
+    expect(effectiveTime("asap", today)).toBe("asap");
   });
 });

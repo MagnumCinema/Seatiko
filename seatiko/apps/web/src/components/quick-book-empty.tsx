@@ -22,7 +22,7 @@ export function QuickBookEmpty({ kind, failed, guests, timeIsAsap, canNextDay, o
   if (failed) {
     return (
       <div className="qb-empty qb-empty-error" role="alert">
-        <p>{t("common.error")}</p>
+        <p>{t("qb.error_body")}</p>
         <div>
           <button type="button" className="btn btn--secondary btn--md" onClick={onRetry}>
             {t("qb.retry")}

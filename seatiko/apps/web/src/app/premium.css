@@ -13032,7 +13032,8 @@ html[data-theme="light"] .qb-card:hover {
   box-shadow: 0 8px 22px rgba(26, 36, 32, 0.1);
 }
 html[data-theme="light"] .qb-card-rating,
-html[data-theme="light"] .qb-card-title h3 a:hover {
+html[data-theme="light"] .qb-card-title h3 a:hover,
+html[data-theme="light"] .qb-others li span a {
   color: #8a6528;
 }
 
@@ -13203,6 +13204,71 @@ button.venue-tile {
 }
 .qb-card-action {
   justify-self: start;
+}
+/* Duration chips sit on the same 44px row as the guests stepper and the time menu,
+   so all three labels line up. */
+@media (min-width: 641px) {
+  .qb-field-duration .booking-slot-days {
+    min-block-size: 44px;
+    align-items: center;
+  }
+}
+/* Results block: dims while a changed search is loading (old cards stay visible). */
+.qb-results {
+  display: grid;
+  gap: 20px;
+  min-inline-size: 0;
+  transition: opacity 160ms ease;
+}
+.qb-results.is-updating {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.qb-card.is-opening .qb-slots .chip,
+.qb-card.is-opening .qb-card-action {
+  cursor: progress;
+  opacity: 0.6;
+}
+.qb-others summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+}
+.qb-others summary::-webkit-details-marker {
+  display: none;
+}
+.qb-others summary::before {
+  content: "";
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 160ms ease;
+}
+.qb-others[open] summary::before {
+  transform: rotate(45deg);
+}
+@media (max-width: 540px) {
+  .qb-results {
+    gap: 16px;
+  }
+  /* Phone: venue name above its reason, same rhythm for every row. */
+  .qb-others ul {
+    gap: 12px;
+  }
+  .qb-others li {
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qb-results,
+  .qb-others summary::before {
+    transition: none;
+  }
 }
 
 /* ==========================================================================
