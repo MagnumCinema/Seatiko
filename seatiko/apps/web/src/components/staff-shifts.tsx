@@ -16,7 +16,7 @@ import {
 } from "@/components/shift-ui";
 import { StaffEmpty } from "@/components/staff-live";
 import { useToast } from "@/components/ui/toast-provider";
-import { respondStaffShift, type WorkShift } from "@/lib/api";
+import { respondStaffShift, withdrawStaffShift, type WorkShift } from "@/lib/api";
 import { pluralize } from "@/lib/cabinet-helpers";
 import {
   addDays,
@@ -131,6 +131,22 @@ export function StaffShiftsPanel({
       toast.show({ tone: "error", message: p.respondError });
     } finally {
       setDeclineShift(null);
+      await onReload();
+      setBusyId(null);
+    }
+  }
+
+  /** Takes back one's own decline or swap request (the shift returns to its earlier status). */
+  async function withdraw(shift: WorkShift) {
+    setBusyId(shift.id);
+    setError(false);
+    try {
+      await withdrawStaffShift(shift.id);
+      toast.show({ tone: "success", message: s.withdrawn });
+    } catch {
+      setError(true);
+      toast.show({ tone: "error", message: p.respondError });
+    } finally {
       await onReload();
       setBusyId(null);
     }
@@ -270,6 +286,11 @@ export function StaffShiftsPanel({
             </button>
           )}
           {!over && shift.status === "PENDING" && answerButtons(shift)}
+          {!over && (shift.status === "DECLINED" || shift.status === "SWAP_REQUESTED") && (
+            <button type="button" className="btn btn--ghost btn--sm" disabled={busyId !== null} onClick={() => void withdraw(shift)}>
+              {shift.status === "DECLINED" ? s.withdrawDecline : s.withdrawSwap}
+            </button>
+          )}
         </div>
       </li>
     );

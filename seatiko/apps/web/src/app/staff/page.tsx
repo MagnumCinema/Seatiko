@@ -33,6 +33,7 @@ import {
   staffAddWaitlist,
   staffAgeCheckOrder,
   staffCloseWaitlist,
+  staffReopenWaitlist,
   staffCompleteWaiterCall,
   staffNotifyWaitlist,
   staffSeatWaitlist,
@@ -552,6 +553,9 @@ function StaffDashboard({
         }}
         onClose={async (entry, status) => {
           await act(() => staffCloseWaitlist(entry.id, status));
+        }}
+        onReopen={async (entry) => {
+          await act(() => staffReopenWaitlist(entry.id), fill(copy.waitlist.reopened, { name: entry.guest_name }));
         }}
         onTableStatus={
           canDo(rights, "floor.tables")

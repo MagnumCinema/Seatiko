@@ -184,6 +184,8 @@ describe("orderBoard", () => {
   it("measures time in the current stage", () => {
     expect(stageMinutes(order({ status: "SUBMITTED", created_at: iso(8), updated_at: iso(1) }), NOW)).toBe(8);
     expect(stageMinutes(order({ status: "PREPARING", created_at: iso(8), updated_at: iso(3) }), NOW)).toBe(3);
+    // The stage stamp wins over the last change (e.g. a later age check).
+    expect(stageMinutes(order({ status: "READY", created_at: iso(20), ready_at: iso(6), updated_at: iso(1) }), NOW)).toBe(6);
   });
 
   it("knows when an ID check blocks serving", () => {
@@ -207,6 +209,12 @@ describe("orderTables", () => {
     expect(orderTables({ session_id: "s1" }, sessions, numbers, booked)).toEqual([3]);
     expect(orderTables({ session_id: "s2" }, sessions, numbers, booked)).toEqual([]);
     expect(orderTables({ session_id: "", reservation_id: "r1" }, sessions, numbers, booked)).toEqual([5, 6]);
+  });
+
+  it("takes the tables the staff API sends (№52)", () => {
+    const none = new Map();
+    expect(orderTables({ session_id: "s9", table_number: 7 }, none, none, none)).toEqual([7]);
+    expect(orderTables({ session_id: "", reservation_id: "r1", table_number: 5, table_numbers: [5, 6] }, none, none, none)).toEqual([5, 6]);
   });
 });
 
@@ -285,6 +293,12 @@ describe("staffBookings", () => {
     expect(b.tableNumbers).toEqual([5]);
     expect(b.guestName).toBe("Ана");
     expect(b.end - b.start).toBe(90 * 60_000);
+  });
+
+  it("takes the guest's name, phone and seating from the staff list (№53)", () => {
+    const [b] = staffBookings([row({ guest_name: "Ion Rusu", guest_phone: "+37369123456", seated_at: "2026-11-26T18:05:00Z" })], { visitMin: 90, holdMin: 15 }, new Map([["r", "Ана"]]));
+    expect(b).toMatchObject({ guestName: "Ion Rusu", guestPhone: "+37369123456", seatedKnown: true, seatedAt: Date.parse("2026-11-26T18:05:00Z") });
+    expect(staffBookings([row({})], { visitMin: 90, holdMin: 15 })[0]).toMatchObject({ guestName: "", seatedKnown: false });
   });
 
   it("keeps only the venue day, by time", () => {

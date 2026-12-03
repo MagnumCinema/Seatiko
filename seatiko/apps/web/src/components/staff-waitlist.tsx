@@ -51,6 +51,7 @@ export function StaffWaitlistTab({
   onNotify,
   onSeat,
   onClose,
+  onReopen,
   onTableStatus,
 }: {
   copy: StaffCopy;
@@ -63,6 +64,8 @@ export function StaffWaitlistTab({
   onNotify: (entry: WaitlistEntry, tableId: string) => Promise<void>;
   onSeat: (entry: WaitlistEntry, tableId?: string) => Promise<void>;
   onClose: (entry: WaitlistEntry, status: "LEFT" | "EXPIRED") => Promise<void>;
+  /** Undo «Ушёл» / «Не пришёл» while the API allows it (undo_until). */
+  onReopen?: (entry: WaitlistEntry) => Promise<void>;
   /** Free a table or send it to cleaning; absent without the floor.tables right. */
   onTableStatus?: (table: Table, status: "FREE" | "CLEANING") => Promise<void>;
 }) {
@@ -72,7 +75,7 @@ export function StaffWaitlistTab({
   const [busy, setBusy] = useState<string | null>(null);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [showClosed, setShowClosed] = useState(false);
-  // Closing an entry can't be undone: "Left" / "No-show" ask first.
+  // Closing an entry is undone only for a while: "Left" / "No-show" ask first.
   const [closing, setClosing] = useState<{ entry: WaitlistEntry; status: "LEFT" | "EXPIRED" } | null>(null);
   const [showBusy, setShowBusy] = useState(false);
   const [freeing, setFreeing] = useState<Table | null>(null);
@@ -341,6 +344,11 @@ export function StaffWaitlistTab({
                     {entry.status === "SEATED" && entry.table_number ? ` · ${fill(copy.tableN, { n: entry.table_number })}` : ""}
                   </span>
                   <small>{formatClock(Date.parse(entry.closed_at || entry.created_at))}</small>
+                  {onReopen && entry.undo_until && Date.parse(entry.undo_until) > now && (
+                    <button type="button" className="btn btn--ghost btn--sm" disabled={busy !== null} onClick={() => void run(entry.id, () => onReopen(entry))}>
+                      {w.reopen}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

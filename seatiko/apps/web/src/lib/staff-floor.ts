@@ -173,22 +173,26 @@ export function orderBoard(orders: Order[], now: number, timeZone = VENUE_TIME_Z
 
 export const openOrderCount = (board: OrderBoard) => OPEN_STAGES.reduce((n, stage) => n + board[stage].length, 0);
 
-/** Minutes the order sits in its current stage (since it was sent, or last moved). */
-export function stageMinutes(order: Pick<Order, "status" | "created_at" | "updated_at">, now: number): number {
-  return minutesSince(order.status === "SUBMITTED" ? order.created_at : order.updated_at || order.created_at, now);
+type StageTimes = Pick<Order, "status" | "created_at" | "updated_at" | "preparing_at" | "ready_at" | "served_at">;
+
+/** Minutes the order sits in its current stage: since the stage began (its stamp), else since it last moved. */
+export function stageMinutes(order: StageTimes, now: number): number {
+  const stamp = order.status === "PREPARING" ? order.preparing_at : order.status === "READY" ? order.ready_at : order.status === "SERVED" ? order.served_at : undefined;
+  return minutesSince(order.status === "SUBMITTED" ? order.created_at : stamp || order.updated_at || order.created_at, now);
 }
 
 /**
- * Table numbers of an order. The staff API does not send the table of an order yet (backend
- * task №52); it is found through a waiter call of the same table session or the booking of a
- * preorder.
+ * Table numbers of an order: as the staff API sends them, else (an older answer) through a
+ * waiter call of the same table session or the booking of a preorder.
  */
 export function orderTables(
-  order: Pick<Order, "session_id" | "reservation_id">,
+  order: Pick<Order, "session_id" | "reservation_id" | "table_number" | "table_numbers">,
   sessionTables: Map<string, string>,
   numbers: Map<string, number>,
   bookingTables: Map<string, number[]>,
 ): number[] {
+  if (order.table_numbers?.length) return order.table_numbers;
+  if (order.table_number) return [order.table_number];
   if (order.reservation_id) {
     const booked = bookingTables.get(order.reservation_id);
     if (booked?.length) return booked;
@@ -252,8 +256,9 @@ export const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
 const SOURCES: BookingSource[] = ["WEB", "ANDROID", "IOS", "PHONE", "WALK_IN"];
 
 /**
- * Bookings of the venue as the staff API sends them (no guest name or email: that is the owner
- * list — backend task №53), in the shape the cabinet uses for booking states.
+ * Bookings of the venue as the staff API sends them (the guest's name, the phone with
+ * venue.reservations — BACKEND_TASKS №53), in the shape the cabinet uses for booking states.
+ * `names` fills the name from the owner list for an older answer.
  */
 export function staffBookings(rows: Reservation[], rules: VenueBookingRules, names: Map<string, string> = new Map()): CabinetBooking[] {
   const out: CabinetBooking[] = [];
@@ -269,9 +274,9 @@ export function staffBookings(rows: Reservation[], rules: VenueBookingRules, nam
       venueId: row.venue_id,
       tableIds: row.table_ids?.length ? row.table_ids : row.table_id ? [row.table_id] : [],
       tableNumbers: row.table_numbers?.length ? row.table_numbers : row.table_number ? [row.table_number] : [],
-      guestName: names.get(row.id)?.trim() ?? "",
+      guestName: row.guest_name?.trim() || names.get(row.id)?.trim() || "",
       guestEmail: "",
-      guestPhone: "",
+      guestPhone: row.guest_phone ?? "",
       guests: row.guests,
       status: row.status,
       start,
@@ -282,8 +287,9 @@ export function staffBookings(rows: Reservation[], rules: VenueBookingRules, nam
       source: row.source && SOURCES.includes(row.source) ? row.source : undefined,
       arrivalConfirmedAt: time(row.arrival_confirmed_at),
       expectedArrival,
-      // The staff list does not say when guests sit down yet.
-      seatedKnown: false,
+      seatedAt: time(row.seated_at),
+      // Answers with guest_name also say when guests sit down.
+      seatedKnown: row.guest_name !== undefined,
       createdAt: time(row.created_at),
       preorder: row.preorder,
     });
