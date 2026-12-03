@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, Suspense, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState, type ReactElement } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import {
@@ -20,6 +20,14 @@ import { useLocale } from "@/components/locale-provider";
 import { GoogleSignInButton } from "@/components/google-sign-in-button";
 import { apiErrorKey, googleErrorKey } from "@/lib/api-error-message";
 import { getSiteCopy } from "@/lib/site-copy";
+import "./login.css";
+
+type LoginCopy = ReturnType<typeof getSiteCopy>["login"];
+
+/** Only same-site paths are allowed after sign-in (no `//evil.com`, no absolute URLs). */
+function safeNext(next: string | null): string | null {
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : null;
+}
 
 function BuildingIcon() {
   return (
@@ -243,6 +251,25 @@ function ArrowRightIcon() {
   );
 }
 
+function ArrowLeftIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="19" y1="12" x2="5" y2="12" />
+      <polyline points="12 19 5 12 12 5" />
+    </svg>
+  );
+}
+
 function GoogleIcon() {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
@@ -282,60 +309,105 @@ function TelegramIcon() {
   );
 }
 
-function DemoPresetsRow({
+function ChevronIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="6 9 12 15 18 9" />
+    </svg>
+  );
+}
+
+const PRESET_ICONS: Record<PresetKey, () => ReactElement> = {
+  guest: UserIcon,
+  restaurant: BuildingIcon,
+  staff: BellIcon,
+  admin: ShieldIcon,
+};
+
+function presetLabel(copy: LoginCopy, key: PresetKey): string {
+  if (key === "guest") return copy.demoGuestChip;
+  if (key === "restaurant") return copy.demoVenueChip;
+  if (key === "staff") return copy.demoStaffChip;
+  return copy.demoAdminChip;
+}
+
+/** One-click demo accounts (always shown, owner's choice) with an optional list of their logins. */
+function DemoAccess({
   copy,
+  title,
   busy,
   busyPreset,
   onSelect,
+  withCredentials = false,
 }: {
-  copy: ReturnType<typeof getSiteCopy>["login"];
+  copy: LoginCopy;
+  title: string;
   busy: boolean;
   busyPreset: PresetKey | null;
   onSelect: (key: PresetKey) => void;
+  withCredentials?: boolean;
 }) {
+  const [showCreds, setShowCreds] = useState(false);
+  const keys = Object.keys(PRESET_ACCOUNTS) as PresetKey[];
   return (
-    <div className="login-demo-row">
-      <button
-        type="button"
-        className={`chip btn-demo-chip${busyPreset === "guest" ? " loading" : ""}`}
-        disabled={busy || busyPreset !== null}
-        onClick={() => onSelect("guest")}
-        title="Войти как гость: guest@seatiko.local"
-      >
-        {busyPreset === "guest" ? <SpinnerIcon /> : <UserIcon />}
-        <span>{copy.demoGuestChip}</span>
-      </button>
-      <button
-        type="button"
-        className={`chip btn-demo-chip${busyPreset === "restaurant" ? " loading" : ""}`}
-        disabled={busy || busyPreset !== null}
-        onClick={() => onSelect("restaurant")}
-        title="Войти как владелец: owner@seatiko.local"
-      >
-        {busyPreset === "restaurant" ? <SpinnerIcon /> : <BuildingIcon />}
-        <span>{copy.demoVenueChip}</span>
-      </button>
-      <button
-        type="button"
-        className={`chip btn-demo-chip${busyPreset === "staff" ? " loading" : ""}`}
-        disabled={busy || busyPreset !== null}
-        onClick={() => onSelect("staff")}
-        title="Войти как персонал: staff@seatiko.local"
-      >
-        {busyPreset === "staff" ? <SpinnerIcon /> : <BellIcon />}
-        <span>{copy.demoStaffChip}</span>
-      </button>
-      <button
-        type="button"
-        className={`chip btn-demo-chip${busyPreset === "admin" ? " loading" : ""}`}
-        disabled={busy || busyPreset !== null}
-        onClick={() => onSelect("admin")}
-        title="Войти как админ: admin@seatiko.local"
-      >
-        {busyPreset === "admin" ? <SpinnerIcon /> : <ShieldIcon />}
-        <span>{copy.demoAdminChip}</span>
-      </button>
-    </div>
+    <section className="login-demo" aria-label={title}>
+      <div className="login-demo-head">
+        <span className="login-demo-title">{title}</span>
+        {withCredentials && (
+          <button
+            type="button"
+            className="btn btn--link btn--sm login-demo-toggle"
+            aria-expanded={showCreds}
+            aria-controls="login-demo-creds"
+            onClick={() => setShowCreds((v) => !v)}
+          >
+            <span>{copy.demoCredsToggle}</span>
+            <ChevronIcon />
+          </button>
+        )}
+      </div>
+      <div className="login-demo-row">
+        {keys.map((key) => {
+          const Icon = PRESET_ICONS[key];
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`chip btn-demo-chip${busyPreset === key ? " loading" : ""}`}
+              disabled={busy || busyPreset !== null}
+              aria-busy={busyPreset === key || undefined}
+              onClick={() => onSelect(key)}
+            >
+              {busyPreset === key ? <SpinnerIcon /> : <Icon />}
+              <span>{presetLabel(copy, key)}</span>
+            </button>
+          );
+        })}
+      </div>
+      {withCredentials && showCreds && (
+        <dl className="login-demo-creds" id="login-demo-creds">
+          {keys.map((key) => (
+            <div key={key}>
+              <dt>{presetLabel(copy, key)}</dt>
+              <dd>
+                <code>{PRESET_ACCOUNTS[key].email}</code>
+                <code>{PRESET_ACCOUNTS[key].password}</code>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
   );
 }
 
@@ -347,20 +419,13 @@ function LoginForm() {
   const copy = getSiteCopy(locale).login;
 
   const [isRegisteringGuest, setIsRegisteringGuest] = useState(false);
-  const roleParam = searchParams.get("role");
-  const initialPreset =
-    roleParam === "restaurant"
-      ? PRESET_ACCOUNTS.restaurant
-      : roleParam === "admin"
-      ? PRESET_ACCOUNTS.admin
-      : roleParam === "staff"
-      ? PRESET_ACCOUNTS.staff
-      : roleParam === "guest"
-      ? PRESET_ACCOUNTS.guest
-      : null;
+  // `?role=restaurant` (footer "Кабинет управляющего", /business) only changes the subtitle:
+  // real owners must not get the demo owner's email and password pre-filled.
+  const forVenue = searchParams.get("role") === "restaurant";
+  const next = safeNext(searchParams.get("next"));
 
-  const [email, setEmail] = useState(() => initialPreset?.email ?? "");
-  const [password, setPassword] = useState(() => initialPreset?.password ?? "");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -370,23 +435,41 @@ function LoginForm() {
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
   const [showForgot, setShowForgot] = useState(false);
 
-  // Active Session Detection
+  // Active Session Detection: until it is known, show a loading card instead of
+  // flashing the sign-in form for a guest who is already signed in.
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
 
   useEffect(() => {
-    if (!getToken()) return;
     let alive = true;
+    if (!getToken()) {
+      queueMicrotask(() => {
+        if (alive) setCheckingSession(false);
+      });
+      return () => {
+        alive = false;
+      };
+    }
     fetchMe()
       .then((u) => {
         if (alive) setCurrentUser(u);
       })
       .catch(() => {
         if (alive) setCurrentUser(null);
+      })
+      .finally(() => {
+        if (alive) setCheckingSession(false);
       });
     return () => {
       alive = false;
     };
   }, []);
+
+  /** Readable message for a failed sign-in / sign-up; never a raw server code. */
+  const errorText = (err: unknown) =>
+    err instanceof ApiError && (err.code === "invalid_credentials" || err.code === "user_not_found")
+      ? copy.invalid
+      : t(apiErrorKey(err));
 
   const handleQuickDemo = async (type: PresetKey) => {
     setError(null);
@@ -402,24 +485,11 @@ function LoginForm() {
     try {
       logout();
       const res = await login({ email: preset.email, password: preset.password });
-      const next = searchParams.get("next");
-      const fallback = redirectPathForRole(res.user.role);
-      const target =
-        next && next.startsWith("/") && !next.startsWith("//")
-          ? next
-          : fallback;
-      router.replace(target);
+      router.replace(next ?? redirectPathForRole(res.user.role));
     } catch (err) {
       setBusyPreset(null);
-      setError(
-        err instanceof ApiError
-          ? err.code === "invalid_credentials"
-            ? copy.invalid
-            : err.code === "email_taken"
-            ? copy.failed
-            : err.code
-          : copy.failed,
-      );
+      setCurrentUser(null);
+      setError(errorText(err));
     }
   };
 
@@ -437,12 +507,7 @@ function LoginForm() {
     setSocialNotice(null);
     try {
       const res = await googleSignIn({ credential, nonce, locale, role: "guest" });
-      const next = searchParams.get("next");
-      const target =
-        next && next.startsWith("/") && !next.startsWith("//")
-          ? next
-          : redirectPathForRole(res.user.role);
-      router.replace(target);
+      router.replace(next ?? redirectPathForRole(res.user.role));
     } catch (err) {
       setError(t(apiErrorKey(err)));
       setBusy(false);
@@ -451,11 +516,15 @@ function LoginForm() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
     setSocialNotice(null);
 
     const cleanEmail = email.trim();
+    if (isRegisteringGuest && (!firstName.trim() || !lastName.trim())) {
+      setError(copy.nameRequired);
+      return;
+    }
+    setBusy(true);
 
     try {
       if (isRegisteringGuest) {
@@ -467,35 +536,20 @@ function LoginForm() {
           locale,
           role: "guest",
         });
-        const next = searchParams.get("next");
-        const target =
-          next && next.startsWith("/") && !next.startsWith("//")
-            ? next
-            : "/account";
-        router.replace(target);
+        router.replace(next ?? "/account");
       } else {
         const res = await login({ email: cleanEmail, password });
-        const next = searchParams.get("next");
-        const fallback = redirectPathForRole(res.user.role);
-        const target =
-          next && next.startsWith("/") && !next.startsWith("//")
-            ? next
-            : fallback;
-        router.replace(target);
+        router.replace(next ?? redirectPathForRole(res.user.role));
       }
+      // Stay "busy" while the next page loads, so the form cannot be sent twice.
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.code === "invalid_credentials"
-            ? copy.invalid
-            : err.code === "email_taken"
-            ? copy.failed
-            : err.code
-          : copy.failed,
-      );
-    } finally {
+      setError(errorText(err));
       setBusy(false);
     }
+  }
+
+  if (checkingSession) {
+    return <LoginLoadingCard label={copy.loading} />;
   }
 
   // Active Session View
@@ -509,14 +563,15 @@ function LoginForm() {
         ? copy.roleStaffBadge
         : copy.roleGuestBadge;
 
-    const continueTarget =
-      searchParams.get("next") || redirectPathForRole(currentUser.role);
+    const continueTarget = next ?? redirectPathForRole(currentUser.role);
 
     const continueLabel =
       currentUser.role === "admin"
         ? copy.continueToAdmin
         : currentUser.role === "restaurant"
         ? copy.continueToCabinet
+        : currentUser.role === "staff"
+        ? copy.continueToStaff
         : copy.continueToAccount;
 
     return (
@@ -527,7 +582,7 @@ function LoginForm() {
           </div>
           <div className="login-session-info">
             <span className="login-session-badge">{roleBadge}</span>
-            <h2>{copy.alreadySignedIn}</h2>
+            <h1>{copy.alreadySignedIn}</h1>
             <p>
               {copy.signedInAs}{" "}
               <strong>
@@ -559,9 +614,9 @@ function LoginForm() {
           </div>
 
           <div className="login-quick-switch-section">
-            <span className="login-quick-switch-title">{copy.quickSwitchTitle}</span>
-            <DemoPresetsRow
+            <DemoAccess
               copy={copy}
+              title={copy.quickSwitchTitle}
               busy={busy}
               busyPreset={busyPreset}
               onSelect={(k) => void handleQuickDemo(k)}
@@ -584,6 +639,8 @@ function LoginForm() {
         <p>
           {isRegisteringGuest
             ? copy.unifiedRegisterGuestBody
+            : forVenue
+            ? copy.venueBody
             : copy.unifiedBody}
         </p>
       </div>
@@ -663,7 +720,7 @@ function LoginForm() {
                 type="button"
                 className="btn btn--ghost btn--sm btn--icon"
                 onClick={() => setSocialNotice(null)}
-                aria-label={copy.loading}
+                aria-label={t("common.close")}
               >
                 ×
               </button>
@@ -728,6 +785,7 @@ function LoginForm() {
               <button
                 type="button"
                 className="btn btn--link btn-forgot-link"
+                aria-expanded={showForgot}
                 onClick={() => setShowForgot(!showForgot)}
               >
                 {copy.forgotPassword}
@@ -781,7 +839,12 @@ function LoginForm() {
         {showForgot && (
           <div className="login-forgot-hint" role="status">
             <InfoIcon />
-            <span>{copy.forgotPasswordModal}</span>
+            <span>
+              {copy.forgotPasswordModal}{" "}
+              <Link href="/support" className="login-forgot-support">
+                {copy.forgotSupportLink}
+              </Link>
+            </span>
             <button
               type="button"
               className="btn btn--ghost btn--sm btn--icon login-forgot-hint-x"
@@ -819,33 +882,18 @@ function LoginForm() {
           {!busy && <ArrowRightIcon />}
         </button>
 
-        {/* 1-Click Fast Demo Credentials (4 Roles) */}
-        {!isRegisteringGuest && (
-          <DemoPresetsRow
-            copy={copy}
-            busy={busy}
-            busyPreset={busyPreset}
-            onSelect={(k) => void handleQuickDemo(k)}
-          />
-        )}
       </form>
 
-      {/* Demo Credentials Info Strip (only in Login mode) */}
+      {/* 1-Click demo accounts (4 roles) with their logins behind a toggle */}
       {!isRegisteringGuest && (
-        <div className="login-demo-details">
-          <span>
-            {copy.demoGuestChip}: <code>guest@seatiko.local</code> (guest123)
-          </span>
-          <span>
-            {copy.demoVenueChip}: <code>owner@seatiko.local</code> (owner123)
-          </span>
-          <span>
-            {copy.demoStaffChip}: <code>staff@seatiko.local</code> (staff123)
-          </span>
-          <span>
-            {copy.demoAdminChip}: <code>admin@seatiko.local</code> (admin123)
-          </span>
-        </div>
+        <DemoAccess
+          copy={copy}
+          title={copy.demoTitle}
+          busy={busy}
+          busyPreset={busyPreset}
+          onSelect={(k) => void handleQuickDemo(k)}
+          withCredentials
+        />
       )}
 
       {/* Sub Actions with Prompts Above Buttons */}
@@ -859,9 +907,11 @@ function LoginForm() {
               onClick={() => {
                 setIsRegisteringGuest(false);
                 setError(null);
+                setSocialNotice(null);
               }}
             >
-              <span>← {copy.haveAccountLink}</span>
+              <ArrowLeftIcon />
+              <span>{copy.haveAccountLink}</span>
             </button>
           </div>
         ) : (
@@ -875,6 +925,7 @@ function LoginForm() {
                   setIsRegisteringGuest(true);
                   setError(null);
                   setShowForgot(false);
+                  setSocialNotice(null);
                 }}
               >
                 <UserIcon />
@@ -898,6 +949,15 @@ function LoginForm() {
   );
 }
 
+function LoginLoadingCard({ label }: { label: string }) {
+  return (
+    <div className="auth-card login-card login-card-loading" role="status" aria-live="polite">
+      <SpinnerIcon />
+      <span>{label}</span>
+    </div>
+  );
+}
+
 export default function LoginPage() {
   const { locale } = useLocale();
   const copy = getSiteCopy(locale).login;
@@ -906,15 +966,7 @@ export default function LoginPage() {
     <div className="auth-page login-page">
       <SiteHeader />
       <main className="login-shell">
-        <Suspense
-          fallback={
-            <div className="auth-card login-card">
-              <p style={{ textAlign: "center", color: "var(--site-muted)" }}>
-                {copy.loading}
-              </p>
-            </div>
-          }
-        >
+        <Suspense fallback={<LoginLoadingCard label={copy.loading} />}>
           <LoginForm />
         </Suspense>
       </main>
