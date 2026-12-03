@@ -863,3 +863,7 @@ html[data-theme="light"] .ad-date-popover {
 }
 .ad-lightbox-nav--prev { left: 16px; }
 .ad-lightbox-nav--next { right: 16px; }
+
+/* People: block / unblock next to the state */
+.ad-access { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.ad-pill.is-blocked { color: #bd5b49; background: rgba(189, 91, 73, .15); }

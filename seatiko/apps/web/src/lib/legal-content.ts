@@ -15,6 +15,9 @@ export interface LegalDoc {
   sections: LegalSection[];
 }
 
+/** Version (effective date) of the terms and privacy policy a sign-up accepts; sent with terms_accepted. */
+export const TERMS_VERSION = "2026-01-01";
+
 export const LEGAL_DOCS: Record<Locale, Record<LegalDocId, LegalDoc>> = {
   ru: {
     terms: {

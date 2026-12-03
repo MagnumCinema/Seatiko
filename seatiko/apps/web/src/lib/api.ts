@@ -189,11 +189,17 @@ export type User = {
   adult_verification?: AdultVerification;
   /** false for an account created with Google until it sets a password. */
   has_password?: boolean;
+  /** The address was confirmed (emailed link, Google or a password reset). Owners need it to submit a venue. */
+  email_verified?: boolean;
+  terms_accepted_at?: string;
   created_at: string;
 };
 
-/** Sign-in options of the server (GET /auth/providers). */
-export type AuthProviders = { google: { enabled: boolean; client_id: string } };
+/**
+ * Sign-in options of the server (GET /auth/providers). `demo_login`: the demo accounts exist
+ * on this server (absent on an older API: keep showing them).
+ */
+export type AuthProviders = { google: { enabled: boolean; client_id: string }; demo_login?: boolean };
 /** A Google account connected to the user (GET /me/identities). */
 export type ConnectedIdentity = { provider: "google"; email: string; created_at: string };
 
@@ -551,11 +557,14 @@ export type QrSessionResponse = {
 export class ApiError extends Error {
   status: number;
   code: string;
+  /** Seconds to wait before trying again (429 too_many_attempts / rate_limited). */
+  retryAfter?: number;
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, retryAfter?: number) {
     super(code);
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -629,13 +638,15 @@ async function apiFetch<T>(path: string, opts: RequestOpts = {}): Promise<T> {
 
   if (!res.ok) {
     let code = `http_${res.status}`;
+    let retryAfter = Number(res.headers.get("Retry-After")) || undefined;
     try {
-      const err = (await res.json()) as { error?: string };
+      const err = (await res.json()) as { error?: string; retry_after?: number };
       if (err.error) code = err.error;
+      if (typeof err.retry_after === "number") retryAfter = err.retry_after;
     } catch {
       /* ignore */
     }
-    throw new ApiError(res.status, code);
+    throw new ApiError(res.status, code, retryAfter);
   }
 
   if (res.status === 204) return undefined as T;
@@ -810,6 +821,9 @@ export async function register(input: {
   last_name?: string;
   locale?: string;
   role?: UserRole;
+  /** The form showed the terms and privacy policy: the server records the acceptance. */
+  terms_accepted?: boolean;
+  terms_version?: string;
 }): Promise<AuthResponse> {
   const data = await apiFetch<AuthResponse>("/api/v1/auth/register", {
     method: "POST",
@@ -835,6 +849,32 @@ export async function login(input: {
 
 export async function fetchAuthProviders(): Promise<AuthProviders> {
   return apiFetch<AuthProviders>("/api/v1/auth/providers", { auth: false });
+}
+
+/** Emails a reset link when the address has an account; the answer is the same either way. */
+export async function forgotPassword(email: string): Promise<void> {
+  await apiFetch<{ status: string }>("/api/v1/auth/forgot-password", { method: "POST", body: { email }, auth: false });
+}
+
+/** New password from the emailed link; signs in (older sessions end). */
+export async function resetPassword(token: string, newPassword: string): Promise<AuthResponse> {
+  const data = await apiFetch<AuthResponse>("/api/v1/auth/reset-password", {
+    method: "POST",
+    body: { token, new_password: newPassword },
+    auth: false,
+  });
+  setToken(data.token);
+  return data;
+}
+
+/** Emails the signed-in user a link that confirms their address. */
+export async function sendEmailVerification(): Promise<{ status: "sent" | "already_verified"; email: string }> {
+  return apiFetch("/api/v1/auth/send-verification", { method: "POST", body: {} });
+}
+
+/** Confirms the address with the token from the emailed link (no sign-in needed). */
+export async function verifyEmail(token: string): Promise<{ status: "verified"; email: string }> {
+  return apiFetch("/api/v1/auth/verify-email", { method: "POST", body: { token }, auth: false });
 }
 
 /**
@@ -2078,6 +2118,11 @@ export type AdminPerson = {
   display_name: string;
   role: string;
   locale: string;
+  email_verified?: boolean;
+  /** Blocked by an admin: cannot sign in. */
+  blocked?: boolean;
+  blocked_at?: string;
+  deleted_at?: string;
   created_at: string;
   crm_object: string;
 };
@@ -2179,6 +2224,12 @@ export async function adminOverview(): Promise<AdminOverview> {
 export async function adminListPeople(): Promise<AdminPerson[]> {
   const data = await apiFetch<{ people: AdminPerson[] }>("/api/v1/admin/people");
   return data.people ?? [];
+}
+
+/** Platform role and block of a person (admin only; never oneself or the last admin). */
+export async function adminUpdatePerson(id: string, patch: { role?: string; blocked?: boolean; note?: string }): Promise<AdminPerson> {
+  const data = await apiFetch<{ person: AdminPerson }>(`/api/v1/admin/people/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
+  return data.person;
 }
 
 export async function adminListCompanies(): Promise<AdminCompany[]> {

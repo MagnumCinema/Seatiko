@@ -22,7 +22,7 @@ import { GoogleLogo, GoogleSignInButton } from "@/components/google-sign-in-butt
 import { apiErrorKey, googleErrorKey } from "@/lib/api-error-message";
 import { getSiteCopy } from "@/lib/site-copy";
 import { usePageTitle } from "@/lib/use-document-title";
-import { LEGAL_DOCS } from "@/lib/legal-content";
+import { LEGAL_DOCS, TERMS_VERSION } from "@/lib/legal-content";
 import {
   NAME_MAX,
   EMAIL_MAX,
@@ -287,11 +287,13 @@ export default function RegisterPage() {
         last_name: form.last_name.trim(),
         locale,
         role: "restaurant",
+        terms_accepted: true,
+        terms_version: TERMS_VERSION,
       });
       router.replace("/cabinet");
     } catch (err) {
       if (err instanceof ApiError && err.code === "email_taken") setError({ kind: "taken" });
-      else if (err instanceof ApiError && err.code === "rate_limited") setError({ kind: "text", text: copy.rateLimited });
+      else if (err instanceof ApiError && (err.code === "rate_limited" || err.code === "too_many_attempts")) setError({ kind: "text", text: copy.rateLimited });
       else setError({ kind: "text", text: err instanceof ApiError || err instanceof TypeError ? t(apiErrorKey(err)) : copy.failed });
       setBusy(false);
     }

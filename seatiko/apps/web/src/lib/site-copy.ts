@@ -466,7 +466,7 @@ const copy = {
         emptyHint: "После регистрации владельца заведение появится в списке.",
       },
       people: {
-        note: "Учётные записи платформы. Смена роли пока только на бэкенде.",
+        note: "Учётные записи платформы: роль и блокировка входа меняются здесь.",
         name: "Имя",
         email: "Email",
         role: "Роль",
@@ -3415,7 +3415,7 @@ const copy = {
         emptyHint: "After an owner registers, the venue appears here.",
       },
       people: {
-        note: "Platform accounts. Changing a role still needs the backend.",
+        note: "Platform accounts: change the role or block sign-in here.",
         name: "Name",
         email: "Email",
         role: "Role",
@@ -6359,7 +6359,7 @@ const copy = {
         emptyHint: "După înregistrarea proprietarului, localul apare aici.",
       },
       people: {
-        note: "Conturi pe platformă. Schimbarea rolului încă cere backend.",
+        note: "Conturi pe platformă: rolul și blocarea accesului se schimbă aici.",
         name: "Nume",
         email: "Email",
         role: "Rol",

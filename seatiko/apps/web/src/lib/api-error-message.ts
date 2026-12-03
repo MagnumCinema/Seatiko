@@ -36,7 +36,24 @@ const CODE_KEYS: Record<string, MessageKey> = {
   wrong_password: "error.wrong_password",
   password_required: "error.password_required",
   password_required_first: "error.password_required_first",
+  too_many_attempts: "error.too_many_attempts",
+  rate_limited: "error.too_many_attempts",
+  account_blocked: "error.account_blocked",
+  name_required: "error.name_required",
+  password_too_long: "error.password_too_long",
+  token_invalid: "error.token_invalid",
+  token_used: "error.token_used",
+  token_expired: "error.token_expired",
+  email_not_verified: "error.email_not_verified",
+  last_admin: "error.last_admin",
+  cannot_change_self: "error.cannot_change_self",
 };
+
+/** Parameters of the message: {minutes} to wait after 429 (Retry-After, at least 1). */
+export function apiErrorParams(error: unknown): Record<string, number> {
+  const seconds = error instanceof ApiError ? error.retryAfter ?? 60 : 60;
+  return { minutes: Math.max(1, Math.ceil(seconds / 60)) };
+}
 
 /** Message key for a failure of Google's window (lib/google-oauth), not of the API. */
 export function googleErrorKey(code: string): MessageKey {
