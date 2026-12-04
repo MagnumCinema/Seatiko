@@ -1752,8 +1752,63 @@ export type WorkShift = {
   status: "PENDING" | "CONFIRMED" | "DECLINED" | "SWAP_REQUESTED";
   note?: string;
   reason?: string;
+  /** Series that created this shift (BACKEND_TASKS №32); omitted for one-off shifts. */
+  pattern_id?: string;
   created_at: string;
   updated_at: string;
+};
+
+/** A shift series (BACKEND_TASKS №32): cycle 2/2, 5/2, … or chosen weekdays. */
+export type ShiftPattern = {
+  id: string;
+  venue_id: string;
+  kind: "cycle" | "weekdays";
+  on_days?: number;
+  off_days?: number;
+  weekdays?: number[];
+  start_date: string;
+  end_date: string;
+  start_time: string;
+  end_time: string;
+  staff: { staff_id: string; phase?: number }[];
+  note?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ShiftPatternSkipped = { staff_id: string; date: string; reason: string };
+
+export type CreateShiftPatternInput = {
+  kind: "cycle" | "weekdays";
+  on_days?: number;
+  off_days?: number;
+  weekdays?: number[];
+  start_date: string;
+  end_date: string;
+  start_time: string;
+  end_time: string;
+  staff: { staff_id: string; phase?: number }[];
+  note?: string;
+  allow_short_rest?: boolean;
+};
+
+export type UpdateShiftPatternInput = {
+  from_date?: string;
+  end_date?: string;
+  start_time?: string;
+  end_time?: string;
+  staff?: { staff_id: string; phase?: number }[];
+  note?: string;
+  allow_short_rest?: boolean;
+};
+
+export type ShiftPatternWriteResult = {
+  pattern: ShiftPattern;
+  shifts: WorkShift[];
+  created_count: number;
+  skipped: ShiftPatternSkipped[];
+  kept_count?: number;
+  deleted_count?: number;
 };
 
 /** Saves the plan; `layout` (bar, kitchen, entrance, rotation) is saved with it, omitted = kept. */
@@ -1999,6 +2054,19 @@ export async function declineVenueStaffJoin(venueId: string, staffId: string): P
   await apiFetch<{ ok: boolean }>(`/api/v1/restaurant/venues/${venueId}/staff/${staffId}/decline`, { method: "POST" });
 }
 
+/** Rotating shift QR for the cabinet screen (BACKEND_TASKS №15): refresh before `refresh_at`. */
+export type StaffQrInvite = {
+  venue_id: string;
+  token: string;
+  url: string;
+  refresh_at: string;
+  expires_at: string;
+};
+
+export async function fetchVenueStaffQrInvite(venueId: string): Promise<StaffQrInvite> {
+  return apiFetch<StaffQrInvite>(`/api/v1/restaurant/venues/${venueId}/staff/qr-invite`);
+}
+
 // —— The invited person's side (/staff/join, BACKEND_TASKS №15) ——
 
 /** What an invitation link is for; 404 invite_not_found, 409 invite_used / invite_declined / invite_expired. */
@@ -2132,6 +2200,47 @@ export async function swapVenueWorkShiftStaff(
     { method: "POST", body: { new_staff_id: newStaffId } },
   );
   return data.shift;
+}
+
+/** Shift series for the venue planner (BACKEND_TASKS №32). */
+export async function listVenueShiftPatterns(venueId: string): Promise<ShiftPattern[]> {
+  const data = await apiFetch<{ patterns: ShiftPattern[] }>(
+    `/api/v1/restaurant/venues/${venueId}/shift-patterns`,
+  );
+  return data.patterns ?? [];
+}
+
+export async function createVenueShiftPattern(
+  venueId: string,
+  input: CreateShiftPatternInput,
+): Promise<ShiftPatternWriteResult> {
+  return apiFetch<ShiftPatternWriteResult>(`/api/v1/restaurant/venues/${venueId}/shift-patterns`, {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function updateVenueShiftPattern(
+  venueId: string,
+  patternId: string,
+  input: UpdateShiftPatternInput,
+): Promise<ShiftPatternWriteResult> {
+  return apiFetch<ShiftPatternWriteResult>(
+    `/api/v1/restaurant/venues/${venueId}/shift-patterns/${patternId}`,
+    { method: "PATCH", body: input },
+  );
+}
+
+/** Deletes the series' shifts from `from` (default today); from its first day the series goes too. */
+export async function deleteVenueShiftPattern(
+  venueId: string,
+  patternId: string,
+  from?: string,
+): Promise<{ ok: boolean; deleted_count: number; pattern_deleted: boolean }> {
+  return apiFetch<{ ok: boolean; deleted_count: number; pattern_deleted: boolean }>(
+    `/api/v1/restaurant/venues/${venueId}/shift-patterns/${patternId}`,
+    { method: "DELETE", query: from ? { from } : undefined },
+  );
 }
 
 export async function listMyStaffShifts(): Promise<WorkShift[]> {

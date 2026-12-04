@@ -782,6 +782,8 @@ export type GenerateInput = {
   continueRhythm: boolean;
   /** Add shifts for free people on days a role is below its minimum. */
   fillToMinimum: boolean;
+  /** When set (e.g. editing a saved series), these phases win over team/rhythm inference. */
+  fixedPhases?: ReadonlyMap<string, number>;
   staffing: StaffingByRole;
   existing: readonly ShiftLike[];
   note?: string;
@@ -815,6 +817,11 @@ export function generatePattern(input: GenerateInput): GenerateResult {
     const teams = splitTeams([...byRole.values()]);
     const teamB = new Set(input.teamMode === "team_b" ? members.map((m) => m.id) : input.teamMode === "alternate" ? teams.b : []);
     for (const m of members) {
+      const fixed = input.fixedPhases?.get(m.id);
+      if (fixed !== undefined) {
+        phases.set(m.id, { phase: fixed, source: fixed >= pattern.on ? "team_b" : "team_a" });
+        continue;
+      }
       const rhythm = input.continueRhythm ? inferPhase(pattern, anchor, workDatesOf(input.existing, m.id), from) : null;
       if (rhythm !== null) phases.set(m.id, { phase: rhythm, source: "rhythm" });
       else phases.set(m.id, teamB.has(m.id) ? { phase: pattern.on, source: "team_b" } : { phase: 0, source: "team_a" });

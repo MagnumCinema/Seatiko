@@ -15,12 +15,14 @@ import { useLocale } from "@/components/locale-provider";
 import { CabinetRolesCard } from "@/components/cabinet-roles";
 import { CabinetReports } from "@/components/cabinet-reports";
 import { SelectMenu } from "@/components/ui/select-menu";
+import { QRCodeSVG } from "qrcode.react";
 import {
   ApiError,
   approveVenueStaffJoin,
   assignVenueStaffRole,
   declineVenueStaffJoin,
   deleteVenueWorkShift,
+  fetchVenueStaffQrInvite,
   inviteVenueStaff,
   listVenueRoles,
   listVenueStaff,
@@ -29,6 +31,7 @@ import {
   resendVenueStaffInvite,
   toggleVenueStaffShift,
   type StaffMember,
+  type StaffQrInvite,
   type VenueRole,
   type WorkShift,
 } from "@/lib/api";
@@ -257,6 +260,7 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
   const { locale } = useLocale();
   const t = getSiteCopy(locale).cabinet.team;
   const [formOpen, setFormOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [filters, setFilters] = useState<TeamFilters>(EMPTY_FILTERS);
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [removing, setRemoving] = useState<StaffMember | null>(null);
@@ -387,11 +391,19 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
             {counts.pending > 0 && <span>{fill(t.summaryPending, { count: counts.pending })}</span>}
           </p>
         </div>
-        {!formOpen && staff.length > 0 && (
-          <button type="button" className="btn btn--primary btn--md cs-btn" onClick={() => setFormOpen(true)}>
-            <PlusIcon />
-            {t.add}
-          </button>
+        {!formOpen && (
+          <div className="cs-head-actions">
+            <button type="button" className="btn btn--secondary btn--md cs-btn" onClick={() => setQrOpen(true)}>
+              <QrIcon />
+              {t.shiftQr}
+            </button>
+            {staff.length > 0 && (
+              <button type="button" className="btn btn--primary btn--md cs-btn" onClick={() => setFormOpen(true)}>
+                <PlusIcon />
+                {t.add}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -566,7 +578,7 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
       )}
 
       <RemoveDialog
-        key={removing?.id ?? "closed"}
+        key={removing ? `remove-${removing.id}` : "remove-closed"}
         member={removing}
         shiftsAhead={removing && shifts ? upcomingShiftsOf(shifts, removing.id, today, nowMin) : []}
         onCancel={() => setRemoving(null)}
@@ -583,6 +595,8 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
         }}
         onError={() => notify({ kind: "error", text: t.actionFailed })}
       />
+
+      <ShiftQrDialog key={qrOpen ? `qr-${venueId}` : "qr-closed"} venueId={venueId} open={qrOpen} onClose={() => setQrOpen(false)} />
     </section>
   );
 }
@@ -797,6 +811,135 @@ function InviteForm({
   );
 }
 
+/** Shift QR on the cabinet screen: rotates before `refresh_at` so the shown code stays valid. */
+function ShiftQrDialog({ venueId, open, onClose }: { venueId: string; open: boolean; onClose: () => void }) {
+  const { locale } = useLocale();
+  const t = getSiteCopy(locale).cabinet.team;
+  const ref = useRef<HTMLElement>(null);
+  const [invite, setInvite] = useState<StaffQrInvite | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const close = useCallback(() => onClose(), [onClose]);
+  useDialogFocus(open, ref, close);
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    let timer = 0;
+
+    const load = async () => {
+      try {
+        const next = await fetchVenueStaffQrInvite(venueId);
+        if (cancelled) return;
+        setInvite(next);
+        setFailed(false);
+        // Refresh a few seconds before the window rolls so the screen never shows a stale code.
+        const wait = Math.max(1_000, Date.parse(next.refresh_at) - Date.now() - 5_000);
+        timer = window.setTimeout(() => {
+          void load();
+        }, wait);
+      } catch {
+        if (cancelled) return;
+        setFailed(true);
+        timer = window.setTimeout(() => {
+          void load();
+        }, 15_000);
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, venueId, reloadKey]);
+
+  const refreshLabel = useMemo(() => {
+    if (!invite) return "";
+    const at = Date.parse(invite.refresh_at);
+    if (!Number.isFinite(at)) return "";
+    const time = new Intl.DateTimeFormat(intlLocale(locale), {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+      timeZone: VENUE_TIME_ZONE,
+    }).format(new Date(at));
+    return fill(t.shiftQrExpires, { time });
+  }, [invite, locale, t.shiftQrExpires]);
+
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div className="booking-popup-root cabinet-delete-modal-root" role="presentation">
+      <button type="button" className="booking-popup-backdrop" aria-label={t.close} onClick={close} />
+      <section
+        ref={ref}
+        className="booking-popup cabinet-delete-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cs-shift-qr-title"
+        aria-describedby="cs-shift-qr-hint"
+      >
+        <div className="booking-popup-card cabinet-delete-card cs-shift-qr-card">
+          <button type="button" className="btn btn--ghost btn--sm btn--icon booking-popup-x" onClick={close} aria-label={t.close}>
+            ×
+          </button>
+          <h3 id="cs-shift-qr-title">{t.shiftQrTitle}</h3>
+          <p id="cs-shift-qr-hint" className="cabinet-delete-text">
+            {t.shiftQrHint}
+          </p>
+          <div className="cs-shift-qr-body" aria-live="polite">
+            {invite && !failed ? (
+              <>
+                <div className="cs-shift-qr-frame">
+                  <QRCodeSVG value={invite.url} size={220} level="M" includeMargin />
+                </div>
+                {refreshLabel && <p className="cs-shift-qr-expires">{refreshLabel}</p>}
+              </>
+            ) : failed ? (
+              <div className="cs-shift-qr-status" role="alert">
+                <p>{t.shiftQrFailed}</p>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--md cs-btn"
+                  onClick={() => {
+                    setFailed(false);
+                    setInvite(null);
+                    setReloadKey((n) => n + 1);
+                  }}
+                >
+                  {t.shiftQrRetry}
+                </button>
+              </div>
+            ) : (
+              <div className="cs-shift-qr-status" role="status">
+                <span className="owner-inline-spinner" aria-hidden="true" />
+                <p>{t.shiftQrLoading}</p>
+              </div>
+            )}
+          </div>
+          <div className="cabinet-delete-actions">
+            <button type="button" className="btn btn--ghost btn--md" data-autofocus onClick={close}>
+              {t.close}
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
 function RemoveDialog({
   member,
   shiftsAhead,
@@ -894,6 +1037,15 @@ function PlusIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
       <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function QrIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z" />
+      <path d="M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z" />
     </svg>
   );
 }

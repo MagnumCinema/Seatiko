@@ -865,3 +865,154 @@ html[data-theme="light"] .cabinet-role-min {
 .staff-shifts-section .cabinet-shift-status-badge {
   white-space: nowrap;
 }
+
+/* ---------- custom date menu (no native type=date) ---------- */
+.date-menu {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.date-menu-req {
+  color: var(--site-accent, #e9b96e);
+}
+.date-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--site-border);
+  border-radius: 10px;
+  background: var(--site-surface);
+  color: var(--site-fg);
+  font: inherit;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.date-menu-trigger.is-empty {
+  color: var(--site-muted);
+}
+.date-menu-trigger.is-open,
+.date-menu-trigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--site-accent, #e9b96e) 55%, var(--site-border));
+}
+.date-menu-trigger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.date-menu-popover {
+  position: fixed;
+  z-index: 80;
+  padding: 10px;
+  border: 1px solid var(--site-border);
+  border-radius: 14px;
+  background: var(--site-surface);
+  box-shadow: 0 18px 40px color-mix(in srgb, #000 35%, transparent);
+}
+html[data-theme="light"] .date-menu-popover {
+  background: #fff;
+  box-shadow: 0 16px 36px color-mix(in srgb, #1a1a1a 14%, transparent);
+}
+.date-menu-cal.day-picker-cal {
+  gap: 8px;
+}
+.date-menu-cal .day-picker-cal-head {
+  margin-bottom: 4px;
+}
+.date-menu-cal .day-picker-cal-head strong {
+  font-size: 0.9rem;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+.date-menu-clear {
+  margin-top: 6px;
+  width: 100%;
+}
+
+/* ---------- stable series list under the calendar toolbar ---------- */
+.shift-series-list {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 2px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--site-border) 85%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--site-surface) 72%, transparent);
+}
+.shift-series-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+}
+.shift-series-list-head strong {
+  font-size: 0.86rem;
+  white-space: nowrap;
+}
+.shift-series-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.shift-series-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--site-border) 70%, transparent);
+  background: color-mix(in srgb, var(--site-bg, var(--site-surface)) 40%, transparent);
+}
+.shift-series-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  font-size: 0.78rem;
+}
+.shift-series-kind {
+  font-weight: 750;
+  white-space: nowrap;
+}
+.shift-series-hours,
+.shift-series-range,
+.shift-series-people {
+  color: var(--site-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.shift-series-note {
+  color: var(--site-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shift-series-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.shift-series-actions .btn {
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .shift-series-item {
+    align-items: flex-start;
+  }
+  .shift-series-actions {
+    width: 100%;
+  }
+  .shift-series-actions .btn {
+    flex: 1 1 auto;
+  }
+}
