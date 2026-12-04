@@ -79,6 +79,8 @@ export type Venue = {
   no_show_limit?: number;
   /** off | confirm | block — what happens at the no-show limit. */
   no_show_limit_action?: "off" | "confirm" | "block";
+  /** MDL a guest pays online to hold a booking; 0 = none (BACKEND_TASKS №41). Needs online payments. */
+  deposit_amount?: number;
   hours_text?: string;
   /** Online booking on (BACKEND_TASKS №60); until the API sends it, the page derives it from the tables. */
   bookable?: boolean;
@@ -2131,6 +2133,8 @@ export type BookingRulesPatch = Partial<{
   no_show_limit: number | null;
   /** null resets to confirm. */
   no_show_limit_action: "off" | "confirm" | "block" | null;
+  /** MDL booking deposit; 409 provider_unavailable until online payments are connected. */
+  deposit_amount: number;
 }>;
 
 export async function updateBookingRules(venueId: string, rules: BookingRulesPatch): Promise<Venue> {
@@ -2892,6 +2896,81 @@ export type AdminPersonCard = {
 
 export async function adminGetPerson(id: string): Promise<AdminPersonCard> {
   return apiFetch<AdminPersonCard>(`/api/v1/admin/people/${encodeURIComponent(id)}`);
+}
+
+/** How guests can pay now (BACKEND_TASKS №6): `venue` only until an online provider is connected. */
+export type PaymentMethods = {
+  provider: string;
+  methods: Array<"venue" | "online">;
+  online_payments: boolean;
+  refunds: boolean;
+  partial_refunds: boolean;
+  deposits: boolean;
+};
+
+/** Payment at the venue only: what the site assumes until the API says otherwise. */
+export const VENUE_ONLY_PAYMENTS: PaymentMethods = {
+  provider: "venue",
+  methods: ["venue"],
+  online_payments: false,
+  refunds: false,
+  partial_refunds: false,
+  deposits: false,
+};
+
+export async function fetchPaymentMethods(): Promise<PaymentMethods> {
+  return apiFetch<PaymentMethods>("/api/v1/payments/methods");
+}
+
+export type PaymentRefund = {
+  id: string;
+  payment_id: string;
+  amount: number;
+  status: "PENDING" | "SUCCEEDED" | "FAILED";
+  reason: string;
+  failure_reason?: string;
+  created_at: string;
+};
+
+/** The order's payment for the admin card (BACKEND_TASKS №81). */
+export type OrderPayment = {
+  id: string | null;
+  status: string;
+  method: string | null;
+  provider: string | null;
+  paid_at: string | null;
+  check_number: string | null;
+  amount: number;
+  currency: string;
+  refunded_amount: number;
+  refundable_amount: number;
+  refundable: boolean;
+  partial_refunds: boolean;
+  /** provider_unavailable: the money was taken at the venue, it cannot be returned online. */
+  refund_unavailable_reason: "provider_unavailable" | "not_refundable" | null;
+  refunds: PaymentRefund[];
+};
+
+export type AdminOrderDetail = Omit<Order, "items"> & {
+  items: Array<OrderItem & { line_total: number }>;
+  items_count: number;
+  guest: { id: string; name: string; email: string; phone?: string } | null;
+  payment: OrderPayment;
+  session: { id: string; status: string; table_id: string; table_number: number; started_at: string; closed_at?: string } | null;
+  reservation: { id: string; status: string; reserved_for: string; guests: number; table_number: number } | null;
+};
+
+export async function adminGetOrder(id: string): Promise<AdminOrderDetail> {
+  const data = await apiFetch<{ order: AdminOrderDetail }>(`/api/v1/admin/orders/${encodeURIComponent(id)}`);
+  return data.order;
+}
+
+/** Full refund without `amount`; the key makes a retry return the same refund. */
+export async function adminRefundOrder(
+  id: string,
+  input: { amount?: number; reason: string; idempotency_key: string },
+): Promise<{ refund: PaymentRefund; payment: OrderPayment }> {
+  return apiFetch(`/api/v1/admin/orders/${encodeURIComponent(id)}/refund`, { method: "POST", body: input });
 }
 
 export async function adminListCompanies(): Promise<AdminCompany[]> {

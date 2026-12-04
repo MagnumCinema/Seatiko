@@ -32,6 +32,7 @@ import {
   tstzrange,
 } from './domain/rules.js';
 import { PlatformAuditService } from '../platform-audit/platform-audit.js';
+import { PaymentsService } from '../payments/payments.service.js';
 import { presentReservation } from './reservations.presenter.js';
 import { type ReservationRow, ReservationsRepository, type TableRow, type Tx } from './reservations.repository.js';
 
@@ -63,6 +64,7 @@ export class ReservationsService {
     private readonly clock: Clock,
     private readonly audit: PlatformAuditService,
     private readonly reviews: ReviewsService,
+    private readonly payments: PaymentsService,
   ) {}
 
   /** A journal entry about a booking (BACKEND_TASKS №33), in the caller's transaction. */
@@ -194,7 +196,11 @@ export class ReservationsService {
       throw error;
     }
     publish();
-    return this.present(id);
+    // The deposit hook (BACKEND_TASKS №41): only with an online payment provider and a venue that asks one;
+    // with payment at the venue it is always null and the booking is as before.
+    const deposit = await this.payments.requestDeposit({ id, venueId: venue.id, userId }, venue.depositAmount);
+    const reservation = await this.present(id);
+    return deposit ? { ...reservation, deposit } : reservation;
   }
 
   /** Tells the venue's owners and staff that a booking waits for their confirmation. */

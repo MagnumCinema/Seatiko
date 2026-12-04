@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { useTheme } from "@/components/theme-provider";
@@ -8,7 +8,7 @@ import { Button, ButtonLink } from "@/components/ui/button";
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
 import { useToast } from "@/components/ui/toast-provider";
 import { CatalogCard, CatalogCardSkeleton } from "@/components/catalog/catalog-card";
-import { ApiError, deleteAccount, updateMe, type User, type Venue } from "@/lib/api";
+import { ApiError, deleteAccount, fetchPaymentMethods, updateMe, VENUE_ONLY_PAYMENTS, type PaymentMethods, type User, type Venue } from "@/lib/api";
 import { DIET_TAG_KEYS, dietKeyOf, dietStoredValue, getAccountCopy } from "@/lib/account-copy";
 import { venueBookingHref } from "@/lib/booking-link";
 import type { FavoriteTarget, FavoriteToastCopy } from "@/lib/use-venue-favorites";
@@ -202,6 +202,20 @@ export function AccountSettings({
   const { theme, toggleTheme } = useTheme();
   const copy = getAccountCopy(locale);
   const [deleting, setDeleting] = useState(false);
+  // Payment at the venue until the API says an online provider is connected (BACKEND_TASKS №6); no cards are shown.
+  const [payments, setPayments] = useState<PaymentMethods>(VENUE_ONLY_PAYMENTS);
+  useEffect(() => {
+    let alive = true;
+    fetchPaymentMethods()
+      .then((m) => alive && setPayments(m))
+      .catch(() => {
+        /* keep "pay at the venue" */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const online = payments.online_payments;
 
   async function changeLocale(next: Locale) {
     setLocale(next);
@@ -286,6 +300,13 @@ export function AccountSettings({
             </div>
           </div>
         ) : null}
+        <div className="guest-settings-row">
+          <div className="guest-setting-meta">
+            <strong>{copy.payment}</strong>
+            <span>{online ? copy.paymentHintOnline : copy.paymentHintVenue}</span>
+          </div>
+          <span className="guest-age-status-badge guest-payment-badge">{online ? copy.paymentOnline : copy.paymentAtVenue}</span>
+        </div>
         <div className="guest-settings-row">
           <div className="guest-setting-meta">
             <strong>{copy.logout}</strong>

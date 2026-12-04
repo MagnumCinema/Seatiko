@@ -520,3 +520,8 @@
     gap: 8px;
   }
 }
+/* "Pay at the venue" stays on one line (BACKEND_TASKS №6). */
+.guest-payment-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}

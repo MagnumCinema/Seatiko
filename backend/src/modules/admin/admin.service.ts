@@ -8,6 +8,7 @@ import { roleTitle } from '../crm/domain/workplace.js';
 import { CrmService, CrmSyncError, type SyncObject } from '../crm/crm.service.js';
 import { OwnerNotifier } from '../notifications/owner-notifier.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
+import { PaymentsService, type RefundRequest } from '../payments/payments.service.js';
 import { PlatformAuditService } from '../platform-audit/platform-audit.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
@@ -74,6 +75,7 @@ export class AdminService {
     private readonly crm: CrmService,
     private readonly clock: Clock,
     private readonly journalPlatform: PlatformAuditService,
+    private readonly payments: PaymentsService,
   ) {}
 
   /** The snapshot, and with a period its figures next to the period before (BACKEND_TASKS №85). */
@@ -310,26 +312,20 @@ export class AdminService {
 
   /**
    * One order for the payments tab (BACKEND_TASKS №81): its lines with sums, payment state, the guest,
-   * the table session and the booking it belongs to. Refunds wait for a payment provider.
+   * the table session and the booking it belongs to. The payment comes from the payments table; it is
+   * refundable only when its provider can return money (not for payment at the venue).
    */
   async order(id: string) {
     const o = await this.orderRecords.byId(id);
     if (!o) throw notFound('order_not_found');
-    const [[guest], links] = await Promise.all([this.reports.guests([o.userId]), this.reports.orderLinks(o)]);
+    const [[guest], links, payment] = await Promise.all([this.reports.guests([o.userId]), this.reports.orderLinks(o), this.payments.orderPayment(o)]);
     const base = presentOrder(o, this.clock.now());
     return {
       ...base,
       items: base.items.map((it) => ({ ...it, line_total: it.price * it.qty })),
       items_count: o.items.reduce((n, it) => n + it.qty, 0),
       guest: guest ? { id: guest.id, name: nameOf(guest), email: guest.email, ...(guest.phone ? { phone: guest.phone } : {}) } : null,
-      payment: {
-        status: o.status === 'PAID' ? 'PAID' : o.status === 'CANCELLED' ? 'CANCELLED' : 'UNPAID',
-        method: o.paymentMethod || null,
-        paid_at: o.paidAt ? formatDbTime(o.paidAt) : null,
-        check_number: o.checkNumber || null,
-        amount: o.total,
-        refundable: false,
-      },
+      payment,
       session: links.session
         ? {
             id: links.session.s.id,
@@ -350,6 +346,11 @@ export class AdminService {
           }
         : null,
     };
+  }
+
+  /** Full or partial refund through the payment's provider (BACKEND_TASKS №81); journaled as payment.refunded. */
+  refundOrder(actorId: string, id: string, req: RefundRequest) {
+    return this.payments.refundOrder(actorId, id, req);
   }
 
   /** The platform journal with a keyset cursor (BACKEND_TASKS №79). */

@@ -109,6 +109,7 @@ export type ApplicationBookingRules = Partial<{
   noShowLimit: number | null;
   /** null = default confirm; off | confirm | block. */
   noShowLimitAction: string | null;
+  depositAmount: number;
   visitDurationMin: number;
   maxVisitDurationMin: number;
   allowPreorder: boolean;

@@ -282,6 +282,28 @@ describe('support cancels a booking, the order card (№81, №83)', () => {
     expect(card.body.order.items[0].line_total).toBe(card.body.order.items[0].price * 2);
     expect((await adm('/orders/nope')).body.error).toBe('order_not_found');
     expect((await adm('/orders', { query: { q: order.id } })).body.orders.map((o: any) => o.id)).toEqual([order.id]);
+    // Unpaid: nothing to return; with payment at the venue a refund is never possible online (№6, №81).
+    expect((await adm(`/orders/${order.id}/refund`, { body: { reason: 'x', idempotency_key: 'short' } }, 'POST')).body.error).toBe('invalid_idempotency_key');
+    expect((await adm(`/orders/${order.id}/refund`, { body: { reason: 'x', idempotency_key: `refund-${order.id}` } }, 'POST')).body.error).toBe('not_refundable');
+  });
+
+  it('a paid order carries its venue payment; a refund is 409 provider_unavailable', async () => {
+    const guest = await newGuest('order-refund');
+    const table = (await api('GET', `/api/v1/restaurant/venues/${venue.venueId}/qr`, { token: venue.ownerToken })).body.tables.find((t: any) => t.status === 'FREE');
+    const session = (await api('POST', '/api/v1/sessions/qr', { token: guest.token, body: { venue_id: venue.venueId, table_id: table.id, token: table.qr_token } })).body.session;
+    const dish = await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/menu`, {
+      token: venue.ownerToken,
+      body: { category: { ru: 'Супы', en: 'Soups', ro: 'Supe' }, name: { ru: 'Зама', en: 'Zeama', ro: 'Zeamă' }, description: { ru: '', en: '', ro: '' }, price: 60 },
+    });
+    const order = (await api('POST', `/api/v1/sessions/${session.id}/orders`, { token: guest.token, body: { items: [{ menu_item_id: dish.body.item.id, qty: 1 }] } })).body.order;
+    const paid = await api('PATCH', `/api/v1/staff/orders/${order.id}`, { token: venue.ownerToken, body: { status: 'PAID', venue_id: venue.venueId } });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(200);
+    const card = (await adm(`/orders/${order.id}`)).body.order;
+    expect(card.payment).toMatchObject({ status: 'PAID', provider: 'venue', method: 'venue', amount: order.total, currency: 'MDL', refundable: false, refund_unavailable_reason: 'provider_unavailable', refunds: [] });
+    const refund = await adm(`/orders/${order.id}/refund`, { body: { reason: 'Гость пожаловался', idempotency_key: `refund-${order.id}` } }, 'POST');
+    expect(refund.status).toBe(409);
+    expect(refund.body.error).toBe('provider_unavailable');
+    await api('POST', `/api/v1/sessions/${session.id}/close`, { token: guest.token });
   });
 });
 

@@ -916,5 +916,6 @@ curl -I http://crm.localhost/
 - [Продуктовая логика](./APP_LOGIC.md)
 - [Пошаговая инструкция Seatiko со скриншотами](../seatiko/README.md)
 - [Правила двусторонней CRM-интеграции](./TWENTY_CRM_INTEGRATION.md)
+- [Платежи: порт провайдера, переменные, подключение банка](./PAYMENTS.md)
 - [Android](../seatiko/apps/mobile/README.md)
 - [Web](../seatiko/apps/web/README.md)

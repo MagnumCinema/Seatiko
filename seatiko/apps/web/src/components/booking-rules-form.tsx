@@ -3,6 +3,7 @@
 import "@/app/cabinet/rules.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocale, type Locale } from "@/components/locale-provider";
+import { BookingDepositRule } from "@/components/booking-deposit-rule";
 import { BookingRulesNote } from "@/components/booking-rules-note";
 import { CabinetConfirmDialog } from "@/components/cabinet-confirm-dialog";
 import { VenueBookingRules } from "@/components/venue-booking-rules";
@@ -157,6 +158,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
   const [noShowLimit, setNoShowLimit] = useState(DEFAULT_NO_SHOW_LIMIT);
   const [noShowAction, setNoShowAction] = useState<NoShowLimitAction>(DEFAULT_NO_SHOW_LIMIT_ACTION);
   const [venueHours, setVenueHours] = useState("");
+  const [deposit, setDeposit] = useState(0);
   const [touched, setTouched] = useState<Partial<Record<BookingRuleKey, boolean>>>({});
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -179,6 +181,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
     setNoShowLimit(limit);
     setNoShowAction(action);
     setVenueHours(venue?.hours_text ?? "");
+    setDeposit(venue?.deposit_amount ?? 0);
     setTouched({});
     setSubmitted(false);
   }, []);
@@ -730,6 +733,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
                   </section>
                 );
               })}
+              <BookingDepositRule venueId={venueId} amount={deposit} onSaved={setDeposit} />
             </div>
 
             <aside className="owner-card rt-preview" aria-labelledby="rules-preview-title">
