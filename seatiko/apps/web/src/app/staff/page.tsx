@@ -382,7 +382,9 @@ function StaffDashboard({
   }, [venueId]);
 
   useEffect(() => {
-    void reloadClock();
+    queueMicrotask(() => {
+      void reloadClock();
+    });
   }, [reloadClock]);
 
   async function punch(kind: "in" | "out") {
