@@ -6,11 +6,13 @@ import { type AuthUser, CurrentUser, Roles } from '../../core/auth/auth.decorato
 import { badRequest } from '../../core/errors/domain-error.js';
 import { Clock, venueLocalTime } from '../../core/time/time.js';
 import { SYNC_OBJECTS, type SyncObject } from '../crm/crm.service.js';
+import { LaunchService } from '../launch/launch.service.js';
 import { AdminService, decodeAuditCursor } from './admin.service.js';
 import { pageInfo, parseEnumFilter, parseListQuery, queryValue, type RawQuery } from './domain/list-query.js';
 import { parseOverviewPeriod } from './domain/overview-period.js';
 
 const ROLES = ['guest', 'restaurant', 'staff', 'admin'] as const;
+const cityAvailableBody = z.object({ available: z.boolean() });
 const APPLICATION_STATUSES = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'PUBLISHED'] as const;
 const RESERVATION_STATUSES = ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'] as const;
 const ORDER_STATUSES = ['DRAFT', 'SUBMITTED', 'PREPARING', 'READY', 'SERVED', 'PAID', 'CANCELLED'] as const;
@@ -53,6 +55,7 @@ const optional = (raw: RawQuery, key: string) => queryValue(raw, key)?.trim() ||
 export class AdminController {
   constructor(
     private readonly admin: AdminService,
+    private readonly launch: LaunchService,
     private readonly config: ConfigService<Env, true>,
     private readonly clock: Clock,
   ) {}
@@ -61,6 +64,15 @@ export class AdminController {
   @Get('overview')
   overview(@Query() raw: RawQuery) {
     return this.admin.overview(parseOverviewPeriod(raw, this.clock.now()));
+  }
+
+  /**
+   * Flip a city's `available` flag (BACKEND_TASKS №72). Turning it on emails every pending
+   * launch subscriber once (`city_launch`) and sets `notified_at`.
+   */
+  @Patch('cities/:id')
+  setCityAvailable(@Param('id') id: string, @Body({ schema: cityAvailableBody }) body: z.infer<typeof cityAvailableBody>) {
+    return this.launch.setAvailable(id, body.available);
   }
 
   /** ?q=&role=guest,staff */

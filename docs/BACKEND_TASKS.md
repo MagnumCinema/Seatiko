@@ -999,14 +999,17 @@
 
 ### 72. Подписка «Сообщить о запуске» для городов «Скоро» — **Сделано**
 
-**Сделано (2026-12-03):** `POST /cities/:id/launch-subscriptions` + `POST /launch-subscriptions/:token/unsubscribe`; таблица подписок; письма через платформенный `Mailer` (`outbound_messages`, `MAIL_TRANSPORT=outbox|smtp`). Письмо при смене `available: true` ещё не шлётся автоматически (нужен триггер при публикации города). Карточка «Скоро» с кнопкой «Уведомить о запуске».
+**Сделано (2026-12-03):** `POST /cities/:id/launch-subscriptions` + `POST /launch-subscriptions/:token/unsubscribe`; таблица подписок; письма через платформенный `Mailer` (`outbound_messages`, `MAIL_TRANSPORT=outbox|smtp`). Карточка «Скоро» с кнопкой «Уведомить о запуске».
+
+**Сделано (2026-12-04):** при `PATCH /api/v1/admin/cities/:id` `{ available: true }` каждому подписчику города с пустым `notified_at` уходит одно письмо `kind: city_launch` (RU/EN/RO по `users.locale` связанного аккаунта, иначе RU; ссылка отписки), затем ставится `notified_at`. Повторный вызов шлёт только оставшимся без `notified_at`.
 
 **Контекст.** Для городов с `available: false` карта показывает по центру карточку «Скоро · {город}» с кнопками «Показать Бельцы» и «Google Maps». В макете была главная кнопка «Уведомить о запуске», но API для подписки нет, поэтому кнопку не делали.
 
 **Нужно на бэке:**
 
-- [x] `POST /api/v1/cities/{id}/launch-subscriptions` `{ email | user }` без авторизации (с капчей / лимитом), письмо при `available: true`.
+- [x] `POST /api/v1/cities/{id}/launch-subscriptions` `{ email | user }` без авторизации (с капчей / лимитом), письмо-подтверждение подписки.
 - [x] Отписка по ссылке из письма.
+- [x] Письмо `city_launch` при смене `available: true` (`PATCH /api/v1/admin/cities/:id`) и `notified_at`.
 
 **На фронте:** добавить в карточку «Скоро» основную кнопку «Уведомить о запуске» (поле email в той же карточке, для вошедшего гостя — без поля).
 
