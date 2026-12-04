@@ -944,5 +944,12 @@
   "staff_join.qr_invalid": "The code wasn't recognised. Scan the QR on the venue's screen again.",
   "staff_join.qr_expired": "The code is out of date: it changes every 10 minutes. Scan it again.",
   "staff_join.qr_member": "You're already on this venue's team.",
-  "staff_join.qr_inactive": "The owner has turned off your access to this venue. Please contact them."
+  "staff_join.qr_inactive": "The owner has turned off your access to this venue. Please contact them.",
+  "error.frequent_no_shows": "This venue is not taking your bookings for now because of frequent no-shows. Contact the venue or choose another.",
+  "res.noshow_confirm_notice": "Because of {n} no-shows in 180 days, this booking will wait for the venue to confirm it.",
+  "res.noshow_block_notice": "Because of {n} no-shows in 180 days, this venue is not taking your bookings. Choose another venue or contact them.",
+  "account.reliability_title": "Booking reliability",
+  "account.reliability_ok": "No no-shows in the last 180 days.",
+  "account.reliability_warn": "No-shows in 180 days: {n}. Some venues may ask to confirm or refuse a booking.",
+  "account.reliability_late": "Late cancellations: {n}."
 }

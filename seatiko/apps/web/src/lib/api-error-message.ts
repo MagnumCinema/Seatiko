@@ -13,6 +13,7 @@ const CODE_KEYS: Record<string, MessageKey> = {
   venue_not_bookable: "error.venue_not_bookable",
   party_too_large: "error.party_too_large",
   party_too_small: "error.party_too_small",
+  frequent_no_shows: "error.frequent_no_shows",
   not_enough_seats: "error.not_enough_seats",
   table_reserved: "error.table_reserved",
   slot_taken: "error.slot_taken",

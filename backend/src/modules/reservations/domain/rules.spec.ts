@@ -1,4 +1,5 @@
-import { bookingDuration, bookingSource, bookingWindow, cleanNotes, maxLateArrivalMinutes, mergePreorderLines, needsConfirmation, noShowAt, preorderKitchenAt } from './rules.js';
+import { bookingDuration, bookingSource, bookingWindow, cleanNotes, maxLateArrivalMinutes, mergePreorderLines, needsConfirmation, noShowAt, pendingReasonFor, preorderKitchenAt, staffTookBooking } from './rules.js';
+import { frequentNoShowEffect, noShowLimit, noShowLimitAction } from '../../catalog/domain/booking-rules.js';
 
 const venue = { visitDurationMin: 0, maxVisitDurationMin: 0, bookingIntervalMin: 0, holdMinutes: 15, maxLateArrivalMin: null, preorderLeadMin: null };
 
@@ -84,5 +85,36 @@ describe('manual confirmation', () => {
     expect(needsConfirmation({ confirmMinGuests: 8 }, 7)).toBe(false);
     expect(needsConfirmation({ confirmMinGuests: 8 }, 8)).toBe(true);
     expect(needsConfirmation({ confirmMinGuests: 1 }, 2)).toBe(true);
+  });
+});
+
+describe('frequent no-show policy (№41)', () => {
+  it('defaults: after 3 no-shows bookings need confirmation; off disables; below 1 uses the default', () => {
+    expect(noShowLimit({})).toBe(3);
+    expect(noShowLimit({ noShowLimit: null })).toBe(3);
+    expect(noShowLimit({ noShowLimit: 0 })).toBe(3);
+    expect(noShowLimit({ noShowLimit: 1 })).toBe(1);
+    expect(noShowLimitAction({})).toBe('confirm');
+    expect(noShowLimitAction({ noShowLimitAction: null })).toBe('confirm');
+    expect(frequentNoShowEffect({}, 2)).toBe('none');
+    expect(frequentNoShowEffect({}, 3)).toBe('confirm');
+    expect(frequentNoShowEffect({ noShowLimit: 1, noShowLimitAction: 'block' }, 1)).toBe('block');
+    expect(frequentNoShowEffect({ noShowLimit: 1, noShowLimitAction: 'confirm' }, 1)).toBe('confirm');
+    expect(frequentNoShowEffect({ noShowLimitAction: 'off' }, 10)).toBe('none');
+    expect(frequentNoShowEffect({ noShowLimit: 2, noShowLimitAction: 'block' }, 2)).toBe('block');
+  });
+
+  it('pending reason prefers frequent no-shows over a large party', () => {
+    expect(pendingReasonFor({ largeParty: true, frequentNoShows: true })).toBe('frequent_no_shows');
+    expect(pendingReasonFor({ largeParty: true, frequentNoShows: false })).toBe('large_party');
+    expect(pendingReasonFor({ largeParty: false, frequentNoShows: false })).toBe('');
+  });
+
+  it('staff PHONE / WALK_IN bookings skip the no-show policy gate', () => {
+    expect(staffTookBooking('PHONE', true)).toBe(true);
+    expect(staffTookBooking('WALK_IN', true)).toBe(true);
+    expect(staffTookBooking('WEB', true)).toBe(false);
+    expect(staffTookBooking('PHONE', false)).toBe(false);
+    expect(staffTookBooking(undefined, true)).toBe(false);
   });
 });

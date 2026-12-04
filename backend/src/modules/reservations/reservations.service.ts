@@ -7,7 +7,8 @@ import type { Capability } from '../venue-access/venue-access.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import type { VenueRecord } from '../catalog/catalog.repository.js';
 import { tableBusyAt } from '../catalog/domain/availability.js';
-import { bookingDisabledReason, freeCancelBefore, partyLimits, turnoverBuffer, visitMinutes } from '../catalog/domain/booking-rules.js';
+import { AccountsService } from '../accounts/accounts.service.js';
+import { bookingDisabledReason, freeCancelBefore, frequentNoShowEffect, noShowLimit, partyLimits, turnoverBuffer, visitMinutes } from '../catalog/domain/booking-rules.js';
 import { bookingTimeProblem } from '../catalog/domain/booking-time.js';
 import { TableStateRepository } from '../table-state/table-state.repository.js';
 import { bookingLabel, changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
@@ -26,6 +27,8 @@ import {
   maxLateArrivalMinutes,
   needsConfirmation,
   noShowAt,
+  pendingReasonFor,
+  staffTookBooking,
   tstzrange,
 } from './domain/rules.js';
 import { PlatformAuditService } from '../platform-audit/platform-audit.js';
@@ -52,6 +55,7 @@ export class ReservationsService {
     private readonly repo: ReservationsRepository,
     private readonly orders: OrdersRepository,
     private readonly catalog: CatalogService,
+    private readonly accounts: AccountsService,
     private readonly notifications: NotificationsService,
     private readonly access: VenueAccessService,
     private readonly tableState: TableStateRepository,
@@ -81,11 +85,12 @@ export class ReservationsService {
     if (reason) throw badRequest('invalid_time', { reason });
   }
 
-  /** Phone and walk-in bookings may start off the step, but only when staff of the venue take them. */
-  private async offGridAllowed(userId: string, venueId: string, source?: string): Promise<boolean> {
-    const s = bookingSource(source);
-    if (s !== 'PHONE' && s !== 'WALK_IN') return false;
-    return Boolean(await this.access.staffActor(userId, venueId));
+  /**
+   * Phone and walk-in bookings taken by venue staff: off-grid start times are allowed, and the
+   * no-show policy does not run on the staff account (BACKEND_TASKS №41).
+   */
+  private async staffVenueBooking(userId: string, venueId: string, source?: string): Promise<boolean> {
+    return staffTookBooking(source, Boolean(await this.access.staffActor(userId, venueId)));
   }
 
   private durationOf(r: ReservationRow, venue: VenueRecord | undefined): number {
@@ -131,11 +136,24 @@ export class ReservationsService {
     this.checkParty(venue, input.guests);
     const duration = bookingDuration(venue, input.durationMin);
     if (duration === undefined) throw badRequest('invalid_duration');
-    this.checkTime(venue, input.reservedFor, duration, !(await this.offGridAllowed(userId, venue.id, input.source)));
+    const byStaff = await this.staffVenueBooking(userId, venue.id, input.source);
+    this.checkTime(venue, input.reservedFor, duration, !byStaff);
     const now = this.clock.now();
     const id = randomUUID();
-    // Large parties (venue setting) wait for the venue to confirm.
-    const pending = needsConfirmation(venue, input.guests);
+    // Staff PHONE / WALK_IN bookings skip the guest no-show policy (it would hit the staff account).
+    let noShows = 0;
+    let noShowEffect: 'none' | 'confirm' | 'block' = 'none';
+    if (!byStaff) {
+      noShows = (await this.accounts.reliabilityCounts(userId)).noShows;
+      noShowEffect = frequentNoShowEffect(venue, noShows);
+      if (noShowEffect === 'block') {
+        throw conflict('frequent_no_shows', { no_shows: noShows, limit: noShowLimit(venue) });
+      }
+    }
+    // Large parties and frequent no-shows (venue settings) wait for the venue to confirm.
+    const largeParty = needsConfirmation(venue, input.guests);
+    const pending = largeParty || noShowEffect === 'confirm';
+    const pendingReason = pendingReasonFor({ largeParty, frequentNoShows: noShowEffect === 'confirm' });
     let publish: () => void = () => {};
     try {
       await this.repo.transaction(async (tx) => {
@@ -158,6 +176,7 @@ export class ReservationsService {
             reservedFor: at,
             durationMin: duration,
             status: pending ? 'PENDING' : 'CONFIRMED',
+            pendingReason: pending ? pendingReason : '',
             source: bookingSource(input.source),
             notes: input.notes,
             createdAt: now.toISOString(),
@@ -221,14 +240,20 @@ export class ReservationsService {
         if (venue && (await this.anyBusy(tx, venue, tables, reservedFor, duration + buffer, id))) throw conflict('table_not_free');
 
         await this.repo.replaceHeld(tx, id, tableIds, tstzrange(bookingWindow(reservedFor, null, duration, buffer)), true);
-        // A confirmed booking that grows to a party the venue confirms by hand waits for it again.
-        const repend = r.status === 'CONFIRMED' && venue !== undefined && needsConfirmation(venue, input.guests) && !needsConfirmation(venue, r.guests);
+        // A confirmed booking that grows to a party the venue confirms by hand, or hits the no-show rule, waits again.
+        const { noShows } = await this.accounts.reliabilityCounts(userId);
+        const noShowEffect = venue ? frequentNoShowEffect(venue, noShows) : 'none';
+        if (noShowEffect === 'block') throw conflict('frequent_no_shows', { no_shows: noShows, limit: noShowLimit(venue!) });
+        const largeParty = venue !== undefined && needsConfirmation(venue, input.guests);
+        const grewToLargeParty = largeParty && !needsConfirmation(venue ?? { confirmMinGuests: null }, r.guests);
+        const repend = r.status === 'CONFIRMED' && (grewToLargeParty || noShowEffect === 'confirm');
+        const reason = pendingReasonFor({ largeParty, frequentNoShows: noShowEffect === 'confirm' });
         await this.repo.update(tx, id, {
           tableId: tableIds[0],
           guests: input.guests,
           reservedFor: reservedFor.toISOString(),
           ...(input.notes ? { notes: input.notes } : {}),
-          ...(repend ? { status: 'PENDING' } : {}),
+          ...(repend ? { status: 'PENDING', pendingReason: reason } : {}),
           updatedAt: this.clock.now().toISOString(),
         });
         await this.tableState.refresh(tx, [...current, ...tableIds], this.clock.now());
@@ -445,7 +470,7 @@ export class ReservationsService {
     await this.repo.transaction(async (tx) => {
       const r = await this.managed(tx, userId, id);
       if (r.status !== 'PENDING') throw conflict('invalid_status');
-      await this.repo.update(tx, id, { status: 'CONFIRMED', updatedAt: this.clock.now().toISOString() });
+      await this.repo.update(tx, id, { status: 'CONFIRMED', pendingReason: '', updatedAt: this.clock.now().toISOString() });
       await this.log(tx, r, userId, 'RESERVATION_CONFIRMED', { changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }] });
       publish = await this.notifications.notify('RESERVATION_CONFIRMED', [r.userId], { venueId: r.venueId, reservationId: id, at: r.reservedFor }, tx);
     });

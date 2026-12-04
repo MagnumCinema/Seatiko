@@ -271,6 +271,21 @@ export function AccountSettings({
               : t("profile.age18_unverified")}
           </span>
         </div>
+        {user.role === "guest" || !user.role ? (
+          <div className="guest-settings-row">
+            <div className="guest-setting-meta">
+              <strong>{t("account.reliability_title")}</strong>
+              <span>
+                {user.reliability?.warning || (user.reliability?.no_shows ?? 0) > 0
+                  ? t("account.reliability_warn", { n: user.reliability?.no_shows ?? 0 })
+                  : t("account.reliability_ok")}
+                {(user.reliability?.late_cancellations ?? 0) > 0
+                  ? ` ${t("account.reliability_late", { n: user.reliability!.late_cancellations })}`
+                  : ""}
+              </span>
+            </div>
+          </div>
+        ) : null}
         <div className="guest-settings-row">
           <div className="guest-setting-meta">
             <strong>{copy.logout}</strong>

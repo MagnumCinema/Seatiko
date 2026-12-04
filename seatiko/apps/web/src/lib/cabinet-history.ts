@@ -450,6 +450,8 @@ const RULE_FIELDS = new Set([
   "max_party_size",
   "turnover_buffer_min",
   "free_cancel_before_min",
+  "no_show_limit",
+  "no_show_limit_action",
   "visit_duration_min",
   "max_visit_duration_min",
 ]);
@@ -474,6 +476,8 @@ export function formatChangeValue(field: string, value: unknown, copy: ChangeVal
   if (field === "permissions" && Array.isArray(value)) return fillN(copy.permissions, value.length);
   if (field === "price" && typeof value === "number") return fillN(copy.money, value);
   if (field === "booking_horizon_days" && typeof value === "number") return fillN(copy.days, value);
+  if (field === "no_show_limit" && typeof value === "number") return String(value);
+  if (field === "no_show_limit_action") return String(value);
   if (/_min$|^hold_minutes$/.test(field) && typeof value === "number") return fillN(copy.minutes, value);
   if ((field === "reserved_for" || field === "expected_arrival") && typeof value === "string") {
     const at = Date.parse(value);

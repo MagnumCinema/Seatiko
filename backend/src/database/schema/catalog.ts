@@ -93,6 +93,16 @@ export const venues = pgTable(
     turnoverBufferMin: integer(),
     /** A guest cancelling later than this before the booking cancels late; null = 120. */
     freeCancelBeforeMin: integer(),
+    /**
+     * After this many no-shows in 180 days the venue applies no_show_limit_action (BACKEND_TASKS №41).
+     * null = default 3; valid stored range 1–20 (use action off to disable).
+     */
+    noShowLimit: integer(),
+    /**
+     * What happens when the guest reaches no_show_limit: off | confirm | block.
+     * null = default confirm (bookings wait for the venue).
+     */
+    noShowLimitAction: text(),
     /** Minutes before the booking the kitchen gets a preorder; null = the default (30), 0 = at the booking time. */
     preorderLeadMin: integer(),
     hoursText: text().notNull().default(''),

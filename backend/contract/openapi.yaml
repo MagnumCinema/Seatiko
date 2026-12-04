@@ -8666,6 +8666,17 @@ components:
           minimum: 0
           maximum: 2880
           description: A guest cancelling later than this before the booking cancels late (cancelled_late); null = 120 (№41).
+        no_show_limit:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 20
+          description: After this many no-shows in 180 days the action applies; null = 3; range 1–20 (use action off to disable) (№41).
+        no_show_limit_action:
+          type: string
+          nullable: true
+          enum: [off, confirm, block]
+          description: off = no restriction; confirm = PENDING; block = 409 frequent_no_shows; null = confirm (№41).
         waitlist_call_min:
           type: integer
           nullable: true
@@ -9331,6 +9342,9 @@ components:
         status:
           type: string
           description: PENDING (waits for the venue to confirm) | CONFIRMED | CHECKED_IN ("I'm coming" or seated) | CANCELLED | NO_SHOW
+        pending_reason:
+          type: string
+          description: Why PENDING waits (large_party | frequent_no_shows); omitted otherwise (№41).
         cancelled_by:
           type: string
           description: Who cancelled (guest / venue); omitted otherwise.
@@ -9422,6 +9436,15 @@ components:
           format: date-time
         status:
           type: string
+        pending_reason:
+          type: string
+          description: Why PENDING waits (large_party | frequent_no_shows); omitted otherwise (№41).
+        guest_no_shows:
+          type: integer
+          description: Guest no-shows over the last 180 days (№41).
+        guest_late_cancellations:
+          type: integer
+          description: Guest late cancellations over the last 180 days (№41).
         arrival_confirmed_at:
           type: string
           format: date-time
@@ -9933,6 +9956,13 @@ components:
         free_cancel_before_min:
           type: integer
           description: The value in force. A guest cancelling later than this before the booking cancels late (cancelled_late); null = 120 (№41).
+        no_show_limit:
+          type: integer
+          description: The value in force. After this many no-shows in 180 days the action applies; range 1–20 (№41).
+        no_show_limit_action:
+          type: string
+          enum: [off, confirm, block]
+          description: The value in force. What happens at the no-show limit (№41).
         hours_text:
           type: string
           description: Opening hours line in venue local time, e.g. "Пн–Вс 10:00–22:00".

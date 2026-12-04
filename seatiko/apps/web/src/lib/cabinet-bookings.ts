@@ -43,6 +43,9 @@ export type CabinetBooking = {
   seatedKnown: boolean;
   createdAt?: number;
   preorder?: Order;
+  /** Why PENDING waits for the venue (BACKEND_TASKS №41). */
+  pendingReason?: string;
+  guestNoShows?: number;
 };
 
 export type VenueBookingRules = { visitMin: number; holdMin: number };
@@ -116,6 +119,8 @@ export function mergeBookings(
       seatedKnown: row.updated_at !== undefined,
       createdAt: time(row.created_at),
       preorder: row.preorder ?? extra?.preorder,
+      pendingReason: row.pending_reason || undefined,
+      guestNoShows: typeof row.guest_no_shows === "number" ? row.guest_no_shows : undefined,
     });
   }
   return out;
