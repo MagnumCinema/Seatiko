@@ -15,6 +15,8 @@ export const CRM_ACTIONS = [
   'reservation.cancel',
   'reservation.seat',
   'reservation.no_show',
+  // Changes nothing here: the CRM app asks before it emails a reply, so only an admin's goes out.
+  'support.reply',
 ] as const;
 export type CrmAction = (typeof CRM_ACTIONS)[number];
 

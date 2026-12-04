@@ -23,6 +23,15 @@ export const emailValue = (email: string) => ({ primaryEmail: email.trim(), addi
 /** Twenty keeps one language: Russian, else Romanian, else English. */
 export const localizedValue = (v: LocalizedString) => v.ru.trim() || v.ro.trim() || v.en.trim();
 
+/**
+ * An edit of the one text the CRM shows (see localizedValue) changes only that language; the other
+ * translations stay. A value with no text yet gets the new one in every language.
+ */
+export function editLocalized(current: LocalizedString, text: string): LocalizedString {
+  const shown = (['ru', 'ro', 'en'] as const).find((lang) => current[lang].trim());
+  return shown ? { ...current, [shown]: text } : { ru: text, en: text, ro: text };
+}
+
 /** A phone from Twenty back to one string (calling code + number). */
 export function phoneFromTwenty(v: Record<string, unknown> | undefined): string {
   const number = typeof v?.primaryPhoneNumber === 'string' ? v.primaryPhoneNumber.trim() : '';

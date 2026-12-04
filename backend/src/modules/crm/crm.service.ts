@@ -9,7 +9,7 @@ import { applyPatch, validPatch } from '../applications/domain/application-rules
 import type { ApplicationPatch } from '../../database/schema/restaurant.js';
 import { type ApplicationRow, CrmRepository } from './crm.repository.js';
 import { onboardingTasks, TASK_PREFIX } from './domain/onboarding-tasks.js';
-import { emailValue, isDemoApplication, isDemoGuest, isDemoUser, localizedValue, phoneFromTwenty, phoneValue } from './domain/projection.js';
+import { emailValue, isDemoApplication, isDemoGuest, isDemoUser, editLocalized, localizedValue, phoneFromTwenty, phoneValue } from './domain/projection.js';
 import { staffTime, shiftHours } from './domain/staff-time.js';
 import { roleTitle, workplaces } from './domain/workplace.js';
 import { verifyWebhook } from './domain/webhook-signature.js';
@@ -756,16 +756,43 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     } catch {
       return { ok: false, reason: 'decode Twenty webhook' };
     }
-    const applied = await this.applyEvent(event);
-    this.state.last_webhook_at = iso(this.clock.now());
-    // A person edited the record in the CRM: the next sync sends Seatiko's values again — protected fields
-    // come back, allowed edits arrive normalised. Our own writes echo back and are left alone.
+    // A person edited the record in the CRM: the next sync sends Seatiko's values again — protected and
+    // rejected fields come back, allowed edits arrive normalised. Our own writes echo back and are left alone.
     const data = event.data && Object.keys(event.data).length ? event.data : event.record;
-    if (!isEcho(data) && typeof data?.id === 'string') {
-      await this.repo.invalidateLink(data.id);
-      this.trigger();
+    const restore = async () => {
+      this.state.last_webhook_at = iso(this.clock.now());
+      if (!isEcho(data) && typeof data?.id === 'string') {
+        await this.repo.invalidateLink(data.id);
+        this.trigger();
+      }
+    };
+    let applied: boolean;
+    try {
+      applied = await this.applyEvent(event);
+    } catch (error) {
+      // The reason the edit was refused matters more than a second failure here: keep it.
+      await restore().catch((second: unknown) => this.logger.warn(`Twenty CRM: link of ${String(data?.id)} not invalidated: ${String(second)}`));
+      throw error;
     }
+    await restore();
     return { ok: true, applied };
+  }
+
+  /**
+   * An edit counts only from the record the sync created for that Seatiko id: whoever retypes the id
+   * field on another record cannot edit someone else.
+   */
+  private async isLinked(kind: CrmKind, seatikoId: string, record: TwentyRecord): Promise<boolean> {
+    // Taken before the lookup: the sync may finish while the lookup is still on its way back.
+    const running = this.running;
+    let link = await this.repo.link(kind, seatikoId);
+    // Twenty can report an edit of a record the running sync has just created and not yet linked:
+    // wait for that sync to save its links before judging.
+    if (!link && running) {
+      await running.catch(() => undefined);
+      link = await this.repo.link(kind, seatikoId);
+    }
+    return Boolean(link) && link!.twentyId === record.id;
   }
 
   private async applyEvent(event: { event?: string; eventName?: string; data?: TwentyRecord; record?: TwentyRecord; updatedFields?: string[] }): Promise<boolean> {
@@ -778,20 +805,19 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
 
     if (name === 'person.updated') {
       const userId = text(data, 'seatikoUserId');
-      if (!userId) return false;
+      if (!userId || !(await this.isLinked('person', userId, data))) return false;
       const nm = data.name as TwentyRecord | undefined;
       const result = await this.repo.updateUserFromCrm(
         userId,
-        { firstName: text(nm, 'firstName'), lastName: text(nm, 'lastName'), email: text(data.emails as TwentyRecord, 'primaryEmail'), phone: phoneFromTwenty(data.phones as TwentyRecord), locale: text(data, 'seatikoLocale') },
+        { firstName: text(nm, 'firstName'), lastName: text(nm, 'lastName'), phone: phoneFromTwenty(data.phones as TwentyRecord), locale: text(data, 'seatikoLocale') },
         now,
       );
-      if (result === 'email_taken') throw new Error('email_taken');
       return result === 'ok';
     }
 
     if (name === 'company.updated') {
       const appId = text(data, 'seatikoId');
-      if (!appId) return false;
+      if (!appId || !(await this.isLinked('company', appId, data))) return false;
       if (event.updatedFields) {
         // Whole records arrive: import only changed editable fields, so a kanban drag cannot rewrite translations.
         const editable = ['name', 'restaurantDescription', 'cuisine', 'openingHours', 'restaurantPhones', 'restaurantEmails', 'domainName', 'cityId', 'latitude', 'longitude', 'priceLevel', 'averageCheckMdl', 'address'];
@@ -801,10 +827,11 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
           return false;
         }
       }
-      const same = (v: string) => ({ ru: v, en: v, ro: v });
+      const app = await this.repo.application(appId);
+      if (!app) return false;
       const patch: ApplicationPatch = {};
-      if (text(data, 'name').trim()) patch.name = same(text(data, 'name').trim());
-      if (text(data, 'restaurantDescription')) patch.description = same(text(data, 'restaurantDescription'));
+      if (text(data, 'name').trim()) patch.name = editLocalized(app.name, text(data, 'name').trim());
+      if (text(data, 'restaurantDescription')) patch.description = editLocalized(app.description, text(data, 'restaurantDescription'));
       if (text(data, 'cuisine')) patch.cuisine = text(data, 'cuisine').split(',').map((s) => s.trim());
       if (text(data, 'openingHours')) patch.hours_text = text(data, 'openingHours');
       if (phoneFromTwenty(data.restaurantPhones as TwentyRecord)) patch.phone = phoneFromTwenty(data.restaurantPhones as TwentyRecord);
@@ -815,9 +842,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       if (num('longitude') !== undefined) patch.lng = num('longitude');
       if (num('priceLevel') !== undefined) patch.price_level = Math.trunc(num('priceLevel')!);
       if (num('averageCheckMdl') !== undefined) patch.average_check = Math.trunc(num('averageCheckMdl')!);
-      if (text(data.address as TwentyRecord, 'addressStreet1')) patch.address = same(text(data.address as TwentyRecord, 'addressStreet1'));
-      const app = await this.repo.application(appId);
-      if (!app) return false;
+      if (text(data.address as TwentyRecord, 'addressStreet1')) patch.address = editLocalized(app.address, text(data.address as TwentyRecord, 'addressStreet1'));
       const cityIds = new Set((await this.repo.cities()).map((c) => c.id));
       if (!validPatch(patch, app, (c) => cityIds.has(c))) throw new Error('invalid_fields');
       const { next, changed, changes } = applyPatch(app, patch);
@@ -829,7 +854,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     if (name === 'supportRequest.updated') {
       const id = text(data, 'seatikoSupportId');
       const status = text(data, 'supportStatus');
-      if (!id || !status) return false;
+      if (!id || !status || !(await this.isLinked('supportRequest', id, data))) return false;
       if (!['NEW', 'IN_PROGRESS', 'RESOLVED'].includes(status)) throw new Error('invalid_status');
       const result = await this.repo.setSupportStatusFromCrm(id, status, now);
       if (result === 'ok') this.trigger();
@@ -839,7 +864,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     if (name === 'eventRequest.updated') {
       const id = text(data, 'seatikoInquiryId');
       const status = text(data, 'requestStatus');
-      if (!id || !status) return false;
+      if (!id || !status || !(await this.isLinked('eventRequest', id, data))) return false;
       if (!['PENDING', 'CONTACTED', 'CONFIRMED'].includes(status)) throw new Error('invalid_status');
       const result = await this.repo.setInquiryStatusFromCrm(id, status, now);
       if (result === 'ok') this.trigger();

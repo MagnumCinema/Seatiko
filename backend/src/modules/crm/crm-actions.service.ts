@@ -69,6 +69,8 @@ export class CrmActionsService {
         return this.reservations.seatByVenue(adminId, id);
       case 'reservation.no_show':
         return this.reservations.noShowByVenue(adminId, id);
+      case 'support.reply':
+        return Promise.resolve({ allowed: true });
     }
   }
 }
