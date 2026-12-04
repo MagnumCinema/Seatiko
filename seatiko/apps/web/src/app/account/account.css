@@ -167,6 +167,113 @@
   margin-left: auto;
 }
 
+/* Visit review (BACKEND_TASKS №61) */
+.acc-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--site-border);
+  background: color-mix(in srgb, var(--site-fg) 3%, transparent);
+}
+.acc-review-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.acc-review-card-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  color: var(--site-fg);
+}
+.acc-star-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.acc-star-row.is-static {
+  color: var(--site-accent);
+}
+.acc-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: color-mix(in srgb, var(--site-fg) 35%, transparent);
+  cursor: pointer;
+}
+.acc-star:hover,
+.acc-star:focus-visible {
+  color: var(--site-accent);
+  outline: none;
+  background: color-mix(in srgb, var(--site-accent) 12%, transparent);
+}
+.acc-star.is-on {
+  color: var(--site-accent);
+}
+.acc-star:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+.acc-review-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.acc-review-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.acc-review-label {
+  font-size: 0.86rem;
+  font-weight: 650;
+  color: var(--site-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.acc-review-optional {
+  font-weight: 500;
+  color: color-mix(in srgb, var(--site-fg) 55%, transparent);
+}
+.acc-review-text {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--site-border);
+  background: var(--site-bg, transparent);
+  color: var(--site-fg);
+  font: inherit;
+  line-height: 1.4;
+}
+.acc-review-text:focus {
+  outline: 2px solid color-mix(in srgb, var(--site-accent) 45%, transparent);
+  outline-offset: 1px;
+}
+.acc-review-count {
+  align-self: flex-end;
+  font-size: 0.78rem;
+  color: color-mix(in srgb, var(--site-fg) 50%, transparent);
+}
+.acc-review-error {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #ef4444;
+}
+
 /* Skeletons */
 .acc-skeleton {
   height: 168px;
