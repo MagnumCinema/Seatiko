@@ -6,5 +6,6 @@ import { LaunchService } from './launch.service.js';
 @Module({
   controllers: [LaunchController],
   providers: [LaunchRepository, LaunchService],
+  exports: [LaunchService],
 })
 export class LaunchModule {}
