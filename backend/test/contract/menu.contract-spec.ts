@@ -1,4 +1,4 @@
-import { api, newGuest, pngBlob, publishedVenue } from './client.js';
+import { api, joinTeam, newGuest, pngBlob, publishedVenue } from './client.js';
 
 // BACKEND_TASKS №24 (languages), №26 (photos), №46 (order), №47 (partial edit, batch, categories), №48 (stop list).
 
@@ -154,7 +154,7 @@ describe('menu: stop list (№48)', () => {
 
   it('a cook (venue.menu_stop) stops in bulk but may not move or delete', async () => {
     const guest = await newGuest('menu-cook');
-    expect((await api('POST', vpath('/staff/invite'), { token: venue.ownerToken, body: { email: guest.email, role: 'cook' } })).status).toBe(201);
+    expect((await joinTeam(venue.venueId, venue.ownerToken, guest, { role: 'cook' })).status).toBe(201);
     const item = await dish('Голубцы');
     const stop = await api('POST', vpath('/menu/bulk'), { token: guest.token, body: { action: 'stop', item_ids: [item.id], until: new Date(Date.now() + 3600_000).toISOString() } });
     expect(stop.status, JSON.stringify(stop.body)).toBe(200);

@@ -225,11 +225,26 @@ export class StaffSelfController {
     return { invite: await this.team.invitePreview(body.token) };
   }
 
-  /** The signed-in person accepts the invitation of a link sent to their address. */
+  /** «Принять»: the signed-in person joins the team of a link sent to their address. */
   @Post('invites/accept')
   @HttpCode(200)
   async acceptInvite(@CurrentUser() user: AuthUser, @Body({ schema: tokenBody }) body: z.infer<typeof tokenBody>) {
     return { staff: await this.team.acceptInvite(user.id, body.token) };
+  }
+
+  /** «Отклонить»: the link is enough, signed in or not; the team managers are told. */
+  @Public()
+  @Throttle(JOIN_LIMIT)
+  @Post('invites/decline')
+  @HttpCode(200)
+  async declineInvite(@Body({ schema: tokenBody }) body: z.infer<typeof tokenBody>) {
+    return { staff: await this.team.declineInvite(body.token) };
+  }
+
+  /** Open invitations to the signed-in person's address (the join page without a link). */
+  @Get('invites')
+  async myInvites(@CurrentUser() user: AuthUser) {
+    return { invites: await this.team.myInvites(user.id) };
   }
 
   /** Sign-up from an invitation link: the account gets the invited address and joins the team. */
@@ -246,11 +261,18 @@ export class StaffSelfController {
     return { staff: await this.team.requestJoin(user.id, body.qr, body.name) };
   }
 
-  /** Any signed-in user may accept an invite sent to their email. */
+  /** «Принять» in the list of one's invitations: any signed-in user, for an invite to their address. */
   @Post('invites/:id/accept')
   @HttpCode(200)
   async accept(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return { staff: await this.team.accept(user.id, id) };
+  }
+
+  /** «Отклонить» in the list of one's invitations. */
+  @Post('invites/:id/decline')
+  @HttpCode(200)
+  async declineOwn(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return { staff: await this.team.declineOwn(user.id, id) };
   }
 
   @Roles('staff', 'restaurant', 'admin')

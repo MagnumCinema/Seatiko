@@ -1,4 +1,4 @@
-import { api, newGuest, newOwner, publishedVenue } from './client.js';
+import { api, joinTeam, newGuest, newOwner, publishedVenue } from './client.js';
 
 // Venue type and team roles (presets, custom roles, assignment) in the restaurant cabinet.
 
@@ -33,7 +33,7 @@ describe('venue roles', () => {
     expect(renamed.body.role).toMatchObject({ name: 'Кальянный мастер', in_schedule: true });
 
     const guest = await newGuest('role');
-    const member = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: venue.ownerToken, body: { email: guest.email, role: role.key } })).body.staff;
+    const member = (await joinTeam(venue.venueId, venue.ownerToken, guest, { role: role.key })).body.staff;
     expect(member.role).toBe(role.key);
 
     const inUse = await api('DELETE', path(`/${role.id}`), { token: venue.ownerToken });
@@ -54,7 +54,7 @@ describe('venue roles', () => {
     expect(blocked.body.error).toBe('system_role');
 
     const guest = await newGuest('assign');
-    const member = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: venue.ownerToken, body: { email: guest.email } })).body.staff;
+    const member = (await joinTeam(venue.venueId, venue.ownerToken, guest)).body.staff;
     expect(member.role).toBe('waiter');
     const assigned = await api('PATCH', `/api/v1/restaurant/venues/${venue.venueId}/staff/${member.id}`, { token: venue.ownerToken, body: { role: 'cook' } });
     expect(assigned.body.staff.role).toBe('cook');

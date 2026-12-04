@@ -1,5 +1,5 @@
-// The invitation email (BACKEND_TASKS №15), in the inviting owner's language: the invited person
-// has no account yet, so their own language is unknown.
+// The invitation email (BACKEND_TASKS №15): in the invited person's language when they have an
+// account, else in the inviting owner's. The link leads to a page where they accept or decline.
 
 export type MailLocale = 'ru' | 'ro' | 'en';
 export const mailLocale = (raw: string | null | undefined): MailLocale => (raw === 'ro' || raw === 'en' ? raw : 'ru');
@@ -18,7 +18,7 @@ export function inviteMail(locale: MailLocale, p: { venue: string; inviter: stri
           '',
           `${p.inviter ? `${p.inviter} vă invită` : 'Sunteți invitat(ă)'} în echipa „${p.venue}” pe Seatiko.`,
           '',
-          'Pentru a accepta invitația, deschideți linkul:',
+          'Pentru a accepta sau a refuza invitația, deschideți linkul:',
           p.link,
           '',
           `Linkul este valabil până la ${until}. Dacă nu așteptați acest e-mail, ștergeți-l.`,
@@ -32,7 +32,7 @@ export function inviteMail(locale: MailLocale, p: { venue: string; inviter: stri
           '',
           `${p.inviter ? `${p.inviter} invites you` : 'You are invited'} to join the team of ${p.venue} on Seatiko.`,
           '',
-          'To accept the invitation, open the link:',
+          'To accept or decline the invitation, open the link:',
           p.link,
           '',
           `The link works until ${until}. If you did not expect this email, just delete it.`,
@@ -46,7 +46,7 @@ export function inviteMail(locale: MailLocale, p: { venue: string; inviter: stri
           '',
           `${p.inviter ? `${p.inviter} приглашает вас` : 'Вас пригласили'} в команду «${p.venue}» в Seatiko.`,
           '',
-          'Чтобы принять приглашение, откройте ссылку:',
+          'Чтобы принять или отклонить приглашение, откройте ссылку:',
           p.link,
           '',
           `Ссылка действует до ${until}. Если вы не ждали этого письма, просто удалите его.`,

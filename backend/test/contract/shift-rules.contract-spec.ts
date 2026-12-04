@@ -1,4 +1,4 @@
-import { api, chisinauDate, newGuest, publishedVenue } from './client.js';
+import { api, chisinauDate, joinTeam, newGuest, publishedVenue } from './client.js';
 
 // BACKEND_TASKS №30: the server keeps the schedule honest, whatever the browser sends.
 let venue: Awaited<ReturnType<typeof publishedVenue>>;
@@ -13,8 +13,8 @@ beforeAll(async () => {
   venue = await publishedVenue();
   other = await publishedVenue();
   person = await newGuest('rules');
-  member = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: venue.ownerToken, body: { email: person.email } })).body.staff;
-  elsewhere = (await api('POST', `/api/v1/restaurant/venues/${other.venueId}/staff/invite`, { token: other.ownerToken, body: { email: person.email } })).body.staff;
+  member = (await joinTeam(venue.venueId, venue.ownerToken, person)).body.staff;
+  elsewhere = (await joinTeam(other.venueId, other.ownerToken, person)).body.staff;
 });
 
 describe('shift rules on the server (№30)', () => {

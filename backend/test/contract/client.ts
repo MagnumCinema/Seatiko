@@ -81,6 +81,19 @@ export async function newGuest(prefix = 'guest'): Promise<{ token: string; user:
   return { token: res.body.token, user: res.body.user, email, password };
 }
 
+/**
+ * Invites an account to a venue's team and accepts as that person (BACKEND_TASKS №15: nobody joins
+ * a team without saying yes). A refused invitation comes back as it is; else the invitation's 201
+ * with the member as it is after accepting.
+ */
+export async function joinTeam(venueId: string, inviterToken: string, person: { token: string; email: string }, body: Record<string, unknown> = {}): Promise<ApiResponse> {
+  const invited = await api('POST', `/api/v1/restaurant/venues/${venueId}/staff/invite`, { token: inviterToken, body: { email: person.email, ...body } });
+  if (invited.status !== 201) return invited;
+  const accepted = await api('POST', `/api/v1/staff/invites/${invited.body.staff.id}/accept`, { token: person.token });
+  if (accepted.status !== 200) throw new Error(`accept invite: ${accepted.status} ${JSON.stringify(accepted.body)}`);
+  return { ...invited, body: accepted.body };
+}
+
 /** ISO date (YYYY-MM-DD) of a day relative to today in the venues' time zone. */
 export function chisinauDate(daysFromToday: number): string {
   const now = new Date(Date.now() + daysFromToday * 86_400_000);

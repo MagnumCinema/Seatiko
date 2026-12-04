@@ -1,4 +1,4 @@
-import { api, BASE_URL, chisinauDate, DEMO, login, newGuest, newOwner, pngBlob, publishedVenue, VENUE_PROFILE } from './client.js';
+import { api, BASE_URL, chisinauDate, DEMO, joinTeam, login, newGuest, newOwner, pngBlob, publishedVenue, VENUE_PROFILE } from './client.js';
 
 // BACKEND_TASKS №25 (photo order, cover), №28 (floor layout, draft floor plan), №31 (min staffing),
 // №32 (opening hours, shift series), №51 (files of a deleted application), №62 (free-by estimate, banquet contacts).
@@ -281,7 +281,7 @@ describe('shift series (№32)', () => {
   it('makes 2/2 shifts for two teams, changes the hours from a day, deletes the rest', async () => {
     const venue = await publishedVenue();
     const invite = async (prefix: string) =>
-      (await api('POST', `${restaurant(venue.venueId)}/staff/invite`, { token: venue.ownerToken, body: { email: (await newGuest(prefix)).email } })).body.staff;
+      (await joinTeam(venue.venueId, venue.ownerToken, await newGuest(prefix))).body.staff;
     const a = await invite('series-a');
     const b = await invite('series-b');
     const start = chisinauDate(1);

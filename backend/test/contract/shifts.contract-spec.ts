@@ -1,4 +1,4 @@
-import { api, chisinauDate, newGuest, newOwner, publishedVenue } from './client.js';
+import { api, chisinauDate, joinTeam, newGuest, newOwner, publishedVenue } from './client.js';
 
 // Staff schedule (shifts) and team management in the restaurant cabinet.
 
@@ -12,8 +12,8 @@ beforeAll(async () => {
   venue = await publishedVenue();
   waiterA = await newGuest('shift-a');
   waiterB = await newGuest('shift-b');
-  memberA = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: venue.ownerToken, body: { email: waiterA.email } })).body.staff;
-  memberB = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: venue.ownerToken, body: { email: waiterB.email } })).body.staff;
+  memberA = (await joinTeam(venue.venueId, venue.ownerToken, waiterA)).body.staff;
+  memberB = (await joinTeam(venue.venueId, venue.ownerToken, waiterB)).body.staff;
 });
 
 describe('team', () => {
@@ -98,7 +98,7 @@ describe('shifts', () => {
 
   it('removes a staff member', async () => {
     const extra = await newGuest('shift-c');
-    const member = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: venue.ownerToken, body: { email: extra.email } })).body.staff;
+    const member = (await joinTeam(venue.venueId, venue.ownerToken, extra)).body.staff;
     const removed = await api('DELETE', `/api/v1/restaurant/venues/${venue.venueId}/staff/${member.id}`, { token: venue.ownerToken });
     expect(removed.status).toBe(200);
     expect(removed.body).toMatchObject({ ok: true });

@@ -2166,6 +2166,7 @@ paths:
     post:
       operationId: AcceptStaffInvite
       summary: Accept Staff Invite
+      description: "«Принять» in the list of one's invitations (GET /api/v1/staff/invites), for an account with the invited address (403 otherwise). 409 invite_declined, invite_used, invite_expired (BACKEND_TASKS №15)."
       tags:
         - Dining
       security:
@@ -5073,8 +5074,10 @@ paths:
   /api/v1/restaurant/venues/{venueId}/staff/invite:
     post:
       operationId: InviteVenueStaff
-      description: An existing account joins at once (ACTIVE, told in the app); a new address gets an email with a link
-        /staff/join?invite=<token> valid 7 days (INVITED, BACKEND_TASKS №15).
+      description: Nobody joins without saying yes (BACKEND_TASKS №15). Every address gets an email with a link
+        /staff/join?invite=<token> valid 7 days and stays INVITED until the person accepts there; an existing account is
+        also told in the app (STAFF_INVITED). A DECLINED member can be invited again (409 too_soon within a minute of the
+        last email); any other existing member is 409 already_member.
       summary: Invite Venue Staff
       tags:
         - Restaurant owner
@@ -5106,7 +5109,7 @@ paths:
                 locale:
                   type: string
                   enum: [ru, ro, en]
-                  description: Language of the invitation email (else the inviter's).
+                  description: Language of the invitation email for an address without an account (else the inviter's); an account gets its own language.
       responses:
         '201':
           description: Created
@@ -7467,7 +7470,7 @@ paths:
       summary: Invitation Preview
       tags:
         - Staff
-      description: "What an invitation link is for (BACKEND_TASKS №15). 404 invite_not_found, 409 invite_used, 409 invite_expired."
+      description: "What an invitation link is for: the venue, the role, who invited (BACKEND_TASKS №15). 404 invite_not_found (unknown or replaced by a newer link), 409 invite_declined, 409 invite_used, 409 invite_expired."
       security: []
       requestBody:
         required: true
@@ -7489,16 +7492,7 @@ paths:
                 type: object
                 properties:
                   invite:
-                    type: object
-                    properties:
-                      venue_id: { type: string }
-                      venue_name: { $ref: '#/components/schemas/LocalizedString' }
-                      role: { type: string }
-                      role_name: { type: string }
-                      name: { type: string }
-                      email: { type: string }
-                      expires_at: { type: string, format: date-time }
-                      account_exists: { type: boolean }
+                    $ref: '#/components/schemas/StaffInvite'
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/staff/invites/accept:
@@ -7507,7 +7501,7 @@ paths:
       summary: Accept Invitation Link
       tags:
         - Staff
-      description: "The signed-in person accepts the invitation of a link sent to their own address (403 email_mismatch)."
+      description: "«Принять»: the signed-in person joins the team of a link sent to their own address (403 email_mismatch). The team managers are told (STAFF_INVITE_ACCEPTED) and the platform audit keeps staff.invite_accepted."
       security:
         - BearerAuth: []
       requestBody:
@@ -7521,6 +7515,87 @@ paths:
               properties:
                 token:
                   type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/invites:
+    get:
+      operationId: StaffMyInvites
+      summary: My Open Invitations
+      tags:
+        - Staff
+      description: "Open (not expired) invitations to the signed-in person's address — the /staff/join page without a link, where the STAFF_INVITED notice leads (BACKEND_TASKS №15)."
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invites:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StaffInvite'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/invites/decline:
+    post:
+      operationId: StaffDeclineInviteByToken
+      summary: Decline Invitation Link
+      tags:
+        - Staff
+      description: "«Отклонить»: the link is enough, no sign-in. The member becomes DECLINED (no access, no shifts), the team managers are told (STAFF_INVITE_DECLINED) and the platform audit keeps staff.invite_declined; the link then answers 409 invite_declined. 404 invite_not_found, 409 invite_used, 409 invite_expired."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - token
+              properties:
+                token:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/StaffMember'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/staff/invites/{id}/decline:
+    post:
+      operationId: StaffDeclineInvite
+      summary: Decline Invitation
+      tags:
+        - Staff
+      description: "«Отклонить» in the list of one's invitations; 404 invite_not_found for an invitation to another address."
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: OK
@@ -7620,7 +7695,7 @@ paths:
       summary: Resend Staff Invitation
       tags:
         - Restaurant owner
-      description: "A new link valid 7 days (the old one stops working). 409 invalid_status (not INVITED), 409 too_soon {retry_after} within a minute."
+      description: "A new link valid 7 days (the old one stops working); for a DECLINED member it is a new invitation (INVITED again, the account told in the app). 409 invalid_status (not INVITED or DECLINED), 409 too_soon {retry_after} within a minute."
       security:
         - BearerAuth: []
       parameters:
@@ -9197,7 +9272,7 @@ components:
           type: string
         status:
           type: string
-          description: INVITED (link sent) | PENDING_APPROVAL (scanned the shift QR, BACKEND_TASKS №15) | ACTIVE | REVOKED (deactivated, BACKEND_TASKS №44)
+          description: INVITED (link sent, waits for the answer) | DECLINED (the person said no; invite again with resend-invite) | PENDING_APPROVAL (scanned the shift QR, BACKEND_TASKS №15) | ACTIVE | REVOKED (deactivated, BACKEND_TASKS №44)
         phone:
           type: string
         created_at:
@@ -9218,6 +9293,40 @@ components:
         accepted_at:
           type: string
           format: date-time
+    StaffInvite:
+      type: object
+      description: An invitation as the /staff/join page shows it (BACKEND_TASKS №15).
+      properties:
+        id:
+          type: string
+          description: The staff member id (for accept / decline by id).
+        venue_id:
+          type: string
+        venue_name:
+          $ref: '#/components/schemas/LocalizedString'
+        role:
+          type: string
+        role_name:
+          type: string
+          description: The owner's name of the role; empty = the preset name of `role`.
+        role_color:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        invited_by_name:
+          type: string
+          description: Who sent the invitation.
+        invited_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        account_exists:
+          type: boolean
+          description: An account with this address exists — sign in and accept; else sign up from the link.
     Table:
       type: object
       properties:
@@ -9857,6 +9966,9 @@ components:
             - SHIFT_REQUEST_WITHDRAWN
             - STAFF_JOIN_REQUESTED
             - STAFF_INVITED
+            - STAFF_INVITE_ACCEPTED
+            - STAFF_INVITE_DECLINED
+            - STAFF_JOIN_APPROVED
         application_id:
           type: string
           description: The application a moderation notification is about (BACKEND_TASKS №76).
@@ -9885,7 +9997,7 @@ components:
           description: SHIFT_* — the shift; `at` is its start (BACKEND_TASKS №55).
         staff_name:
           type: string
-          description: SHIFT_* and STAFF_JOIN_REQUESTED — the person.
+          description: SHIFT_*, STAFF_JOIN_REQUESTED, STAFF_INVITE_ACCEPTED, STAFF_INVITE_DECLINED and STAFF_INVITED — the person.
     VenueScheduleSlot:
       type: object
       properties:

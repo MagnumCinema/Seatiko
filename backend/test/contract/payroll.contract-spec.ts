@@ -1,4 +1,4 @@
-import { api, chisinauDate, newGuest, newOwner, publishedVenue } from './client.js';
+import { api, chisinauDate, joinTeam, newGuest, newOwner, publishedVenue } from './client.js';
 
 // BACKEND_TASKS №74: pay rules, worked shifts, adjustments, the period, the accountant's file.
 let venue: Awaited<ReturnType<typeof publishedVenue>>;
@@ -10,7 +10,7 @@ const pay = (path: string) => `/api/v1/restaurant/venues/${venue.venueId}/payrol
 beforeAll(async () => {
   venue = await publishedVenue();
   waiter = await newGuest('pay-waiter');
-  member = (await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/invite`, { token: venue.ownerToken, body: { email: waiter.email } })).body.staff;
+  member = (await joinTeam(venue.venueId, venue.ownerToken, waiter)).body.staff;
 });
 
 describe('payroll (№74)', () => {
