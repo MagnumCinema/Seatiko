@@ -136,28 +136,26 @@ export function BookingForm({
   /** Step 2 of 2 for a guest who is not signed in: sign-in inside the popup, the slot is kept. */
   const [step, setStep] = useState<"pick" | "auth">("pick");
   const [signedIn, setSignedIn] = useState(() => Boolean(getToken()));
-  const [noShows, setNoShows] = useState(0);
+  const [loadedNoShows, setLoadedNoShows] = useState<number | null>(null);
   const [booked, setBooked] = useState<BookedReservation | null>(null);
   const [chosenDuration, setChosenDuration] = useState<number | null>(initialDurationMin ?? null);
 
   useEffect(() => {
-    if (!signedIn) {
-      setNoShows(0);
-      return;
-    }
+    if (!signedIn) return;
     let cancelled = false;
     fetchMe()
       .then((user) => {
-        if (!cancelled) setNoShows(user.reliability?.no_shows ?? 0);
+        if (!cancelled) setLoadedNoShows(user.reliability?.no_shows ?? 0);
       })
       .catch(() => {
-        if (!cancelled) setNoShows(0);
+        if (!cancelled) setLoadedNoShows(0);
       });
     return () => {
       cancelled = true;
     };
   }, [signedIn]);
 
+  const noShows = signedIn ? (loadedNoShows ?? 0) : 0;
   const noShowEffect = frequentNoShowEffect(venue, noShows);
 
   // The sign-in step takes focus; a refusal is brought into view inside the scrolling body.
