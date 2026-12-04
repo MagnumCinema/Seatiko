@@ -732,6 +732,60 @@ export async function fetchVenues(cityId = "city-balti"): Promise<Venue[]> {
   return data.venues ?? [];
 }
 
+/** Filters / sort / cursor pages for GET /venues (BACKEND_TASKS №73). Always send `limit` so the API pages. */
+export type CatalogVenuesQuery = {
+  cityId?: string;
+  q?: string;
+  free?: boolean;
+  openNow?: boolean;
+  minRating?: number;
+  cuisine?: readonly string[];
+  priceLevel?: number;
+  sort?: "recommended" | "rating" | "free_tables" | "check_asc" | "check_desc";
+  limit?: number;
+  cursor?: string;
+  bounds?: MapBounds;
+  signal?: AbortSignal;
+};
+
+export type CatalogVenuesPage = {
+  venues: Venue[];
+  total: number;
+  next_cursor?: string;
+};
+
+export async function fetchCatalogVenues(query: CatalogVenuesQuery = {}): Promise<CatalogVenuesPage> {
+  const data = await apiFetch<{ venues: Venue[]; total?: number; next_cursor?: string | null }>(
+    "/api/v1/venues",
+    {
+      auth: false,
+      signal: query.signal,
+      query: {
+        city_id: query.cityId ?? "all",
+        q: query.q?.trim() || undefined,
+        free: query.free ? "true" : undefined,
+        open_now: query.openNow ? "true" : undefined,
+        min_rating: query.minRating,
+        cuisine: query.cuisine?.length ? query.cuisine.join(",") : undefined,
+        price_level: query.priceLevel || undefined,
+        sort: query.sort && query.sort !== "recommended" ? query.sort : undefined,
+        // Always set limit so the server returns total + next_cursor (legacy callers omit it).
+        limit: query.limit ?? 8,
+        cursor: query.cursor,
+        bounds: query.bounds
+          ? [query.bounds.south, query.bounds.west, query.bounds.north, query.bounds.east].join(",")
+          : undefined,
+      },
+    },
+  );
+  const venues = data.venues ?? [];
+  return {
+    venues,
+    total: typeof data.total === "number" ? data.total : venues.length,
+    ...(data.next_cursor ? { next_cursor: data.next_cursor } : {}),
+  };
+}
+
 export async function fetchMapPlaces(
   cityId: string,
   options: {

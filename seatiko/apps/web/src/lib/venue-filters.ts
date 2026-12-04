@@ -186,3 +186,22 @@ export function matchesCatalogFilters(
   }
   return true;
 }
+
+/** Query fields for GET /venues from the catalog URL filters (BACKEND_TASKS №73). */
+export function catalogApiFilters(filters: CatalogFilters): {
+  cityId: string;
+  free?: boolean;
+  openNow?: boolean;
+  minRating?: number;
+  cuisine?: CatalogCuisine[];
+  priceLevel?: number;
+} {
+  return {
+    cityId: filters.city || CATALOG_ALL_CITIES,
+    ...(filters.free ? { free: true } : {}),
+    ...(filters.open ? { openNow: true } : {}),
+    ...(filters.topRated ? { minRating: TOP_RATED_MIN } : {}),
+    ...(filters.cuisines.length ? { cuisine: [...filters.cuisines] } : {}),
+    ...(filters.price ? { priceLevel: filters.price } : {}),
+  };
+}
