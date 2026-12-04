@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
@@ -22,26 +22,38 @@ export function ReviewDialog({
   onClose: () => void;
   onSaved: (review: VenueReview) => void;
 }) {
+  const titleId = useId();
+  if (!res) return <ModalShell open={false} onClose={onClose}>{null}</ModalShell>;
+
+  return (
+    <ModalShell open onClose={onClose} size="sm" labelledBy={titleId} closeOnBackdrop>
+      <ReviewForm key={res.id} res={res} venueName={venueName} titleId={titleId} onClose={onClose} onSaved={onSaved} />
+    </ModalShell>
+  );
+}
+
+function ReviewForm({
+  res,
+  venueName,
+  titleId,
+  onClose,
+  onSaved,
+}: {
+  res: GuestReservation;
+  venueName: string;
+  titleId: string;
+  onClose: () => void;
+  onSaved: (review: VenueReview) => void;
+}) {
   const { locale } = useLocale();
   const copy = getAccountCopy(locale);
-  const titleId = useId();
   const [rating, setRating] = useState(0);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!res) return;
-    setRating(0);
-    setText("");
-    setBusy(false);
-    setError(null);
-  }, [res?.id]);
-
-  if (!res) return <ModalShell open={false} onClose={onClose}>{null}</ModalShell>;
-
   async function submit() {
-    if (!res || rating < 1 || rating > 5 || busy) return;
+    if (rating < 1 || rating > 5 || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -60,8 +72,14 @@ export function ReviewDialog({
   }
 
   return (
-    <ModalShell open onClose={busy ? () => undefined : onClose} size="sm" labelledBy={titleId} closeOnBackdrop={!busy}>
-      <ModalHeader title={copy.reviewTitle} titleId={titleId} kicker={venueName} subtitle={copy.reviewLead} onClose={busy ? undefined : onClose} />
+    <>
+      <ModalHeader
+        title={copy.reviewTitle}
+        titleId={titleId}
+        kicker={venueName}
+        subtitle={copy.reviewLead}
+        onClose={busy ? undefined : onClose}
+      />
       <ModalBody>
         <div className="acc-review-form">
           <div className="acc-review-field">
@@ -116,7 +134,7 @@ export function ReviewDialog({
           {copy.reviewSubmit}
         </Button>
       </ModalFooter>
-    </ModalShell>
+    </>
   );
 }
 
