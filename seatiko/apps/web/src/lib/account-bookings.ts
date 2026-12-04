@@ -34,6 +34,16 @@ export function canCancel(res: Reservation): boolean {
   return res.status === "CONFIRMED" || res.status === "PENDING";
 }
 
+/**
+ * Leave a review only for a finished visit (CHECKED_IN / COMPLETED in history)
+ * that does not already have one (BACKEND_TASKS №61).
+ */
+export function canLeaveReview(res: Reservation, now: Date = new Date()): boolean {
+  if (res.review) return false;
+  if (!["CHECKED_IN", "COMPLETED"].includes(res.status)) return false;
+  return !isUpcoming(res, now);
+}
+
 export type BookingTone = "confirmed" | "pending" | "checked-in" | "cancelled" | "no-show" | "done";
 
 export function bookingTone(res: GuestReservation): BookingTone {

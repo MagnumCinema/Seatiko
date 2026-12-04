@@ -99,4 +99,24 @@ export class ReviewsService {
     await this.repo.recalculateVenueRating(row.venueId);
     return { review: { id: row.id, status: row.status } };
   }
+
+  /** Own reviews keyed by reservation id for GET /reservations (account history). */
+  async forReservations(ids: string[]) {
+    const rows = await this.repo.byReservationIds(ids);
+    return new Map(
+      rows.map((row) => [
+        row.reservationId,
+        {
+          id: row.id,
+          venue_id: row.venueId,
+          rating: row.rating,
+          text: row.text,
+          lang: row.lang,
+          published_at: formatDbTime(row.createdAt),
+          verified_visit: true as const,
+          source: 'seatiko' as const,
+        },
+      ]),
+    );
+  }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Reservation } from "@/lib/api";
-import { bookingTone, canConfirmArrival, canEdit, isUpcoming, isValidPhone, splitBookings } from "@/lib/account-bookings";
+import { bookingTone, canConfirmArrival, canEdit, canLeaveReview, isUpcoming, isValidPhone, splitBookings } from "@/lib/account-bookings";
 import { dietKeyOf, dietStoredValue, plural, getAccountCopy } from "@/lib/account-copy";
 
 const NOW = new Date("2026-12-03T12:00:00Z");
@@ -44,6 +44,17 @@ describe("account bookings", () => {
     expect(canEdit(res({ reserved_for: at(-10) }), NOW)).toBe(false);
     expect(bookingTone(res({ status: "NO_SHOW", reserved_for: at(-3000) }))).toBe("no-show");
     expect(bookingTone(res({ status: "CANCELLED" }))).toBe("cancelled");
+  });
+
+  it("offers a review only for finished visited bookings without one yet", () => {
+    expect(canLeaveReview(res({ status: "CHECKED_IN", reserved_for: at(-3000) }), NOW)).toBe(true);
+    expect(canLeaveReview(res({ status: "COMPLETED", reserved_for: at(-3000) }), NOW)).toBe(true);
+    expect(canLeaveReview(res({ status: "CHECKED_IN", reserved_for: at(30) }), NOW)).toBe(false);
+    expect(canLeaveReview(res({ status: "CONFIRMED", reserved_for: at(-3000) }), NOW)).toBe(false);
+    expect(canLeaveReview(res({ status: "CANCELLED", reserved_for: at(-3000) }), NOW)).toBe(false);
+    expect(
+      canLeaveReview(res({ status: "CHECKED_IN", reserved_for: at(-3000), review: { rating: 5, text: "ok" } }), NOW),
+    ).toBe(false);
   });
 
   it("validates phone numbers loosely", () => {

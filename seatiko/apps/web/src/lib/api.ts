@@ -89,12 +89,16 @@ export type Venue = {
 };
 
 export type VenueReview = {
-  author: string;
+  id?: string;
+  venue_id?: string;
+  author?: string;
   rating: number;
   text: string;
+  lang?: string;
   relative_time?: string;
   /** ISO time the review was written (BACKEND_TASKS №61); shown in the guest's language. */
   published_at?: string;
+  verified_visit?: boolean;
   source?: string;
   profile_url?: string;
 };
@@ -387,6 +391,8 @@ export type Reservation = {
   created_at: string;
   /** Active preorder of this reservation, if any. */
   preorder?: Order;
+  /** The guest's review of this visit, when one exists (BACKEND_TASKS №61). */
+  review?: VenueReview;
   venue_name?: LocalizedString;
   table_number?: number;
   /** Staff list (BACKEND_TASKS №53): the guest's name; the phone only with venue.reservations. */
@@ -1467,6 +1473,29 @@ export async function fetchReservations(): Promise<Reservation[]> {
     "/api/v1/reservations",
   );
   return data.reservations ?? [];
+}
+
+/** Published Seatiko reviews of a venue (BACKEND_TASKS №61). */
+export async function fetchVenueReviews(
+  venueId: string,
+  query: { lang?: string; limit?: number; cursor?: string } = {},
+): Promise<{ reviews: VenueReview[]; next_cursor?: string }> {
+  return apiFetch(`/api/v1/venues/${venueId}/reviews`, {
+    auth: false,
+    query: { lang: query.lang, limit: query.limit, cursor: query.cursor },
+  });
+}
+
+/** One review per visited booking (CHECKED_IN / COMPLETED). */
+export async function createVenueReview(
+  venueId: string,
+  input: { reservation_id: string; rating: number; text?: string; lang: string },
+): Promise<VenueReview> {
+  const data = await apiFetch<{ review: VenueReview }>(`/api/v1/venues/${venueId}/reviews`, {
+    method: "POST",
+    body: input,
+  });
+  return data.review;
 }
 
 export async function openSessionFromQr(token: string): Promise<QrSessionResponse> {
