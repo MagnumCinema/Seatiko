@@ -19,6 +19,13 @@ export type ApplicationStatus =
 
 export type LocalizedString = { ru: string; en: string; ro: string };
 
+/** One open day: HH:MM open/close (close ≤ open = after midnight; equal = round the clock). */
+export type OpeningDayHours = { open: string; close: string };
+/** A dated exception from the weekday hours (BACKEND_TASKS №32). */
+export type HoursException = { date: string; closed: boolean; open?: string; close?: string; note?: string };
+/** Structured weekly hours (Monday first, null = closed) plus dated exceptions. */
+export type OpeningHoursSpec = { week: Array<OpeningDayHours | null>; exceptions: HoursException[] };
+
 export type City = {
   id: string;
   slug: string;
@@ -77,6 +84,8 @@ export type Venue = {
   phone?: string;
   event_phone?: string;
   event_telegram?: string;
+  /** Structured hours when the venue has them (BACKEND_TASKS №32). */
+  opening_hours?: OpeningHoursSpec | null;
 };
 
 export type VenueReview = {
@@ -259,7 +268,14 @@ export type VenueApplication = {
   price_level: number;
   average_check: number;
   photo_urls: string[];
+  /** Chosen cover among photo_urls; empty/missing = first photo (BACKEND_TASKS №25). */
+  cover_url?: string;
   hours_text: string;
+  /** Structured hours when set; hours_text is derived from it (BACKEND_TASKS №32). */
+  opening_hours?: OpeningHoursSpec | null;
+  /** Banquet contacts shown on the guest event inquiry (BACKEND_TASKS №62). */
+  event_phone?: string;
+  event_telegram?: string;
   reject_reason?: string;
   venue_id?: string | null;
   booking_interval_min?: number;
@@ -343,6 +359,10 @@ export type ApplicationUpdate = {
   price_level?: number;
   average_check?: number;
   hours_text?: string;
+  /** Prefer this over hours_text so the API keeps day-off and after-midnight hours (№32). */
+  opening_hours?: OpeningHoursSpec;
+  event_phone?: string;
+  event_telegram?: string;
   /** Change requests only (BACKEND_TASKS №49): photos from uploadChangePhoto, added on approval. */
   add_photos?: string[];
   /** Change requests only: published photos to take down on approval. */
@@ -1318,6 +1338,24 @@ export async function removeApplicationPhoto(
   const data = await apiFetch<{ application: VenueApplication }>(
     `/api/v1/restaurant/applications/${id}/photos`,
     { method: "DELETE", body: { url: photoUrl } },
+  );
+  return data.application;
+}
+
+/** New order of every current photo (BACKEND_TASKS №25); applies at once, including published venues. */
+export async function reorderApplicationPhotos(id: string, photos: string[]): Promise<VenueApplication> {
+  const data = await apiFetch<{ application: VenueApplication }>(
+    `/api/v1/restaurant/applications/${id}/photos/order`,
+    { method: "PATCH", body: { photos } },
+  );
+  return data.application;
+}
+
+/** Cover photo among the venue's photos (BACKEND_TASKS №25); applies at once. */
+export async function setApplicationCover(id: string, url: string): Promise<VenueApplication> {
+  const data = await apiFetch<{ application: VenueApplication }>(
+    `/api/v1/restaurant/applications/${id}/cover`,
+    { method: "PATCH", body: { url } },
   );
   return data.application;
 }

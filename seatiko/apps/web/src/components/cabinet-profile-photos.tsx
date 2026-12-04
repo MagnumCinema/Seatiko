@@ -13,6 +13,8 @@ import {
   ApiError,
   mediaUrl,
   removeApplicationPhoto,
+  reorderApplicationPhotos,
+  setApplicationCover,
   submitProfileChangeRequest,
   uploadApplicationPhoto,
   uploadChangePhoto,
@@ -25,8 +27,9 @@ import { MAX_VENUE_PHOTOS } from "@/lib/venue-profile";
 type Upload = { id: number; name: string };
 
 /**
- * Venue photos: upload (several at once, drag and drop), open, delete while a draft. Once approved or
- * published, new photos and removals go to moderation as one change request (BACKEND_TASKS №49).
+ * Venue photos: upload (several at once, drag and drop), open, delete while a draft.
+ * Order and cover apply at once in any status (BACKEND_TASKS №25). Once approved or
+ * published, new photos and removals go to moderation as one change request (№49).
  */
 export function PhotosSection({
   application,
@@ -58,22 +61,28 @@ export function PhotosSection({
   const t = copy.cabinet.profileTab;
   const ui = copy.cabinet.ui;
   const photos = application.photo_urls ?? [];
+  const coverUrl = application.cover_url && photos.includes(application.cover_url) ? application.cover_url : photos[0] ?? "";
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
-  const [dragging, setDragging] = useState(false);
+  const [fileDragging, setFileDragging] = useState(false);
+  const [dragUrl, setDragUrl] = useState<string | null>(null);
+  const [overUrl, setOverUrl] = useState<string | null>(null);
+  const [orderBusy, setOrderBusy] = useState(false);
   const uploadId = useRef(0);
   // Photo changes under moderation: new uploads and published photos marked for removal.
   const [changing, setChanging] = useState(false);
   const [added, setAdded] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
-  const busy = uploads.length > 0 || removeBusy || sending;
+  const busy = uploads.length > 0 || removeBusy || sending || orderBusy;
   const free = MAX_VENUE_PHOTOS - photos.length;
   const kept = photos.length - removed.length + added.length;
   const freeForChange = MAX_VENUE_PHOTOS - kept;
   const takenDown = new Set(pendingRequests.flatMap((request) => request.patch?.remove_photos ?? []));
   const canChange = changeable && Boolean(onChangeRequest);
+  /** Reorder and cover work on drafts and on live venues (API applies them at once). */
+  const canArrange = (editable || published || changeable) && !changing && photos.length > 1;
 
   function uploadMessage(error: unknown) {
     if (error instanceof ApiError) {
@@ -96,13 +105,13 @@ export function PhotosSection({
     const batch = good.slice(0, free);
     const queued = batch.map((file) => ({ id: (uploadId.current += 1), name: file.name }));
     setUploads(queued);
-    let added = 0;
+    let addedCount = 0;
     let failure: string | null = null;
     for (const [index, file] of batch.entries()) {
       try {
         const updated = await uploadApplicationPhoto(application.id, file);
         onApplicationChange(updated);
-        added += 1;
+        addedCount += 1;
       } catch (problem) {
         failure = uploadMessage(problem);
         if (problem instanceof ApiError && (problem.code === "max_photos" || problem.status === 409)) break;
@@ -111,12 +120,12 @@ export function PhotosSection({
       }
     }
     setUploads([]);
-    if (added) onActivityChange();
-    const addedText = added ? fill(t.photosAdded, { n: added }) : "";
+    if (addedCount) onActivityChange();
+    const addedText = addedCount ? fill(t.photosAdded, { n: addedCount }) : "";
     const skipped = failure ?? (bad === "size" ? ui.photoTooLarge : bad === "type" ? ui.photoWrongType : null);
     if (skipped) onNotice(addedText ? `${addedText}. ${skipped}` : skipped, "error");
-    else if (good.length > batch.length) onNotice(fill(t.photoLimitCut, { max: MAX_VENUE_PHOTOS, n: added }), "error");
-    else if (added) onNotice(addedText);
+    else if (good.length > batch.length) onNotice(fill(t.photoLimitCut, { max: MAX_VENUE_PHOTOS, n: addedCount }), "error");
+    else if (addedCount) onNotice(addedText);
   }
 
   /** New photos for a change request: stored aside until a moderator approves the request. */
@@ -191,6 +200,44 @@ export function PhotosSection({
     }
   }
 
+  async function movePhoto(fromUrl: string, toUrl: string) {
+    if (!canArrange || busy || fromUrl === toUrl) return;
+    const from = photos.indexOf(fromUrl);
+    const to = photos.indexOf(toUrl);
+    if (from < 0 || to < 0) return;
+    const next = [...photos];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    setOrderBusy(true);
+    try {
+      const updated = await reorderApplicationPhotos(application.id, next);
+      onApplicationChange(updated);
+      onActivityChange();
+      onNotice(t.photosReordered);
+    } catch {
+      onNotice(t.photosReorderFailed, "error");
+    } finally {
+      setOrderBusy(false);
+      setDragUrl(null);
+      setOverUrl(null);
+    }
+  }
+
+  async function chooseCover(url: string) {
+    if (!canArrange || busy || url === coverUrl) return;
+    setOrderBusy(true);
+    try {
+      const updated = await setApplicationCover(application.id, url);
+      onApplicationChange(updated);
+      onActivityChange();
+      onNotice(t.coverSet);
+    } catch {
+      onNotice(t.coverSetFailed, "error");
+    } finally {
+      setOrderBusy(false);
+    }
+  }
+
   const dropTarget = editable || changing;
   const addFiles = (files: File[]) => void (changing ? uploadForChange(files) : upload(files));
   const dropProps = dropTarget
@@ -198,14 +245,15 @@ export function PhotosSection({
         onDragOver: (event: DragEvent) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
-          setDragging(true);
+          setFileDragging(true);
         },
         onDragLeave: (event: DragEvent) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFileDragging(false);
         },
         onDrop: (event: DragEvent) => {
           event.preventDefault();
-          setDragging(false);
+          setFileDragging(false);
+          if (dragUrl) return;
           addFiles(Array.from(event.dataTransfer.files));
         },
       }
@@ -222,23 +270,65 @@ export function PhotosSection({
           <p>{t.photosHint}</p>
         </div>
       </div>
-      <div className={`owner-photo-area vp-photos${dragging ? " dragging" : ""}`} id="venue-photos" tabIndex={-1} {...dropProps}>
+      <div className={`owner-photo-area vp-photos${fileDragging ? " dragging" : ""}`} id="venue-photos" tabIndex={-1} {...dropProps}>
         {photos.length === 0 && uploads.length === 0 && !editable ? (
           <p className="vp-empty-value">{t.photosEmpty}</p>
         ) : (
           <div className="photo-grid owner-photo-grid">
             {photos.map((url, index) => {
               const marked = removed.includes(url);
+              const isCover = url === coverUrl;
               return (
-                <div key={url} className={`photo-thumb owner-photo-thumb${marked ? " is-marked" : ""}`}>
+                <div
+                  key={url}
+                  className={`photo-thumb owner-photo-thumb${marked ? " is-marked" : ""}${dragUrl === url ? " is-dragging" : ""}${overUrl === url ? " is-drop-target" : ""}${isCover ? " is-cover" : ""}`}
+                  draggable={canArrange && !busy}
+                  onDragStart={(event) => {
+                    if (!canArrange) return;
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData("text/photo-url", url);
+                    setDragUrl(url);
+                  }}
+                  onDragEnd={() => {
+                    setDragUrl(null);
+                    setOverUrl(null);
+                  }}
+                  onDragOver={(event) => {
+                    if (!dragUrl || dragUrl === url) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    setOverUrl(url);
+                  }}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                      setOverUrl((current) => (current === url ? null : current));
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const from = event.dataTransfer.getData("text/photo-url") || dragUrl;
+                    if (from) void movePhoto(from, url);
+                  }}
+                >
                   <a href={mediaUrl(url)} target="_blank" rel="noreferrer" aria-label={fill(t.openPhoto, { n: index + 1 })}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={mediaUrl(url)} alt={ui.photoAlt.replace("{n}", String(index + 1))} loading="lazy" />
+                    <img src={mediaUrl(url)} alt={ui.photoAlt.replace("{n}", String(index + 1))} loading="lazy" draggable={false} />
                   </a>
-                  {marked ? <span>{t.photoMarked}</span> : index === 0 && <span>{copy.cabinet.cover}</span>}
+                  {marked ? <span>{t.photoMarked}</span> : isCover && <span>{copy.cabinet.cover}</span>}
                   {editable && (
                     <button type="button" className="btn btn--danger-outline btn--sm btn--icon" aria-label={`${ui.deletePhoto} ${index + 1}`} title={ui.deletePhoto} disabled={busy} onClick={() => setRemoving(url)}>
                       ×
+                    </button>
+                  )}
+                  {canArrange && !isCover && (
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm vp-photo-cover"
+                      disabled={busy}
+                      onClick={() => void chooseCover(url)}
+                    >
+                      {t.setCover}
                     </button>
                   )}
                   {changing && !takenDown.has(url) && (
@@ -301,7 +391,7 @@ export function PhotosSection({
           </div>
         )}
         {error && <FieldError id="venue-photos-error">{error}</FieldError>}
-        {editable && photos.length > 1 && <p className="owner-field-hint">{t.coverHint}</p>}
+        {canArrange && <p className="owner-field-hint">{t.coverHint}</p>}
         {(published || changeable) && !changing && (
           <p className="vp-note">
             <LockIcon />
