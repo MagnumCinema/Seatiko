@@ -21,8 +21,15 @@ import {
   weekdayHeads,
 } from "@/lib/date-picker";
 import { googleMapCoordinates } from "@/lib/google-map";
-import { mediaUrl, pickLocale, type VenueApplication } from "@/lib/api";
+import {
+  formatTime,
+  mediaUrl,
+  pickLocale,
+  type AdminPersonCard,
+  type VenueApplication,
+} from "@/lib/api";
 import { getSiteCopy } from "@/lib/site-copy";
+import { StatusBadge } from "@/components/status-badge";
 
 type AdminCopy = ReturnType<typeof getSiteCopy>["admin"];
 type Locale = "ru" | "en" | "ro";
@@ -619,3 +626,139 @@ function ApplicationDetailBody({
 }
 
 export const APP_FILTER_QUEUE: AppFilter = "queue";
+
+const fillTpl = (template: string, values: Record<string, string | number>) =>
+  template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
+
+/** Person card drawer: venues as owner/staff and recent bookings/orders (BACKEND_TASKS №80). */
+export function PersonCardModal({
+  card,
+  locale,
+  intl,
+  copy,
+  roleLabel,
+  formatWhen,
+  busy,
+  onClose,
+}: {
+  card: AdminPersonCard | null;
+  locale: Locale;
+  intl: string;
+  copy: AdminCopy;
+  roleLabel: (role: string) => string;
+  formatWhen: (iso: string) => string;
+  busy: boolean;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  if (!card) return null;
+  const p = card.person;
+  const name = p.display_name?.trim() || `${p.first_name} ${p.last_name}`.trim() || p.email;
+  const people = copy.people;
+
+  return (
+    <ModalShell open onClose={busy ? () => {} : onClose} size="lg" labelledBy={titleId} className="ad-person-card">
+      <ModalHeader title={people.cardTitle} titleId={titleId} onClose={busy ? undefined : onClose} />
+      <ModalBody>
+        <div className="ad-detail-grid">
+          <div>
+            <h3>{name}</h3>
+            <p className="ad-muted">{p.email}</p>
+            {p.phone ? <p className="ad-muted">{p.phone}</p> : null}
+          </div>
+          <dl className="ad-history-kv">
+            <div>
+              <dt>{people.role}</dt>
+              <dd>
+                <span className={`ad-pill${p.role === "admin" ? " is-role-admin" : ""}`}>{roleLabel(p.role)}</span>
+              </dd>
+            </div>
+            <div>
+              <dt>{people.access}</dt>
+              <dd>
+                {p.blocked ? <span className="ad-pill is-blocked">{people.blocked}</span> : <span className="ad-muted">{people.active}</span>}
+              </dd>
+            </div>
+            <div>
+              <dt>Email</dt>
+              <dd>{p.email_verified ? people.verified : people.unverified}</dd>
+            </div>
+            <div>
+              <dt>{people.created}</dt>
+              <dd>{formatTime(p.created_at)}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <section className="ad-person-section">
+          <h4>{people.venues}</h4>
+          {card.venues.length === 0 ? (
+            <p className="ad-muted">{people.emptyVenues}</p>
+          ) : (
+            <ul className="ad-person-list">
+              {card.venues.map((v) => {
+                const venueName = pickLocale(v.name, locale) || pickLocale(v.name, "ru") || "—";
+                const key = `${v.relation}-${v.venue_id ?? v.application_id ?? venueName}-${v.role}`;
+                return (
+                  <li key={key}>
+                    <strong>{venueName}</strong>
+                    <span className="ad-person-meta">
+                      <span className="ad-pill">{v.relation === "owner" ? people.relationOwner : people.relationStaff}</span>
+                      <span className="ad-muted">{v.role_title || v.role}</span>
+                      <StatusBadge status={v.status} />
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section className="ad-person-section">
+          <h4>{people.bookings}</h4>
+          {card.reservations.length === 0 ? (
+            <p className="ad-muted">{people.emptyBookings}</p>
+          ) : (
+            <ul className="ad-person-list">
+              {card.reservations.map((r) => (
+                <li key={r.id}>
+                  <strong>{formatWhen(r.reserved_for)}</strong>
+                  <span className="ad-person-meta">
+                    <span>{pickLocale(r.venue_name, locale) || pickLocale(r.venue_name, "ru") || "—"}</span>
+                    <span className="ad-muted">{fillTpl(people.guests, { n: r.guests })}</span>
+                    <StatusBadge status={r.status} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="ad-person-section">
+          <h4>{people.orders}</h4>
+          {card.orders.length === 0 ? (
+            <p className="ad-muted">{people.emptyOrders}</p>
+          ) : (
+            <ul className="ad-person-list">
+              {card.orders.map((o) => (
+                <li key={o.id}>
+                  <strong>{formatMoney(o.total, intl)}</strong>
+                  <span className="ad-person-meta">
+                    <span>{pickLocale(o.venue_name, locale) || pickLocale(o.venue_name, "ru") || "—"}</span>
+                    <span className="ad-muted">{fillTpl(people.items, { n: o.items_count })}</span>
+                    <StatusBadge status={o.status} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </ModalBody>
+      <ModalFooter>
+        <button type="button" className="btn btn--secondary btn--md" disabled={busy} onClick={onClose}>
+          {people.close}
+        </button>
+      </ModalFooter>
+    </ModalShell>
+  );
+}

@@ -15,6 +15,7 @@ import {
   adminListChangeRequests,
   adminListCompanies,
   adminListOrders,
+  adminGetPerson,
   adminListPeople,
   adminUpdatePerson,
   adminListReservations,
@@ -34,6 +35,7 @@ import {
   type AdminOrderRow,
   type AdminOverview,
   type AdminPerson,
+  type AdminPersonCard,
   type AdminReservationRow,
   type ProfileChangeRequest,
   type User,
@@ -74,6 +76,7 @@ import {
   APP_FILTER_QUEUE,
   AdminDateMenu,
   ApplicationDetailModal,
+  PersonCardModal,
   PhotoLightbox,
   RejectPresets,
   SlaBadge,
@@ -293,6 +296,13 @@ export default function AdminPage() {
   const [detailAppId, setDetailAppId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ urls: string[]; index: number } | null>(null);
   const [confirmChangeId, setConfirmChangeId] = useState<string | null>(null);
+  const [personConfirm, setPersonConfirm] = useState<
+    | { kind: "role"; person: AdminPerson; role: string }
+    | { kind: "block"; person: AdminPerson; blocked: boolean }
+    | null
+  >(null);
+  const [personCard, setPersonCard] = useState<AdminPersonCard | null>(null);
+  const [personCardLoading, setPersonCardLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [activityQ, setActivityQ] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -468,11 +478,27 @@ export default function AdminPage() {
     try {
       const updated = await adminUpdatePerson(person.id, patch);
       setPeople((current) => current.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)));
+      if (personCard?.person.id === updated.id) {
+        setPersonCard((current) => (current ? { ...current, person: { ...current.person, ...updated } } : current));
+      }
       setOk(tr("admin.people.saved", { name: personName(updated) }));
+      setPersonConfirm(null);
     } catch (e) {
       setError(tr(apiErrorKey(e), apiErrorParams(e)));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openPersonCard(person: AdminPerson) {
+    setPersonCardLoading(true);
+    setError(null);
+    try {
+      setPersonCard(await adminGetPerson(person.id));
+    } catch (e) {
+      setError(tr(apiErrorKey(e), apiErrorParams(e)));
+    } finally {
+      setPersonCardLoading(false);
     }
   }
 
@@ -487,6 +513,8 @@ export default function AdminPage() {
     setRejectChangeFor(null);
     setDetailAppId(null);
     setConfirmChangeId(null);
+    setPersonConfirm(null);
+    setPersonCard(null);
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 960px)").matches) {
       window.requestAnimationFrame(() => contentRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     }
@@ -1183,7 +1211,7 @@ export default function AdminPage() {
                 </div>
                 <div className="ad-table-wrap">
                   <p className="ad-note">{copy.people.note}</p>
-                  <table className="ad-table">
+                  <table className="ad-table ad-table--people">
                     <thead>
                       <tr>
                         <th>{copy.people.name}</th>
@@ -1198,7 +1226,14 @@ export default function AdminPage() {
                       {filteredPeople.map((p) => (
                         <tr key={p.id}>
                           <td>
-                            <strong>{personName(p)}</strong>
+                            <button
+                              type="button"
+                              className="ad-link ad-person-open"
+                              disabled={busy || personCardLoading}
+                              onClick={() => void openPersonCard(p)}
+                            >
+                              <strong>{personName(p)}</strong>
+                            </button>
                           </td>
                           <td>{p.email}</td>
                           <td>
@@ -1208,7 +1243,7 @@ export default function AdminPage() {
                               <SelectMenu
                                 value={p.role}
                                 onChange={(value) => {
-                                  if (value !== p.role) void updatePerson(p, { role: value });
+                                  if (value !== p.role) setPersonConfirm({ kind: "role", person: p, role: value });
                                 }}
                                 options={roleOptions.filter((o) => o.value)}
                                 ariaLabel={`${tr("admin.people.role_change")}: ${personName(p)}`}
@@ -1226,9 +1261,9 @@ export default function AdminPage() {
                                 {p.blocked && <span className="ad-pill is-blocked">{tr("admin.people.blocked")}</span>}
                                 <button
                                   type="button"
-                                  className="btn btn--secondary btn--sm"
+                                  className="btn btn--secondary btn--sm ad-access-btn"
                                   disabled={busy}
-                                  onClick={() => void updatePerson(p, { blocked: !p.blocked })}
+                                  onClick={() => setPersonConfirm({ kind: "block", person: p, blocked: !p.blocked })}
                                 >
                                   {p.blocked ? tr("admin.people.unblock") : tr("admin.people.block")}
                                 </button>
@@ -1932,6 +1967,49 @@ export default function AdminPage() {
           if (confirmChangeId) void approveChange(confirmChangeId);
         }}
         onCancel={() => setConfirmChangeId(null)}
+      />
+      <PersonCardModal
+        card={personCard}
+        locale={locale}
+        intl={intl}
+        copy={copy}
+        roleLabel={roleLabel}
+        formatWhen={formatWhen}
+        busy={busy || personCardLoading}
+        onClose={() => setPersonCard(null)}
+      />
+      <ConfirmDialog
+        open={Boolean(personConfirm)}
+        title={
+          personConfirm?.kind === "role"
+            ? tr("admin.people.confirm_role_title")
+            : personConfirm?.blocked
+              ? tr("admin.people.confirm_block_title")
+              : tr("admin.people.confirm_unblock_title")
+        }
+        body={
+          personConfirm?.kind === "role"
+            ? tr("admin.people.confirm_role_body", {
+                name: personName(personConfirm.person),
+                from: roleLabel(personConfirm.person.role),
+                to: roleLabel(personConfirm.role),
+              })
+            : personConfirm
+              ? tr(personConfirm.blocked ? "admin.people.confirm_block_body" : "admin.people.confirm_unblock_body", {
+                  name: personName(personConfirm.person),
+                })
+              : undefined
+        }
+        confirmLabel={tr("admin.people.confirm")}
+        cancelLabel={tr("admin.people.cancel")}
+        tone={personConfirm?.kind === "block" && personConfirm.blocked ? "danger" : "primary"}
+        busy={busy}
+        onConfirm={() => {
+          if (!personConfirm) return;
+          if (personConfirm.kind === "role") void updatePerson(personConfirm.person, { role: personConfirm.role });
+          else void updatePerson(personConfirm.person, { blocked: personConfirm.blocked });
+        }}
+        onCancel={() => setPersonConfirm(null)}
       />
     </PanelShell>
   );

@@ -9,8 +9,10 @@ import {
   profileChangeRequests,
   reservations,
   sessions,
+  staffMembers,
   tables,
   users,
+  venueRoles,
   venues,
   waiterCalls,
 } from '../../database/schema/index.js';
@@ -144,6 +146,67 @@ export class AdminReportsRepository {
       () => count(this.db.select({ n }).from(users).where(where)),
       q,
     );
+  }
+
+  /** One account for the person card (BACKEND_TASKS №80). */
+  async person(id: string) {
+    const [row] = await this.db.select().from(users).where(eq(users.id, id)).limit(1);
+    return row ?? null;
+  }
+
+  /** Venues the person owns (applications) or works at as staff. */
+  async personVenues(userId: string) {
+    const [owned, staff] = await Promise.all([
+      this.db
+        .select({
+          applicationId: applications.id,
+          venueId: applications.venueId,
+          name: applications.name,
+          status: applications.status,
+          updatedAt: applications.updatedAt,
+        })
+        .from(applications)
+        .where(eq(applications.ownerUserId, userId))
+        .orderBy(desc(applications.updatedAt), desc(applications.id)),
+      this.db
+        .select({
+          venueId: staffMembers.venueId,
+          role: staffMembers.role,
+          status: staffMembers.status,
+          roleName: venueRoles.name,
+          venueName: venues.name,
+          createdAt: staffMembers.createdAt,
+        })
+        .from(staffMembers)
+        .leftJoin(venues, eq(venues.id, staffMembers.venueId))
+        .leftJoin(venueRoles, and(eq(venueRoles.venueId, staffMembers.venueId), eq(venueRoles.key, staffMembers.role)))
+        .where(and(eq(staffMembers.userId, userId), inArray(staffMembers.status, ['ACTIVE', 'INVITED', 'PENDING_APPROVAL'])))
+        .orderBy(desc(staffMembers.createdAt), desc(staffMembers.id)),
+    ]);
+    return { owned, staff };
+  }
+
+  /** A guest's latest bookings for the person card. */
+  personReservations(userId: string, limit = 10) {
+    return this.db
+      .select({ r: reservations, venueName: venues.name, tableNumber: tables.number })
+      .from(reservations)
+      .leftJoin(venues, eq(venues.id, reservations.venueId))
+      .leftJoin(tables, eq(tables.id, reservations.tableId))
+      .where(eq(reservations.userId, userId))
+      .orderBy(desc(reservations.reservedFor), desc(reservations.id))
+      .limit(limit);
+  }
+
+  /** A guest's latest orders for the person card. */
+  personOrderIds(userId: string, limit = 10) {
+    return this.db
+      .select({ id: orders.id })
+      .from(orders)
+      .where(eq(orders.userId, userId))
+      .orderBy(desc(orders.createdAt), desc(orders.id))
+      .limit(limit)
+      .then((rows) => rows.map((r) => r.id));
   }
 
   private companyWhere(q: ListQuery, f: CompanyFilter) {

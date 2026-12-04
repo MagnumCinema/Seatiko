@@ -2713,6 +2713,52 @@ export async function adminUpdatePerson(id: string, patch: { role?: string; bloc
   return data.person;
 }
 
+/** Person card: profile, venues as owner/staff, recent bookings and orders (BACKEND_TASKS №80). */
+export type AdminPersonVenue = {
+  application_id?: string;
+  venue_id?: string;
+  name: LocalizedString;
+  relation: "owner" | "staff";
+  role: string;
+  role_title: string;
+  status: string;
+};
+
+export type AdminPersonReservation = {
+  id: string;
+  venue_id: string;
+  venue_name: LocalizedString;
+  table_id: string;
+  table_number: number;
+  guests: number;
+  reserved_for: string;
+  status: string;
+  cancelled_by?: string;
+  created_at: string;
+};
+
+export type AdminPersonOrder = {
+  id: string;
+  venue_id: string;
+  venue_name: LocalizedString;
+  status: string;
+  total: number;
+  paid: boolean;
+  items_count: number;
+  created_at: string;
+};
+
+export type AdminPersonCard = {
+  person: AdminPerson;
+  venues: AdminPersonVenue[];
+  reservations: AdminPersonReservation[];
+  orders: AdminPersonOrder[];
+};
+
+export async function adminGetPerson(id: string): Promise<AdminPersonCard> {
+  return apiFetch<AdminPersonCard>(`/api/v1/admin/people/${encodeURIComponent(id)}`);
+}
+
 export async function adminListCompanies(): Promise<AdminCompany[]> {
   const data = await apiFetch<{ companies: AdminCompany[] }>("/api/v1/admin/companies");
   return data.companies ?? [];
