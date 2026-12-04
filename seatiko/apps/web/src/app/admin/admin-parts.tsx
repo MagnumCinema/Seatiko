@@ -25,6 +25,7 @@ import {
   formatTime,
   mediaUrl,
   pickLocale,
+  type AdminOrderDetail,
   type AdminPersonCard,
   type VenueApplication,
 } from "@/lib/api";
@@ -758,6 +759,212 @@ export function PersonCardModal({
         <button type="button" className="btn btn--secondary btn--md" disabled={busy} onClick={onClose}>
           {people.close}
         </button>
+      </ModalFooter>
+    </ModalShell>
+  );
+}
+
+/**
+ * Order card of the payments tab (BACKEND_TASKS №81): lines, the payment from the payments table and
+ * the refund. Payment at the venue cannot be refunded online, so the button stays off with the reason.
+ */
+export function OrderCardModal({
+  order,
+  loading,
+  failed,
+  locale,
+  intl,
+  copy,
+  formatWhen,
+  busy,
+  onRefund,
+  onClose,
+}: {
+  order: AdminOrderDetail | null;
+  loading: boolean;
+  failed: boolean;
+  locale: Locale;
+  intl: string;
+  copy: AdminCopy;
+  formatWhen: (iso: string) => string;
+  busy: boolean;
+  onRefund: (input: { amount?: number; reason: string }) => void;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const o = copy.orders;
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const p = order?.payment;
+  const left = p?.refundable_amount ?? 0;
+  const parsedAmount = amount ? Number(amount) : left;
+  const amountOk = Number.isInteger(parsedAmount) && parsedAmount >= 1 && parsedAmount <= left && (p?.partial_refunds || parsedAmount === left);
+  const refundNote = p && !p.refundable ? (p.refund_unavailable_reason === "provider_unavailable" ? o.refundVenue : o.refundNothing) : null;
+
+  return (
+    <ModalShell open onClose={busy ? () => {} : onClose} size="lg" labelledBy={titleId} className="ad-order-card">
+      <ModalHeader title={order ? `${o.cardTitle} ${order.check_number || order.id.slice(0, 8)}` : o.cardTitle} titleId={titleId} onClose={busy ? undefined : onClose} />
+      <ModalBody>
+        {loading ? (
+          <p className="ad-muted" role="status">
+            {o.cardLoading}
+          </p>
+        ) : failed || !order || !p ? (
+          <p className="ad-bad" role="alert">
+            {o.cardError}
+          </p>
+        ) : (
+          <>
+            <div className="ad-detail-grid">
+              <div>
+                <h3>{pickLocale(order.venue_name ?? { ru: "", en: "", ro: "" }, locale) || "—"}</h3>
+                <p className="ad-muted">{formatWhen(order.created_at)}</p>
+                {order.guest ? (
+                  <p className="ad-muted">
+                    {o.guestLabel}: {order.guest.name || order.guest.email}
+                  </p>
+                ) : null}
+                {order.reservation ? (
+                  <p className="ad-muted">
+                    {o.booking}: {formatWhen(order.reservation.reserved_for)}
+                  </p>
+                ) : null}
+                {order.session?.table_number ? <p className="ad-muted">{o.table.replace("{n}", String(order.session.table_number))}</p> : null}
+              </div>
+              <dl className="ad-history-kv">
+                <div>
+                  <dt>{o.status}</dt>
+                  <dd>
+                    <StatusBadge status={order.status} />
+                  </dd>
+                </div>
+                <div>
+                  <dt>{o.paymentStatus}</dt>
+                  <dd>{o.paymentStatuses[p.status] ?? p.status}</dd>
+                </div>
+                <div>
+                  <dt>{o.paymentMethod}</dt>
+                  <dd>{p.method ? (o.methods[p.method] ?? p.method) : "—"}</dd>
+                </div>
+                {p.provider ? (
+                  <div>
+                    <dt>{o.paymentProvider}</dt>
+                    <dd>{o.providers[p.provider] ?? p.provider}</dd>
+                  </div>
+                ) : null}
+                {p.paid_at ? (
+                  <div>
+                    <dt>{o.paidAt}</dt>
+                    <dd>{formatWhen(p.paid_at)}</dd>
+                  </div>
+                ) : null}
+                {p.check_number ? (
+                  <div>
+                    <dt>{o.checkNumber}</dt>
+                    <dd>{p.check_number}</dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt>{o.amount}</dt>
+                  <dd>{formatMoney(p.amount, intl)}</dd>
+                </div>
+                {p.refunded_amount > 0 ? (
+                  <div>
+                    <dt>{o.refunded}</dt>
+                    <dd>{formatMoney(p.refunded_amount, intl)}</dd>
+                  </div>
+                ) : null}
+              </dl>
+            </div>
+
+            <section className="ad-person-section">
+              <h4>{o.items}</h4>
+              <ul className="ad-person-list">
+                {order.items.map((it, i) => (
+                  <li key={`${it.menu_item_id}-${i}`}>
+                    <strong>{pickLocale(it.name, locale) || pickLocale(it.name, "ru") || "—"}</strong>
+                    <span className="ad-person-meta">
+                      <span className="ad-muted">
+                        {it.qty} × {formatMoney(it.price, intl)}
+                      </span>
+                      <span>{formatMoney(it.line_total, intl)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            {p.refunds.length ? (
+              <section className="ad-person-section">
+                <h4>{o.refunds}</h4>
+                <ul className="ad-person-list">
+                  {p.refunds.map((r) => (
+                    <li key={r.id}>
+                      <strong>{formatMoney(r.amount, intl)}</strong>
+                      <span className="ad-person-meta">
+                        <span className="ad-muted">{formatWhen(r.created_at)}</span>
+                        <span className="ad-pill">{r.status}</span>
+                        {r.reason ? <span className="ad-muted">{r.reason}</span> : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
+            <section className="ad-person-section ad-refund">
+              {refundNote ? (
+                <p className="ad-refund-note" role="note">
+                  {refundNote}
+                </p>
+              ) : null}
+              {refundOpen && p.refundable ? (
+                <div className="ad-reject ad-refund-form">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{o.refundAmount}</span>
+                    <input
+                      className="ad-search"
+                      inputMode="numeric"
+                      value={amount}
+                      placeholder={String(left)}
+                      disabled={busy || !p.partial_refunds}
+                      onChange={(e) => setAmount(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    />
+                  </label>
+                  <textarea value={reason} maxLength={500} placeholder={o.refundReason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+                </div>
+              ) : null}
+            </section>
+          </>
+        )}
+      </ModalBody>
+      <ModalFooter>
+        <button type="button" className="btn btn--secondary btn--md" disabled={busy} onClick={onClose}>
+          {o.close}
+        </button>
+        {p ? (
+          refundOpen && p.refundable ? (
+            <button
+              type="button"
+              className="btn btn--danger btn--md"
+              disabled={busy || !amountOk || reason.trim().length < 1}
+              onClick={() => onRefund({ amount: amount ? parsedAmount : undefined, reason: reason.trim() })}
+            >
+              {o.refundConfirm}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--danger-outline btn--md"
+              disabled={!p.refundable || busy}
+              title={refundNote ?? undefined}
+              onClick={() => setRefundOpen(true)}
+            >
+              {o.refund}
+            </button>
+          )
+        ) : null}
       </ModalFooter>
     </ModalShell>
   );

@@ -956,3 +956,17 @@ html[data-theme="light"] .ad-date-popover {
     max-width: 7.5rem;
   }
 }
+
+/* Order card: payment and refund (BACKEND_TASKS №81). */
+.ad-refund-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--site-border);
+  background: color-mix(in srgb, var(--site-fg) 3%, transparent);
+  color: var(--site-muted);
+  font-size: 0.84rem;
+}
+.ad-order-card .modal-footer .btn,
+.ad-order-card .btn { white-space: nowrap; }
+.ad-refund-form .ad-filter-field { max-width: 240px; }

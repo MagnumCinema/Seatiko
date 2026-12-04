@@ -56,6 +56,12 @@ export const envSchema = z.object({
    */
   SSE_MAX_STREAM_SECONDS: z.coerce.number().int().min(0).default(process.env.VERCEL ? 240 : 0),
 
+  /**
+   * Payment provider adapter (docs/PAYMENTS.md). `venue` (default): guests pay at the venue, nothing is
+   * charged online, refunds and booking deposits are off. A bank adapter adds its own env vars.
+   */
+  PAYMENTS_PROVIDER: z.string().trim().toLowerCase().default('venue'),
+
   /** Apply pending database migrations when the app starts. */
   DB_MIGRATE_ON_START: z.stringbool().default(true),
   /** Seed demo-state.json automatically on startup only when the users table is empty. */

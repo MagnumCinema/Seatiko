@@ -64,9 +64,18 @@ describe('QR session, order, waiter call, payment', () => {
     expect(mine.body.orders.map((o: any) => o.id)).toContain(orderId);
     expect((await api('GET', `/api/v1/orders/${orderId}`, { token: guest.token })).body.order.id).toBe(orderId);
 
-    const paid = await api('POST', '/api/v1/payments', { token: guest.token, body: { order_id: orderId, method: 'app' } });
-    expect(paid.status).toBe(200);
-    expect(paid.body.order).toMatchObject({ status: 'PAID', payment_method: 'app', paid_at: expect.any(String) });
+    // Only payment at the venue is connected (BACKEND_TASKS №6): nothing is charged in the app.
+    expect((await api('GET', '/api/v1/payments/methods')).body).toMatchObject({ provider: 'venue', methods: ['venue'], online_payments: false, deposits: false });
+    const inApp = await api('POST', '/api/v1/payments', { token: guest.token, body: { order_id: orderId, method: 'app' } });
+    expect(inApp.status).toBe(409);
+    expect(inApp.body.error).toBe('provider_unavailable');
+    const atVenue = await api('POST', '/api/v1/payments', { token: guest.token, body: { order_id: orderId, method: 'venue' } });
+    expect(atVenue.status).toBe(200);
+    expect(atVenue.body).toMatchObject({ status: 'pending', order: { payment_method: 'venue' } });
+    const paid = await api('PATCH', `/api/v1/staff/orders/${orderId}`, { token: staff, body: { status: 'PAID', venue_id: venue.venueId } });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(200);
+    expect(paid.body.order).toMatchObject({ status: 'PAID', payment_method: 'venue', paid_at: expect.any(String) });
+    expect((await api('POST', '/api/v1/payments/webhook/venue', { body: {} })).status).toBe(404);
 
     const closed = await api('POST', `/api/v1/sessions/${session.id}/close`, { token: guest.token });
     expect(closed.status).toBe(200);

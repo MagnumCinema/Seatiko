@@ -16,6 +16,8 @@ import {
   adminListCompanies,
   adminListOrders,
   adminGetPerson,
+  adminGetOrder,
+  adminRefundOrder,
   adminListPeople,
   adminUpdatePerson,
   adminListAudit,
@@ -34,6 +36,7 @@ import {
   type AdminCompany,
   type AdminCRMStatus,
   type AdminOrderRow,
+  type AdminOrderDetail,
   type AdminOverview,
   type AdminOverviewTrend,
   type AdminPerson,
@@ -87,6 +90,7 @@ import {
   AdminDateMenu,
   ApplicationDetailModal,
   PersonCardModal,
+  OrderCardModal,
   PhotoLightbox,
   RejectPresets,
   SlaBadge,
@@ -372,6 +376,9 @@ export default function AdminPage() {
   >(null);
   const [personCard, setPersonCard] = useState<AdminPersonCard | null>(null);
   const [personCardLoading, setPersonCardLoading] = useState(false);
+  // Order card of the payments tab (BACKEND_TASKS №81).
+  const [orderCard, setOrderCard] = useState<{ id: string; order: AdminOrderDetail | null; failed: boolean } | null>(null);
+  const [orderBusy, setOrderBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [activityQ, setActivityQ] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -586,6 +593,34 @@ export default function AdminPage() {
       setError(tr(apiErrorKey(e), apiErrorParams(e)));
     } finally {
       setPersonCardLoading(false);
+    }
+  }
+
+  async function openOrderCard(id: string) {
+    setOrderCard({ id, order: null, failed: false });
+    try {
+      const order = await adminGetOrder(id);
+      setOrderCard((current) => (current?.id === id ? { id, order, failed: false } : current));
+    } catch {
+      setOrderCard((current) => (current?.id === id ? { id, order: null, failed: true } : current));
+    }
+  }
+
+  async function refundOrder(input: { amount?: number; reason: string }) {
+    if (!orderCard?.order) return;
+    const id = orderCard.id;
+    setOrderBusy(true);
+    setError(null);
+    try {
+      // One key per attempt from this card: a retried request returns the same refund.
+      const key = `refund-${id}-${Date.now()}`;
+      await adminRefundOrder(id, { ...input, idempotency_key: key });
+      setOrderCard({ id, order: await adminGetOrder(id), failed: false });
+      setOk(copy.orders.refundDone);
+    } catch (e) {
+      setError(e instanceof ApiError && e.code === "provider_unavailable" ? copy.orders.refundVenue : copy.orders.refundFailed);
+    } finally {
+      setOrderBusy(false);
     }
   }
 
@@ -1561,7 +1596,9 @@ export default function AdminPage() {
                     {filteredOrders.map((o) => (
                       <tr key={o.id}>
                         <td>
-                          <strong title={o.id}>{formatOrderId(o.id)}</strong>
+                          <button type="button" className="ad-link ad-person-open" title={copy.orders.open} onClick={() => void openOrderCard(o.id)}>
+                            <strong title={o.id}>{formatOrderId(o.id)}</strong>
+                          </button>
                           <div className="ad-muted">{formatWhen(o.created_at)}</div>
                         </td>
                         <td>{nameOf(o)}</td>
@@ -2236,6 +2273,21 @@ export default function AdminPage() {
         }}
         onCancel={() => setConfirmChangeId(null)}
       />
+      {orderCard ? (
+        <OrderCardModal
+          key={orderCard.id}
+          order={orderCard.order}
+          loading={!orderCard.order && !orderCard.failed}
+          failed={orderCard.failed}
+          locale={locale}
+          intl={intl}
+          copy={copy}
+          formatWhen={formatWhen}
+          busy={orderBusy}
+          onRefund={(input) => void refundOrder(input)}
+          onClose={() => setOrderCard(null)}
+        />
+      ) : null}
       <PersonCardModal
         card={personCard}
         locale={locale}

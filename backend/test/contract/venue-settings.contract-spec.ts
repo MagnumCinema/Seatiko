@@ -19,6 +19,15 @@ describe('venue booking settings (№39)', () => {
     expect((await rules({ min_party_size: 6, max_party_size: 4 })).status).toBe(400);
   });
 
+  it('a booking deposit waits for online payments (№41, №6)', async () => {
+    expect((await api('GET', `/api/v1/venues/${venue.venueId}`)).body.venue.deposit_amount).toBe(0);
+    const on = await rules({ deposit_amount: 200 });
+    expect(on.status).toBe(409);
+    expect(on.body.error).toBe('provider_unavailable');
+    expect((await rules({ deposit_amount: -5 })).status).toBe(400);
+    expect((await rules({ deposit_amount: 0 })).status).toBe(200);
+  });
+
   it('a longer window opens later days; a larger party than the venue books is sent to a banquet request', async () => {
     const guest = await newGuest('settings-far');
     expect((await book(guest.token, { table_id: venue.tables[0].id, reserved_for: localTime(10, '13:00') })).body).toMatchObject({ error: 'invalid_time', reason: 'too_far' });

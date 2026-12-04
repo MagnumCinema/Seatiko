@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { z } from 'zod';
 import type { Env } from '../../config/env.schema.js';
@@ -19,6 +19,12 @@ const ORDER_STATUSES = ['DRAFT', 'SUBMITTED', 'PREPARING', 'READY', 'SERVED', 'P
 
 const reason = z.string().trim().min(1, 'reason_required').max(500, 'reason_too_long');
 const cancelBody = z.object({ reason });
+/** No amount = everything still refundable; the key makes a retried request return the same refund. */
+const refundBody = z.object({
+  amount: z.number().int('invalid_amount').positive('invalid_amount').optional(),
+  reason,
+  idempotency_key: z.string().trim().optional(),
+});
 const pauseBody = z.object({ paused: z.boolean(), reason: z.string().trim().max(500, 'reason_too_long').optional() });
 const syncBody = z.object({
   object: z.enum(Object.keys(SYNC_OBJECTS) as [SyncObject, ...SyncObject[]], { message: 'invalid_object' }),
@@ -137,6 +143,19 @@ export class AdminController {
   @Get('orders/:id')
   async order(@Param('id') id: string) {
     return { order: await this.admin.order(id) };
+  }
+
+  /**
+   * Refund an order, full or partial (BACKEND_TASKS №81), through the provider that took the money.
+   * `idempotency_key` in the body or the Idempotency-Key header. 409 provider_unavailable while orders
+   * are paid at the venue (nothing to return online); 409 not_refundable when nothing is left to return.
+   */
+  @Post('orders/:id/refund')
+  @HttpCode(200)
+  refund(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body({ schema: refundBody }) body: z.infer<typeof refundBody>, @Headers('idempotency-key') header?: string) {
+    const key = body.idempotency_key || header?.trim() || '';
+    if (key.length < 8 || key.length > 200) throw badRequest('invalid_idempotency_key');
+    return this.admin.refundOrder(user.id, id, { amount: body.amount, reason: body.reason, idempotencyKey: key });
   }
 
   /**

@@ -103,6 +103,8 @@ export const venues = pgTable(
      * null = default confirm (bookings wait for the venue).
      */
     noShowLimitAction: text(),
+    /** MDL a guest pays online to hold a booking (BACKEND_TASKS №41); 0 = no deposit. Needs an online payment provider. */
+    depositAmount: integer().notNull().default(0),
     /** Minutes before the booking the kitchen gets a preorder; null = the default (30), 0 = at the booking time. */
     preorderLeadMin: integer(),
     hoursText: text().notNull().default(''),

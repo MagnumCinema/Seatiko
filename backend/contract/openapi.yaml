@@ -3098,7 +3098,11 @@ paths:
       summary: Pay Order
       tags:
         - Dining
-      description: Updates the demo payment state for an existing order.
+      description: >-
+        method venue: the guest pays at the venue (a table order is served); staff close it as PAID, which records
+        the payment. method app: through the online payment provider (BACKEND_TASKS №6, docs/PAYMENTS.md) —
+        409 provider_unavailable while only payment at the venue is connected; with a provider the answer carries
+        a pending `payment` with `checkout_url` and the order turns PAID on the provider's webhook.
       security:
         - BearerAuth: []
       requestBody:
@@ -3119,6 +3123,67 @@ paths:
                     $ref: '#/components/schemas/Order'
                   status:
                     type: string
+                    enum: [paid, pending]
+                  payment:
+                    $ref: '#/components/schemas/PaymentStart'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/payments/methods:
+    get:
+      operationId: PaymentMethods
+      summary: How guests can pay now (BACKEND_TASKS №6)
+      description: provider venue = payment at the venue only; online payments, refunds and booking deposits are off.
+      tags:
+        - Dining
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  provider: { type: string, example: venue }
+                  methods:
+                    type: array
+                    items: { type: string, enum: [venue, online] }
+                  online_payments: { type: boolean }
+                  refunds: { type: boolean }
+                  partial_refunds: { type: boolean }
+                  deposits: { type: boolean }
+  /api/v1/payments/webhook/{provider}:
+    post:
+      operationId: PaymentWebhook
+      summary: A payment provider's callback (BACKEND_TASKS №6)
+      description: >-
+        Verified by the provider's adapter over the raw body (401 invalid_signature otherwise) and applied once:
+        a repeated or out-of-order event changes nothing and still answers 200. 404 for a provider without
+        webhooks (venue) or one that is not configured.
+      tags:
+        - Dining
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  result: { type: string, enum: [applied, duplicate, ignored] }
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/staff/waiter-calls:
@@ -7278,7 +7343,10 @@ paths:
     get:
       operationId: AdminGetOrder
       summary: One order for the payments tab (BACKEND_TASKS №81)
-      description: Lines with sums, payment state, the guest, the table session and the booking. Refunds wait for a payment provider (payment.refundable is false).
+      description: >-
+        Lines with sums, the payment from the payments table (BACKEND_TASKS №6), the guest, the table session and the
+        booking. payment.refundable is true only when the payment's provider can return money; payment taken at the
+        venue never is (refund_unavailable_reason provider_unavailable).
       tags:
         - Administration
       security:
@@ -7295,6 +7363,59 @@ paths:
                 properties:
                   order:
                     $ref: '#/components/schemas/AdminOrderDetail'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/orders/{id}/refund:
+    post:
+      operationId: AdminRefundOrder
+      summary: Refund an order, full or partial (BACKEND_TASKS №81)
+      description: >-
+        Through the provider that took the money; journaled as payment.refunded (payment.refund_failed when the provider
+        refuses, 503 provider_error). The same idempotency key returns the same refund (409 idempotency_key_reused for
+        another order). 409 provider_unavailable while orders are paid at the venue; 409 not_refundable when nothing
+        is left to return; 400 invalid_amount above it.
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+          description: Alternative to idempotency_key in the body.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                amount:
+                  type: integer
+                  minimum: 1
+                  description: MDL; omitted = everything still refundable.
+                reason:
+                  type: string
+                  maxLength: 500
+                idempotency_key:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  refund:
+                    $ref: '#/components/schemas/PaymentRefund'
+                  payment:
+                    $ref: '#/components/schemas/OrderPayment'
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/audit:
@@ -8206,6 +8327,52 @@ components:
         created_at:
           type: string
           format: date-time
+    PaymentStart:
+      type: object
+      description: A payment started with an online provider; the guest pays on checkout_url.
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [order, deposit] }
+        status: { type: string, enum: [PENDING, PAID, FAILED, REFUNDED, PARTIALLY_REFUNDED, CANCELLED] }
+        amount: { type: integer }
+        currency: { type: string, example: MDL }
+        provider: { type: string }
+        checkout_url: { type: string }
+    PaymentRefund:
+      type: object
+      properties:
+        id: { type: string }
+        payment_id: { type: string }
+        amount: { type: integer }
+        status: { type: string, enum: [PENDING, SUCCEEDED, FAILED] }
+        reason: { type: string }
+        failure_reason: { type: string }
+        created_at: { type: string, format: date-time }
+    OrderPayment:
+      type: object
+      description: The order's payment (BACKEND_TASKS №6, №81). Orders without a payment row show UNPAID / CANCELLED / PAID from the order.
+      properties:
+        id: { type: string, nullable: true }
+        status: { type: string, enum: [PAID, UNPAID, CANCELLED, PENDING, FAILED, REFUNDED, PARTIALLY_REFUNDED] }
+        method: { type: string, nullable: true }
+        provider: { type: string, nullable: true, example: venue }
+        paid_at: { type: string, format: date-time, nullable: true }
+        check_number: { type: string, nullable: true }
+        amount: { type: integer }
+        currency: { type: string, example: MDL }
+        refunded_amount: { type: integer }
+        refundable_amount: { type: integer }
+        refundable: { type: boolean }
+        partial_refunds: { type: boolean }
+        refund_unavailable_reason:
+          type: string
+          nullable: true
+          enum: [provider_unavailable, not_refundable]
+          description: provider_unavailable = the provider that took the money cannot return it (payment at the venue).
+        refunds:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentRefund'
     AdminOrderDetail:
       allOf:
         - $ref: '#/components/schemas/Order'
@@ -8222,14 +8389,7 @@ components:
                 email: { type: string }
                 phone: { type: string }
             payment:
-              type: object
-              properties:
-                status: { type: string, enum: [PAID, UNPAID, CANCELLED] }
-                method: { type: string, nullable: true }
-                paid_at: { type: string, format: date-time, nullable: true }
-                check_number: { type: string, nullable: true }
-                amount: { type: integer }
-                refundable: { type: boolean }
+              $ref: '#/components/schemas/OrderPayment'
             session:
               type: object
               nullable: true
@@ -8694,6 +8854,11 @@ components:
           nullable: true
           enum: [off, confirm, block]
           description: off = no restriction; confirm = PENDING; block = 409 frequent_no_shows; null = confirm (№41).
+        deposit_amount:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: MDL a guest pays online to hold a booking; 0 = none (№41). Above 0 needs an online payment provider (409 provider_unavailable otherwise).
         waitlist_call_min:
           type: integer
           nullable: true
@@ -9371,6 +9536,10 @@ components:
         cancelled_late:
           type: boolean
           description: The guest cancelled later than the venue's free_cancel_before_min (omitted otherwise).
+        deposit:
+          allOf:
+            - $ref: '#/components/schemas/PaymentStart'
+          description: Only on creation, when the venue asks a deposit and an online payment provider is connected (№41); never with payment at the venue.
         undo_until:
           type: string
           format: date-time
@@ -9980,6 +10149,9 @@ components:
           type: string
           enum: [off, confirm, block]
           description: The value in force. What happens at the no-show limit (№41).
+        deposit_amount:
+          type: integer
+          description: MDL booking deposit (№41); 0 = none. Taken only when an online payment provider is connected.
         hours_text:
           type: string
           description: Opening hours line in venue local time, e.g. "Пн–Вс 10:00–22:00".

@@ -43,6 +43,7 @@ describe('AdminService.person (№80)', () => {
       {} as never,
       { now: () => NOW } as never,
       {} as never,
+      {} as never,
     );
   });
 
