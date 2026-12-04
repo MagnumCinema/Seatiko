@@ -1,9 +1,9 @@
-import { api, DEMO, localTime, login, newGuest, newOwner, pngBlob, publishedVenue, VENUE_PROFILE as profile } from './client.js';
+import { api, DEMO, joinTeam, localTime, login, newGuest, newOwner, pngBlob, publishedVenue, VENUE_PROFILE as profile } from './client.js';
 
 // The admin console: BACKEND_TASKS №75 (search, filters, pages), №76 (the owner hears of moderation),
-// №77 (assignee and internal notes), №78 (suspend a published venue, reject an approved one), №81 (an
-// order's card), №82 (the restaurant drawer, pausing bookings), №83 (support cancels a booking),
-// №84 (one object to the CRM), №85 (overview period and trends).
+// №77 (assignee and internal notes), №78 (suspend a published venue, reject an approved one), №80 (person
+// card), №81 (an order's card), №82 (the restaurant drawer, pausing bookings), №83 (support cancels a
+// booking), №84 (one object to the CRM), №85 (overview period and trends).
 
 let admin: string;
 let venue: Awaited<ReturnType<typeof publishedVenue>>;
@@ -189,6 +189,35 @@ describe('suspending a published venue (№78)', () => {
 
     const draft = await submitted();
     expect((await adm(`/applications/${draft.id}/suspend`, { body: { reason: 'x' } }, 'POST')).body.error).toBe('not_published');
+  });
+});
+
+describe('person card (№80)', () => {
+  it('shows profile, venues as owner/staff, and recent bookings', async () => {
+    const guest = await newGuest('person-card');
+    const booked = await api('POST', '/api/v1/reservations', {
+      token: guest.token,
+      body: { venue_id: venue.venueId, table_id: venue.tables[2].id, guests: 2, reserved_for: localTime(5, '15:00') },
+    });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+
+    const joined = await joinTeam(venue.venueId, venue.ownerToken, guest, { role: 'waiter' });
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+
+    const card = await adm(`/people/${guest.user.id}`);
+    expect(card.status, JSON.stringify(card.body)).toBe(200);
+    expect(card.body.person).toMatchObject({ id: guest.user.id, email: guest.email, blocked: false });
+    expect(card.body.venues.some((v: any) => v.venue_id === venue.venueId && v.relation === 'staff' && v.role === 'waiter')).toBe(true);
+    expect(card.body.reservations.some((r: any) => r.id === booked.body.reservation.id)).toBe(true);
+    expect(Array.isArray(card.body.orders)).toBe(true);
+
+    const ownerId = (await api('GET', '/api/v1/me', { token: venue.ownerToken })).body.user.id;
+    const ownerCard = await adm(`/people/${ownerId}`);
+    expect(ownerCard.status).toBe(200);
+    expect(ownerCard.body.venues.some((v: any) => v.application_id === venue.appId && v.relation === 'owner' && v.role === 'owner')).toBe(true);
+
+    expect((await adm('/people/no-such-user')).body).toEqual({ error: 'user_not_found' });
+    expect((await api('GET', `/api/v1/admin/people/${guest.user.id}`, { token: guest.token })).status).toBe(403);
   });
 });
 
