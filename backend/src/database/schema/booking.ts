@@ -17,6 +17,11 @@ export const reservations = pgTable(
     durationMin: integer().notNull().default(0),
     /** PENDING (waits for the venue) | CONFIRMED | CHECKED_IN | CANCELLED | NO_SHOW */
     status: text().notNull(),
+    /**
+     * Why a PENDING booking waits for the venue (BACKEND_TASKS №41): '' | large_party | frequent_no_shows.
+     * Cleared when the booking leaves PENDING.
+     */
+    pendingReason: text().notNull().default(''),
     /** Who cancelled: '' | guest | venue | system | support (Seatiko support from the admin console, BACKEND_TASKS №83). */
     cancelledBy: text().notNull().default(''),
     /** The venue's reason, shown to the guest. */

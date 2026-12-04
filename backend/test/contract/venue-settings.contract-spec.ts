@@ -69,6 +69,42 @@ describe('late cancellations and no-shows (№41)', () => {
     expect(list.find((x: any) => x.id === r.body.reservation.id)).toMatchObject({ cancelled_late: true, guest_no_shows: 0, guest_late_cancellations: 1 });
     await rules({ free_cancel_before_min: null });
   });
+
+  it('defaults: after 3 no-shows need confirmation; the API shows the values in force', async () => {
+    const v = (await api('GET', `/api/v1/venues/${venue.venueId}`)).body.venue;
+    expect(v).toMatchObject({ no_show_limit: 3, no_show_limit_action: 'confirm' });
+  });
+
+  it('off: no restriction even when the limit is zero', async () => {
+    await rules({ no_show_limit: 0, no_show_limit_action: 'off' });
+    const guest = await newGuest('noshow-off');
+    const r = await book(guest.token, { table_id: venue.tables[0].id, reserved_for: localTime(2, '14:00') });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.reservation.status).toBe('CONFIRMED');
+    await api('POST', `/api/v1/reservations/${r.body.reservation.id}/cancel`, { token: guest.token });
+    await rules({ no_show_limit: null, no_show_limit_action: null });
+  });
+
+  it('confirm: zero is a stored value — every booking waits for the venue', async () => {
+    await rules({ no_show_limit: 0, no_show_limit_action: 'confirm' });
+    expect((await api('GET', `/api/v1/venues/${venue.venueId}`)).body.venue).toMatchObject({ no_show_limit: 0, no_show_limit_action: 'confirm' });
+    const guest = await newGuest('noshow-confirm');
+    const r = await book(guest.token, { table_id: venue.tables[1].id, reserved_for: localTime(2, '15:00') });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.reservation).toMatchObject({ status: 'PENDING', pending_reason: 'frequent_no_shows' });
+    const list = (await api('GET', '/api/v1/restaurant/reservations', { token: venue.ownerToken })).body.reservations;
+    expect(list.find((x: any) => x.id === r.body.reservation.id)).toMatchObject({ pending_reason: 'frequent_no_shows', guest_no_shows: 0 });
+    await api('POST', `/api/v1/restaurant/reservations/${r.body.reservation.id}/decline`, { token: venue.ownerToken, body: { reason: 'тест' } });
+    await rules({ no_show_limit: null, no_show_limit_action: null });
+  });
+
+  it('block: zero is a stored value — create is rejected with a clear code', async () => {
+    await rules({ no_show_limit: 0, no_show_limit_action: 'block' });
+    const guest = await newGuest('noshow-block');
+    const refused = await book(guest.token, { table_id: venue.tables[2].id, reserved_for: localTime(2, '16:00') });
+    expect(refused.body).toMatchObject({ error: 'frequent_no_shows', no_shows: 0, limit: 0 });
+    await rules({ no_show_limit: null, no_show_limit_action: null });
+  });
 });
 
 describe('booking rules of an unpublished venue (№37)', () => {

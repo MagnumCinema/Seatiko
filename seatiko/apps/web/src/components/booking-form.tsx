@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ApiError,
   createReservation,
+  fetchMe,
   fetchReservations,
   fetchVenueSchedule,
   getToken,
@@ -14,6 +15,7 @@ import {
   type VenueScheduleSlot,
 } from "@/lib/api";
 import { apiErrorKey } from "@/lib/api-error-message";
+import { frequentNoShowEffect } from "@/lib/no-show-policy";
 import {
   BOOKING_DAYS_AHEAD,
   DEFAULT_SLOT_STEP_MIN,
@@ -134,8 +136,29 @@ export function BookingForm({
   /** Step 2 of 2 for a guest who is not signed in: sign-in inside the popup, the slot is kept. */
   const [step, setStep] = useState<"pick" | "auth">("pick");
   const [signedIn, setSignedIn] = useState(() => Boolean(getToken()));
+  const [noShows, setNoShows] = useState(0);
   const [booked, setBooked] = useState<BookedReservation | null>(null);
   const [chosenDuration, setChosenDuration] = useState<number | null>(initialDurationMin ?? null);
+
+  useEffect(() => {
+    if (!signedIn) {
+      setNoShows(0);
+      return;
+    }
+    let cancelled = false;
+    fetchMe()
+      .then((user) => {
+        if (!cancelled) setNoShows(user.reliability?.no_shows ?? 0);
+      })
+      .catch(() => {
+        if (!cancelled) setNoShows(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn]);
+
+  const noShowEffect = frequentNoShowEffect(venue, noShows);
 
   // The sign-in step takes focus; a refusal is brought into view inside the scrolling body.
   const authRef = useRef<HTMLDivElement>(null);
@@ -568,6 +591,16 @@ export function BookingForm({
           <summary>{t("venue.rules_title")}</summary>
           <VenueBookingRules rules={rules} allowPreorder={venue.allow_preorder !== false} compact />
         </details>
+        {signedIn && noShowEffect === "confirm" ? (
+          <p className="web-book-muted" role="status">
+            {t("res.noshow_confirm_notice", { n: noShows })}
+          </p>
+        ) : null}
+        {signedIn && noShowEffect === "block" ? (
+          <p className="web-book-error" role="alert">
+            {t("res.noshow_block_notice", { n: noShows })}
+          </p>
+        ) : null}
         {errorKey && (
           <div ref={errorRef} className="web-book-error booking-form-error" role="alert">
             <p>{t(errorKey)}</p>
@@ -598,8 +631,9 @@ export function BookingForm({
         <Button
           size="lg"
           className="bk-cta"
-          // Only blocked while sending: with no bookable time a press says why (book()).
+          // Only blocked while sending or the venue refuses frequent no-shows; empty slots still explain on press.
           loading={busy}
+          disabled={signedIn && noShowEffect === "block"}
           onClick={() => void book()}
         >
           {selectedDate

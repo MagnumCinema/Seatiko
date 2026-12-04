@@ -1,6 +1,6 @@
 import { clampX, clampY, validBookingRules } from './venue-rules.js';
 
-const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, sessionStartBeforeMin: 60, releaseBeforeMin: 15, maxLateArrivalMin: 30, visitDurationMin: 90, maxVisitDurationMin: 180, confirmMinGuests: null, waitlistCallMin: null, bookingHorizonDays: null, minNoticeMin: null, minPartySize: null, maxPartySize: null, turnoverBufferMin: null, freeCancelBeforeMin: null };
+const base = { bookingIntervalMin: 30, holdMinutes: 15, preorderLeadMin: 30, sessionStartBeforeMin: 60, releaseBeforeMin: 15, maxLateArrivalMin: 30, visitDurationMin: 90, maxVisitDurationMin: 180, confirmMinGuests: null, waitlistCallMin: null, bookingHorizonDays: null, minNoticeMin: null, minPartySize: null, maxPartySize: null, turnoverBufferMin: null, freeCancelBeforeMin: null, noShowLimit: null, noShowLimitAction: null };
 
 describe('booking rules', () => {
   it('accepts defaults and zeros', () => {
@@ -38,6 +38,15 @@ describe('booking rules', () => {
     expect(validBookingRules({ ...base, bookingHorizonDays: 91 })).toBe(false);
     expect(validBookingRules({ ...base, turnoverBufferMin: 61 })).toBe(false);
     expect(validBookingRules({ ...base, minPartySize: 6, maxPartySize: 4 })).toBe(false);
+  });
+
+  it('no-show limit: 0 is a real zero; action is off / confirm / block', () => {
+    expect(validBookingRules({ ...base, noShowLimit: 0, noShowLimitAction: 'confirm' })).toBe(true);
+    expect(validBookingRules({ ...base, noShowLimit: 3, noShowLimitAction: 'block' })).toBe(true);
+    expect(validBookingRules({ ...base, noShowLimit: 3, noShowLimitAction: 'off' })).toBe(true);
+    expect(validBookingRules({ ...base, noShowLimit: -1 })).toBe(false);
+    expect(validBookingRules({ ...base, noShowLimit: 21 })).toBe(false);
+    expect(validBookingRules({ ...base, noShowLimitAction: 'deposit' })).toBe(false);
   });
 
   it('keeps tables off the plan edges', () => {

@@ -925,5 +925,12 @@
   "staff_join.qr_invalid": "Codul nu a fost recunoscut. Scanați din nou codul QR de pe ecranul localului.",
   "staff_join.qr_expired": "Codul a expirat: se schimbă la fiecare 10 minute. Scanați-l din nou.",
   "staff_join.qr_member": "Sunteți deja în echipa acestui local.",
-  "staff_join.qr_inactive": "Proprietarul v-a dezactivat accesul la acest local. Contactați-l."
+  "staff_join.qr_inactive": "Proprietarul v-a dezactivat accesul la acest local. Contactați-l.",
+  "error.frequent_no_shows": "Restaurantul nu vă acceptă rezervările deocamdată din cauza neprezentărilor frecvente. Contactați localul sau alegeți altul.",
+  "res.noshow_confirm_notice": "Din cauza a {n} neprezentări în 180 de zile, această rezervare va aștepta confirmarea restaurantului.",
+  "res.noshow_block_notice": "Din cauza a {n} neprezentări în 180 de zile, restaurantul nu vă acceptă rezervările. Alegeți alt local sau contactați-l.",
+  "account.reliability_title": "Fiabilitatea rezervărilor",
+  "account.reliability_ok": "Nu aveți neprezentări în ultimele 180 de zile.",
+  "account.reliability_warn": "Neprezentări în 180 de zile: {n}. Unele restaurante pot cere confirmare sau refuza rezervarea.",
+  "account.reliability_late": "Anulări târzii: {n}."
 }

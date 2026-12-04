@@ -75,6 +75,10 @@ export type Venue = {
   max_late_arrival_min?: number;
   allow_preorder?: boolean;
   preorder_lead_min?: number;
+  /** After this many no-shows in 180 days (BACKEND_TASKS №41); 0 is a real zero. */
+  no_show_limit?: number;
+  /** off | confirm | block — what happens at the no-show limit. */
+  no_show_limit_action?: "off" | "confirm" | "block";
   hours_text?: string;
   /** Online booking on (BACKEND_TASKS №60); until the API sends it, the page derives it from the tables. */
   bookable?: boolean;
@@ -228,6 +232,8 @@ export type User = {
   email_verified?: boolean;
   terms_accepted_at?: string;
   created_at: string;
+  /** No-shows and late cancellations over 180 days (BACKEND_TASKS №41). */
+  reliability?: { no_shows: number; late_cancellations: number; warning: boolean };
 };
 
 /**
@@ -384,6 +390,8 @@ export type Reservation = {
   reserved_for: string;
   duration_min?: number;
   status: string;
+  /** Why PENDING waits for the venue (BACKEND_TASKS №41). */
+  pending_reason?: "large_party" | "frequent_no_shows" | string;
   notes?: string;
   source?: "WEB" | "ANDROID" | "IOS" | "PHONE" | "WALK_IN";
   arrival_confirmed_at?: string | null;
@@ -451,6 +459,11 @@ export type RestaurantReservation = {
   guest_phone?: string;
   cancelled_by?: string;
   cancel_reason?: string;
+  cancelled_late?: boolean;
+  /** Why a PENDING booking waits: large_party | frequent_no_shows (BACKEND_TASKS №41). */
+  pending_reason?: "large_party" | "frequent_no_shows" | string;
+  guest_no_shows?: number;
+  guest_late_cancellations?: number;
 };
 
 export type Session = {
@@ -2065,21 +2078,23 @@ export async function downloadVenueQrSheet(venueId: string, lang: string): Promi
   return res.blob();
 }
 
-export async function updateBookingRules(
-  venueId: string,
-  rules: Partial<Pick<
-    Venue,
-    | "booking_interval_min"
-    | "visit_duration_min"
-    | "max_visit_duration_min"
-    | "hold_minutes"
-    | "max_late_arrival_min"
-    | "session_start_before_min"
-    | "release_before_min"
-    | "preorder_lead_min"
-    | "allow_preorder"
-  >>,
-): Promise<Venue> {
+export type BookingRulesPatch = Partial<{
+  booking_interval_min: number;
+  visit_duration_min: number;
+  max_visit_duration_min: number;
+  hold_minutes: number;
+  max_late_arrival_min: number;
+  session_start_before_min: number;
+  release_before_min: number;
+  preorder_lead_min: number;
+  allow_preorder: boolean;
+  /** null resets to the Seatiko default (3). */
+  no_show_limit: number | null;
+  /** null resets to confirm. */
+  no_show_limit_action: "off" | "confirm" | "block" | null;
+}>;
+
+export async function updateBookingRules(venueId: string, rules: BookingRulesPatch): Promise<Venue> {
   const data = await apiFetch<{ venue: Venue }>(
     `/api/v1/restaurant/venues/${venueId}/booking-rules`,
     { method: "PATCH", body: rules },

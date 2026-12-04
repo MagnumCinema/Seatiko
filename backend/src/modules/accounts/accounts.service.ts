@@ -412,9 +412,14 @@ export class AccountsService {
     return user;
   }
 
+  /** No-shows and late cancellations of a guest over the last 180 days (BACKEND_TASKS №41). */
+  reliabilityCounts(userId: string): Promise<{ noShows: number; lateCancels: number }> {
+    return this.repo.reliability(userId);
+  }
+
   /** The profile, with how reliable the guest has been (BACKEND_TASKS №41: no-shows and late cancellations, 180 days). */
   async me(userId: string) {
-    const [user, reliability] = await Promise.all([this.user(userId), this.repo.reliability(userId)]);
+    const [user, reliability] = await Promise.all([this.user(userId), this.reliabilityCounts(userId)]);
     return {
       ...presentUser(user),
       reliability: { no_shows: reliability.noShows, late_cancellations: reliability.lateCancels, warning: reliability.noShows >= NO_SHOW_WARNING },

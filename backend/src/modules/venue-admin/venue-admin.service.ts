@@ -43,6 +43,10 @@ export type RulesInput = Partial<{
   max_party_size: number | null;
   turnover_buffer_min: number | null;
   free_cancel_before_min: number | null;
+  /** null = default 3; 0 is a real zero. */
+  no_show_limit: number | null;
+  /** null = default confirm. */
+  no_show_limit_action: 'off' | 'confirm' | 'block' | null;
   visit_duration_min: number;
   max_visit_duration_min: number;
 }>;
@@ -280,6 +284,8 @@ export class VenueAdminService {
       maxPartySize: input.max_party_size === undefined ? v.maxPartySize : input.max_party_size,
       turnoverBufferMin: input.turnover_buffer_min === undefined ? v.turnoverBufferMin : input.turnover_buffer_min,
       freeCancelBeforeMin: input.free_cancel_before_min === undefined ? v.freeCancelBeforeMin : input.free_cancel_before_min,
+      noShowLimit: input.no_show_limit === undefined ? v.noShowLimit : input.no_show_limit,
+      noShowLimitAction: input.no_show_limit_action === undefined ? v.noShowLimitAction : input.no_show_limit_action,
       visitDurationMin: input.visit_duration_min ?? v.visitDurationMin,
       maxVisitDurationMin: input.max_visit_duration_min ?? v.maxVisitDurationMin,
     };
@@ -356,6 +362,7 @@ export class VenueAdminService {
           status: r.status,
           source: r.source,
           ...(r.notes ? { notes: r.notes } : {}),
+          ...(r.status === 'PENDING' && r.pendingReason ? { pending_reason: r.pendingReason } : {}),
           ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
           ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
           ...(r.cancelledLate ? { cancelled_late: true } : {}),

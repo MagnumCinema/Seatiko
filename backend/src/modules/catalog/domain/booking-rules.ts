@@ -19,6 +19,31 @@ export const turnoverBuffer = (v: { turnoverBufferMin?: number | null }) => v.tu
 /** A guest cancelling later than this many minutes before the booking cancels late (BACKEND_TASKS №41). */
 export const freeCancelBefore = (v: { freeCancelBeforeMin?: number | null }) => v.freeCancelBeforeMin ?? DEFAULT_FREE_CANCEL_BEFORE_MIN;
 
+/** After this many no-shows in 180 days the venue's no-show action applies; null = 3, 0 is a real zero. */
+export const DEFAULT_NO_SHOW_LIMIT = 3;
+export const noShowLimit = (v: { noShowLimit?: number | null }) => v.noShowLimit ?? DEFAULT_NO_SHOW_LIMIT;
+
+/** What happens when the guest reaches the no-show limit; null / unknown = confirm. */
+export type NoShowLimitAction = 'off' | 'confirm' | 'block';
+export const DEFAULT_NO_SHOW_LIMIT_ACTION: NoShowLimitAction = 'confirm';
+export function noShowLimitAction(v: { noShowLimitAction?: string | null }): NoShowLimitAction {
+  const a = v.noShowLimitAction;
+  return a === 'off' || a === 'confirm' || a === 'block' ? a : DEFAULT_NO_SHOW_LIMIT_ACTION;
+}
+
+/**
+ * Effect of the venue's no-show policy for a guest with this many no-shows in 180 days:
+ * none (book as usual), confirm (PENDING), or block (reject create).
+ */
+export function frequentNoShowEffect(
+  venue: { noShowLimit?: number | null; noShowLimitAction?: string | null },
+  noShows: number,
+): 'none' | 'confirm' | 'block' {
+  const action = noShowLimitAction(venue);
+  if (action === 'off') return 'none';
+  return noShows >= noShowLimit(venue) ? action : 'none';
+}
+
 /**
  * Guests one booking may bring: the venue's limits, else 1 to every seat of its floor (the site
  * joins tables for larger parties). Bigger parties are pointed to a banquet request.
