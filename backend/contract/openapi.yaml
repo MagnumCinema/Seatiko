@@ -13,6 +13,15 @@ paths:
       tags:
         - Service
       description: Process health. CRM diagnostics are available on the integration status endpoint.
+      parameters:
+        - name: detail
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - '1'
+          description: 1 adds images - whether uploaded photos can be processed on this host (sharp loads).
       responses:
         '200':
           description: OK
@@ -27,6 +36,12 @@ paths:
                     type: string
                   crm:
                     $ref: '#/components/schemas/CRMStatus'
+                  images:
+                    type: string
+                    enum:
+                      - ok
+                      - unavailable
+                    description: Only with detail=1. unavailable means uploads answer 503 image_processing_unavailable.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/integrations/twenty/status:
@@ -1447,6 +1462,8 @@ paths:
           description: file_too_large
         '415':
           description: unsupported_image
+        '503':
+          description: image_processing_unavailable - the server cannot load its image library (logged); not the file's fault.
         default:
           $ref: '#/components/responses/APIError'
     delete:

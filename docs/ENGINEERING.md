@@ -393,7 +393,7 @@ API=http://localhost/api/v1
 
 | Метод | Маршрут | Назначение |
 |---|---|---|
-| `GET` | `/healthz` вне `/api/v1` | здоровье API и CRM |
+| `GET` | `/healthz` вне `/api/v1` | здоровье API и CRM; `?detail=1` добавляет `images: ok/unavailable` (грузится ли sharp для загрузки фото) |
 | `GET` | `/cities` | города |
 | `GET` | `/venues?city_id=city-balti` | опубликованные рестораны |
 | `GET` | `/venues/:id` | карточка ресторана |
