@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useLocale } from "@/components/locale-provider";
 import { RoleBadge } from "@/components/cabinet-roles";
 import { BatchAssignDialog, memberName, QuickShiftDialog, type QuickMode } from "@/components/shift-dialogs";
-import { GeneratorDialog } from "@/components/shift-generator";
+import { GeneratorDialog, type GeneratorApply } from "@/components/shift-generator";
 import {
   dayLabel,
   fill,
@@ -21,20 +21,28 @@ import {
   statusLabel,
   type CabinetCopy,
   type Locale,
+  weekdayNames,
 } from "@/components/shift-ui";
+import { DateMenu } from "@/components/ui/date-menu";
 import {
   ApiError,
   batchCreateVenueWorkShifts,
+  createVenueShiftPattern,
   createVenueWorkShift,
+  deleteVenueShiftPattern,
   deleteVenueWorkShift,
   listVenueRoles,
+  listVenueShiftPatterns,
   listVenueStaff,
   listVenueWorkShifts,
   swapVenueWorkShiftStaff,
+  updateVenueShiftPattern,
+  type ShiftPattern,
   type StaffMember,
   type VenueRole,
   type WorkShift,
 } from "@/lib/api";
+import { parseDayKey, startOfDay } from "@/lib/date-picker";
 import {
   addDays,
   checkShift,
@@ -81,12 +89,13 @@ type Props = {
 type Dialog =
   | { kind: "batch"; date: string }
   | { kind: "quick"; mode: QuickMode }
-  | { kind: "generator"; from: string }
+  | { kind: "generator"; from: string; editing?: ShiftPattern }
   | { kind: "copy" }
   | { kind: "personal"; member: StaffMember }
   | { kind: "inspect"; shift: WorkShift }
   | { kind: "swap"; shift: WorkShift }
-  | { kind: "delete"; shift: WorkShift };
+  | { kind: "delete"; shift: WorkShift }
+  | { kind: "delete-pattern"; pattern: ShiftPattern };
 
 type Notice = { type: "success" | "error"; text: string };
 type Problems = ReturnType<typeof scheduleProblems>;
@@ -103,6 +112,7 @@ export function CabinetShiftsPlanner({ venueId, hoursText, onAlertCountChange }:
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [roles, setRoles] = useState<VenueRole[]>([]);
   const [shifts, setShifts] = useState<WorkShift[]>([]);
+  const [patterns, setPatterns] = useState<ShiftPattern[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">("loading");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -136,7 +146,13 @@ export function CabinetShiftsPlanner({ venueId, hoursText, onAlertCountChange }:
   }, [venueId]);
 
   const reload = useCallback(async () => {
-    const [staffList, shiftList, roleData] = await Promise.all([listVenueStaff(venueId), listVenueWorkShifts(venueId), listVenueRoles(venueId)]);
+    const [staffList, shiftList, roleData, patternList] = await Promise.all([
+      listVenueStaff(venueId),
+      listVenueWorkShifts(venueId),
+      listVenueRoles(venueId),
+      listVenueShiftPatterns(venueId),
+    ]);
+    setPatterns(patternList);
     setStaff(staffList);
     setShifts(shiftList);
     setRoles(roleData.roles);
@@ -307,12 +323,37 @@ export function CabinetShiftsPlanner({ venueId, hoursText, onAlertCountChange }:
       return createdNotice(created, drafts.length, fill(p.assignedCount, { count: created }));
     });
 
-  const submitGenerated = (drafts: ShiftDraft[], removeIds: string[]) =>
+  const submitPattern = (payload: GeneratorApply) =>
     act(async () => {
-      for (const id of removeIds) await deleteVenueWorkShift(venueId, id);
-      const created = (await createAll(drafts)).length;
-      return createdNotice(created, drafts.length, fill(p.created, { count: created }));
+      try {
+        const res =
+          payload.mode === "create"
+            ? await createVenueShiftPattern(venueId, payload.body)
+            : await updateVenueShiftPattern(venueId, payload.patternId, payload.body);
+        const created = res.created_count;
+        const skipped = res.skipped?.length ?? 0;
+        const text =
+          payload.mode === "update"
+            ? fill(p.seriesUpdated, { created, skipped })
+            : fill(p.seriesCreated, { created, skipped });
+        // Skipped days are expected (overlaps / rest); only a total miss is an error (409 above).
+        return { type: "success", text };
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          return { type: "error", text: p.seriesConflict };
+        }
+        throw err;
+      }
     });
+
+  const patternLabel = (pat: ShiftPattern) => {
+    if (pat.kind === "weekdays") {
+      const names = weekdayNames(locale);
+      const days = (pat.weekdays ?? []).map((d) => names[d - 1]).filter(Boolean).join(", ");
+      return days || p.patternWeekdays;
+    }
+    return `${pat.on_days}/${pat.off_days}`;
+  };
 
   /* -------------------------------------------------------------- views */
 
@@ -541,6 +582,46 @@ export function CabinetShiftsPlanner({ venueId, hoursText, onAlertCountChange }:
           !hasMinimums && scheduledCount > 0 && <p className="shift-min-hint">{p.noMinimums}</p>
         )}
 
+        {patterns.length > 0 && (
+          <div className="shift-series-list" aria-label={p.seriesListTitle}>
+            <div className="shift-series-list-head">
+              <strong>{p.seriesListTitle}</strong>
+              <span className="muted">{fill(p.seriesListCount, { count: patterns.length })}</span>
+            </div>
+            <ul className="shift-series-items">
+              {patterns.map((pat) => (
+                <li key={pat.id} className="shift-series-item">
+                  <div className="shift-series-meta">
+                    <span className="shift-series-kind">{patternLabel(pat)}</span>
+                    <span className="shift-series-hours">
+                      {pat.start_time}–{pat.end_time}
+                    </span>
+                    <span className="shift-series-range">
+                      {formatDate(pat.start_date, locale, { day: "numeric", month: "short" })}
+                      {" – "}
+                      {formatDate(pat.end_date, locale, { day: "numeric", month: "short" })}
+                    </span>
+                    <span className="shift-series-people">{fill(p.seriesPeople, { count: pat.staff.length })}</span>
+                    {pat.note ? <span className="shift-series-note">{pat.note}</span> : null}
+                  </div>
+                  <div className="shift-series-actions">
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      onClick={() => setDialog({ kind: "generator", from: defaultDay, editing: pat })}
+                    >
+                      {p.editSeriesBtn}
+                    </button>
+                    <button type="button" className="btn btn--ghost btn--sm" onClick={() => setDialog({ kind: "delete-pattern", pattern: pat })}>
+                      {p.deleteSeriesBtn}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {viewMode === "matrix" ? (
           <div className="cabinet-roster-matrix-wrap" ref={matrixRef}>
             {scheduledCount === 0 ? (
@@ -682,17 +763,43 @@ export function CabinetShiftsPlanner({ venueId, hoursText, onAlertCountChange }:
       {dialog?.kind === "generator" && (
         <GeneratorDialog
           initialFrom={dialog.from}
+          editing={dialog.editing}
           groups={roleGroups}
           groupTitle={groupTitle}
           roleName={roleName}
           shifts={shifts}
           staffing={staffing}
           ctx={ctx}
+          today={today}
           locale={locale}
           copy={copy}
           busy={busy}
           onClose={() => setDialog(null)}
-          onSubmit={submitGenerated}
+          onApply={submitPattern}
+        />
+      )}
+
+      {dialog?.kind === "delete-pattern" && (
+        <DeletePatternDialog
+          pattern={dialog.pattern}
+          label={patternLabel(dialog.pattern)}
+          today={today}
+          locale={locale}
+          copy={copy}
+          busy={busy}
+          onClose={() => setDialog(null)}
+          onConfirm={(from) =>
+            act(async () => {
+              const res = await deleteVenueShiftPattern(venueId, dialog.pattern.id, from);
+              return {
+                type: "success",
+                text: fill(res.pattern_deleted ? p.seriesDeletedWhole : p.seriesDeletedFrom, {
+                  count: res.deleted_count,
+                  from: formatDate(from, locale, { day: "numeric", month: "short" }),
+                }),
+              };
+            })
+          }
         />
       )}
 
@@ -1419,6 +1526,61 @@ function SwapDialog({
           </div>
         </form>
       )}
+    </ShiftDialog>
+  );
+}
+
+function DeletePatternDialog({
+  pattern,
+  label,
+  today,
+  locale,
+  copy,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  pattern: ShiftPattern;
+  label: string;
+  today: string;
+  locale: Locale;
+  copy: CabinetCopy;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: (from: string) => Promise<boolean>;
+}) {
+  const p = copy.shiftPlan;
+  const earliest = pattern.start_date < today ? today : pattern.start_date;
+  const [from, setFrom] = useState(earliest);
+  const minDate = useMemo(() => startOfDay(parseDayKey(today) ?? new Date()), [today]);
+  const maxDate = useMemo(() => startOfDay(parseDayKey(pattern.end_date) ?? new Date()), [pattern.end_date]);
+  const whole = from <= pattern.start_date;
+
+  return (
+    <ShiftDialog open size="small" onClose={onClose} title={p.deleteSeriesTitle} closeLabel={copy.opsMenuCancel}>
+      <p className="cabinet-delete-text">{fill(p.deleteSeriesBody, { name: label })}</p>
+      <DateMenu
+        id="del-pattern-from"
+        label={p.fromChangeLabel}
+        value={from}
+        onChange={(v) => {
+          if (v) setFrom(v);
+        }}
+        locale={locale}
+        placeholder={formatDate(today, locale, { day: "2-digit", month: "2-digit", year: "numeric" })}
+        min={minDate}
+        max={maxDate}
+        required
+      />
+      <p className="shift-dialog-hint">{whole ? p.deleteSeriesWholeHint : fill(p.deleteSeriesFromHint, { from: formatDate(from, locale, { day: "numeric", month: "short" }) })}</p>
+      <div className="cabinet-delete-actions">
+        <button type="button" className="btn btn--danger btn--md" disabled={busy} onClick={() => void onConfirm(from)}>
+          {p.deleteSeriesBtn}
+        </button>
+        <button type="button" className="btn btn--ghost btn--md" data-autofocus disabled={busy} onClick={onClose}>
+          {copy.opsMenuCancel}
+        </button>
+      </div>
     </ShiftDialog>
   );
 }

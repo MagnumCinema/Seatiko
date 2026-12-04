@@ -4483,6 +4483,13 @@ html[data-theme="light"] .cabinet-shift-status-badge.declined {
 }
 
 /* Shift Assignment & Generator Modals */
+.cabinet-shift-modal-root {
+  z-index: 100;
+}
+.cabinet-shift-modal-root .booking-popup-backdrop {
+  /* Solid enough that cabinet chrome never reads through on phone. */
+  background: color-mix(in srgb, var(--fa-bg) 18%, rgba(0, 0, 0, 0.72));
+}
 .cabinet-shift-dialog {
   width: min(100%, 580px);
 }
@@ -4496,6 +4503,13 @@ html[data-theme="light"] .cabinet-shift-status-badge.declined {
   max-width: none !important;
   width: 100%;
   padding: 26px 28px 24px;
+  /* Fully opaque panel: translucent booking-popup-card let the cabinet bleed through. */
+  background: #151d18 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme="light"] .cabinet-shift-card {
+  background: #ffffff !important;
 }
 .cabinet-shift-roles-split {
   display: grid;
