@@ -61,7 +61,11 @@ export const envSchema = z.object({
   /** Seed demo-state.json automatically on startup only when the users table is empty. */
   SEED_DEMO_ON_EMPTY_DB: z.stringbool().default(false),
 
-  /** Import cafes and restaurants from open data (OSM + Overture) on the nightly schedule (not at boot). */
+  /**
+   * Import cafes and restaurants from open data (OSM + Overture) in the background at
+   * start and on the nightly schedule. Off on Vercel (cold starts); prod uses the
+   * GitHub Actions `open-places` workflow instead.
+   */
   OPEN_PLACES_IMPORT: z.stringbool().default(!process.env.VERCEL),
   /**
    * City slugs to import, comma separated. Empty / `all` / `*` = every city in the

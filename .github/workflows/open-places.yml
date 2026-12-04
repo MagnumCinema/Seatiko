@@ -1,0 +1,60 @@
+# Nightly OSM + Overture import for every city in `cities`.
+# Vercel serverless does not run @nestjs/schedule; this job is the prod refresh path.
+# Requires repo secret PROD_DATABASE_URL_UNPOOLED (direct Neon URL, not the pooled one).
+name: open-places
+
+on:
+  schedule:
+    # ~04:30 Europe/Chisinau in winter (UTC+2); summer is one hour earlier.
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check PROD_DATABASE_URL_UNPOOLED
+        id: prep
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL_UNPOOLED }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::notice::PROD_DATABASE_URL_UNPOOLED is not set; skipping open-places import."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.prep.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - if: steps.prep.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - if: steps.prep.outputs.skip != 'true'
+        working-directory: backend
+        run: npm ci
+
+      - if: steps.prep.outputs.skip != 'true'
+        working-directory: backend
+        run: npm run build
+
+      - if: steps.prep.outputs.skip != 'true'
+        name: Import open places
+        working-directory: backend
+        env:
+          APP_ENV: production
+          # Env validation only; the CLI does not issue tokens.
+          JWT_SECRET: gha-open-places-import-placeholder-key
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL_UNPOOLED }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.PROD_DATABASE_URL_UNPOOLED }}
+          OPEN_PLACES_IMPORT: "false"
+          OPEN_PLACES_CITIES: ""
+          DB_MIGRATE_ON_START: "false"
+          SEED_DEMO_ON_EMPTY_DB: "false"
+        run: npm run places:import

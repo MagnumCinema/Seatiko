@@ -845,7 +845,7 @@
 
 ### 58. Открытые места (OSM / Overture) для остальных городов Молдовы — **Сделано**
 
-**Сделано (2026-12-04):** импорт и ночной `open-places.scheduler` идут по `bounds` каждого города из таблицы `cities` (пусто / `all` / `*` в `OPEN_PLACES_CITIES`). `available` не фильтрует ни импорт, ни `GET /map/places`. Сбой одного города не останавливает остальные; пауза между городами (`OPEN_PLACES_CITY_GAP_MS`). Тяжёлый импорт при boot убран (только cron / `places:import`). Food-only как раньше.
+**Сделано (2026-12-04):** импорт и ночной `open-places.scheduler` идут по `bounds` каждого города из таблицы `cities` (пусто / `all` / `*` в `OPEN_PLACES_CITIES`). `available` не фильтрует ни импорт, ни `GET /map/places`. Сбой одного города не останавливает остальные; пауза между городами (`OPEN_PLACES_CITY_GAP_MS`). Локально (Docker) — фоновый refresh при старте, если `OPEN_PLACES_IMPORT=true`; на Vercel импорт выключен. Прод: `.github/workflows/open-places.yml` (nightly + `workflow_dispatch`, секрет `PROD_DATABASE_URL_UNPOOLED`). Food-only как раньше.
 
 **Контекст.** `GET /api/v1/map/places` добавляет к партнёрам места из открытых данных (`open-places`), но загружены они только для Бельц. В городах из `map/config` с `available: false` (Кишинёв, Кагул, Комрат, Единцы, Оргеев, Сороки, Тирасполь, Унгены) карта пустая; фронт показывает «Скоро в Seatiko».
 
