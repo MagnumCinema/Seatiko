@@ -542,7 +542,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
 
     // 10. Onboarding tasks (a few records; listed at most once a minute).
     if (this.clock.now().getTime() - this.tasksAt >= 60_000) {
-      await syncOnboardingTasks(client, realApps, companyIds, activities, this.clock.now());
+      await syncOnboardingTasks(client, realApps, companyIds, activities, () => this.clock.now());
       this.tasksAt = this.clock.now().getTime();
     }
     this.state.failed_records = this.runFailures.length;
