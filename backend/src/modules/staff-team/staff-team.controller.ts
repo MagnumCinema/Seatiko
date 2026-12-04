@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import type { Request } from 'express';
 import { z } from 'zod';
 import { type AuthUser, CurrentUser, Public, Roles } from '../../core/auth/auth.decorators.js';
+import { badRequest } from '../../core/errors/domain-error.js';
 import { StaffTeamService } from './staff-team.service.js';
 
 const locale = z.enum(['ru', 'ro', 'en'], 'invalid_locale').optional();
@@ -48,7 +48,7 @@ const memberBody = z
   })
   .refine((b) => b.role !== undefined || b.name !== undefined || b.phone !== undefined, { message: 'bad_request' });
 const futureShifts = (v?: string) => (v === 'keep' ? 'keep' : 'delete');
-const onShiftBody = z.object({ on_shift: z.boolean().optional() });
+const clockVenueBody = z.object({ venue_id: z.string().min(1) });
 const patternStaff = z.array(z.object({ staff_id: z.string().min(1), phase: z.number().int().min(0).max(30).optional() })).max(30);
 const patternBody = z.object({
   kind: z.enum(['cycle', 'weekdays']),
@@ -142,12 +142,22 @@ export class StaffTeamController {
     return { staff: await this.team.reactivate(user.id, id, staffId) };
   }
 
-  /** Body optional: {on_shift} sets it, without it the flag flips. */
-  @Post('staff/:staffId/shift')
-  @HttpCode(200)
-  async onShift(@CurrentUser() user: AuthUser, @Param('venueId') id: string, @Param('staffId') staffId: string, @Req() req: Request) {
-    const body = onShiftBody.safeParse(req.body ?? {});
-    return { staff: await this.team.toggleShift(user.id, id, staffId, body.success ? body.data.on_shift : undefined) };
+  /** Who is on shift now (from open clock events). */
+  @Get('staff/on-shift')
+  async onShiftNow(@CurrentUser() user: AuthUser, @Param('venueId') id: string) {
+    return { staff: await this.team.onShiftNow(user.id, id) };
+  }
+
+  /** Clock history of a member; ?from=&to= venue-local YYYY-MM-DD. */
+  @Get('staff/:staffId/clock')
+  async clockHistory(
+    @CurrentUser() user: AuthUser,
+    @Param('venueId') id: string,
+    @Param('staffId') staffId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return { events: await this.team.clockHistory(user.id, id, staffId, from, to) };
   }
 
   @Get('shifts')
@@ -294,5 +304,27 @@ export class StaffSelfController {
   @HttpCode(200)
   async withdraw(@CurrentUser() user: AuthUser, @Param('shiftId') shiftId: string) {
     return { shift: await this.team.withdraw(user.id, shiftId) };
+  }
+
+  /** Own clock status at a venue (BACKEND_TASKS №44). */
+  @Roles('staff', 'restaurant', 'admin')
+  @Get('clock')
+  myClock(@CurrentUser() user: AuthUser, @Query('venue_id') venueId?: string) {
+    if (!venueId?.trim()) throw badRequest('bad_request');
+    return this.team.myClock(user.id, venueId.trim());
+  }
+
+  @Roles('staff', 'restaurant', 'admin')
+  @Post('clock-in')
+  @HttpCode(200)
+  clockIn(@CurrentUser() user: AuthUser, @Body({ schema: clockVenueBody }) body: z.infer<typeof clockVenueBody>) {
+    return this.team.clockIn(user.id, body.venue_id);
+  }
+
+  @Roles('staff', 'restaurant', 'admin')
+  @Post('clock-out')
+  @HttpCode(200)
+  clockOut(@CurrentUser() user: AuthUser, @Body({ schema: clockVenueBody }) body: z.infer<typeof clockVenueBody>) {
+    return this.team.clockOut(user.id, body.venue_id);
   }
 }

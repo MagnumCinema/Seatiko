@@ -1846,7 +1846,9 @@ export type StaffMember = {
   role: string;
   /** INVITED | DECLINED | PENDING_APPROVAL (asked by the shift QR) | ACTIVE | REVOKED */
   status: string;
+  /** From an open clock session (BACKEND_TASKS №44); owners no longer toggle this. */
   on_shift?: boolean;
+  on_shift_since?: string;
   phone?: string;
   created_at: string;
   /** Invitation by email (BACKEND_TASKS №15): when it was (last) sent and until when its link works. */
@@ -2512,16 +2514,58 @@ export async function removeVenueStaff(
   );
 }
 
-export async function toggleVenueStaffShift(
+/** One clock session (BACKEND_TASKS №44): planned vs actual minutes are exposed; payroll math is unchanged. */
+export type StaffClockEvent = {
+  id: string;
+  venue_id: string;
+  staff_id: string;
+  shift_id: string;
+  clocked_in_at: string;
+  clocked_out_at?: string;
+  late: boolean;
+  early_leave: boolean;
+  auto_closed: boolean;
+  planned?: { date: string; start_time: string; end_time: string; minutes?: number };
+  actual_minutes?: number;
+  created_at: string;
+};
+
+export type StaffClockStatus = {
+  on_shift: boolean;
+  on_shift_since?: string;
+  can_clock_in?: boolean;
+  reason?: string;
+  clock?: StaffClockEvent;
+  next_shift?: { id: string; date: string; start_time: string; end_time: string; late: boolean };
+};
+
+export async function fetchStaffClock(venueId: string): Promise<StaffClockStatus> {
+  return apiFetch<StaffClockStatus>(`/api/v1/staff/clock`, { query: { venue_id: venueId } });
+}
+
+export async function staffClockIn(venueId: string): Promise<{ clock: StaffClockEvent; staff: StaffMember }> {
+  return apiFetch(`/api/v1/staff/clock-in`, { method: "POST", body: { venue_id: venueId } });
+}
+
+export async function staffClockOut(venueId: string): Promise<{ clock: StaffClockEvent; staff: StaffMember }> {
+  return apiFetch(`/api/v1/staff/clock-out`, { method: "POST", body: { venue_id: venueId } });
+}
+
+export async function fetchVenueOnShift(venueId: string): Promise<StaffMember[]> {
+  const data = await apiFetch<{ staff: StaffMember[] }>(`/api/v1/restaurant/venues/${venueId}/staff/on-shift`);
+  return data.staff;
+}
+
+export async function fetchStaffClockHistory(
   venueId: string,
   staffId: string,
-  onShift?: boolean,
-): Promise<StaffMember> {
-  const data = await apiFetch<{ staff: StaffMember }>(
-    `/api/v1/restaurant/venues/${venueId}/staff/${staffId}/shift`,
-    { method: "POST", body: { on_shift: onShift } },
+  range?: { from?: string; to?: string },
+): Promise<StaffClockEvent[]> {
+  const data = await apiFetch<{ events: StaffClockEvent[] }>(
+    `/api/v1/restaurant/venues/${venueId}/staff/${staffId}/clock`,
+    { query: range },
   );
-  return data.staff;
+  return data.events;
 }
 
 /** A guest's call from the table (QR session): `reason` is order, bill, question, other or initial. */

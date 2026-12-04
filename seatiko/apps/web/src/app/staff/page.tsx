@@ -23,6 +23,7 @@ import {
   ApiError,
   fetchMe,
   fetchMyVenues,
+  fetchStaffClock,
   fetchVenue,
   fetchVenues,
   getToken,
@@ -32,6 +33,8 @@ import {
   staffAcceptWaiterCall,
   staffAddWaitlist,
   staffAgeCheckOrder,
+  staffClockIn,
+  staffClockOut,
   staffCloseWaitlist,
   staffReopenWaitlist,
   staffCompleteWaiterCall,
@@ -41,6 +44,7 @@ import {
   staffUpdateOrder,
   type LocaleCode,
   type LocalizedString,
+  type StaffClockStatus,
   type User,
   type WorkShift,
 } from "@/lib/api";
@@ -350,6 +354,8 @@ function StaffDashboard({
   const floor = useStaffFloor(venueId, rights);
   const now = useNow();
   const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+  const [clock, setClock] = useState<StaffClockStatus | null>(null);
+  const [clockBusy, setClockBusy] = useState(false);
 
   useEffect(() => {
     if (notice?.tone !== "success") return;
@@ -361,6 +367,51 @@ function StaffDashboard({
   useEffect(() => {
     if (floor.state === "ready" && venueId) storeVenue(venueId);
   }, [floor.state, venueId]);
+
+  const reloadClock = useCallback(async () => {
+    if (!venueId) {
+      setClock(null);
+      return;
+    }
+    try {
+      setClock(await fetchStaffClock(venueId));
+    } catch {
+      // Not an ACTIVE member of this venue (owner-only, revoked, etc.).
+      setClock(null);
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    void reloadClock();
+  }, [reloadClock]);
+
+  async function punch(kind: "in" | "out") {
+    if (!venueId || clockBusy) return;
+    setClockBusy(true);
+    setNotice(null);
+    try {
+      const result = kind === "in" ? await staffClockIn(venueId) : await staffClockOut(venueId);
+      setClock({
+        on_shift: result.staff.on_shift ?? kind === "in",
+        on_shift_since: result.staff.on_shift_since,
+        clock: result.clock,
+        can_clock_in: false,
+      });
+      if (kind === "out") void reloadClock();
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : "";
+      const text =
+        code === "outside_window" || code === "no_shift"
+          ? copy.clockNoWindow
+          : code === "already_clocked_in" || code === "not_clocked_in"
+            ? actionErrorText(error, copy)
+            : copy.clockFailed;
+      setNotice({ tone: "error", text });
+      void reloadClock();
+    } finally {
+      setClockBusy(false);
+    }
+  }
 
   const venueName = useCallback(
     (id: string) => {
@@ -587,13 +638,47 @@ function StaffDashboard({
         </div>
 
         {showShiftLine && (
-          <button type="button" className={`sf-myshift ${shiftLine.live ? "is-live" : ""}`} onClick={() => onTab("shifts")}>
+          <button type="button" className={`sf-myshift ${shiftLine.live || clock?.on_shift ? "is-live" : ""}`} onClick={() => onTab("shifts")}>
             <span>{copy.myShift}</span>
             <strong>
               <i aria-hidden="true" />
-              {shiftLine.text}
+              {clock?.on_shift && clock.on_shift_since && Number.isFinite(Date.parse(clock.on_shift_since))
+                ? fill(copy.clockedInSince, {
+                    time: new Intl.DateTimeFormat(intlLocale(locale), {
+                      timeZone: VENUE_TIME_ZONE,
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }).format(new Date(clock.on_shift_since)),
+                  })
+                : shiftLine.text}
             </strong>
           </button>
+        )}
+
+        {clock && (
+          <div className="sf-clock">
+            {clock.on_shift ? (
+              <button
+                type="button"
+                className="btn btn--secondary btn--md sf-clock-btn"
+                disabled={clockBusy}
+                onClick={() => void punch("out")}
+              >
+                {clockBusy ? copy.clockBusy : copy.clockOut}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--primary btn--md sf-clock-btn"
+                disabled={clockBusy || clock.can_clock_in === false}
+                title={clock.can_clock_in === false ? copy.clockNoWindow : undefined}
+                onClick={() => void punch("in")}
+              >
+                {clockBusy ? copy.clockBusy : copy.clockIn}
+                {clock.next_shift?.late ? <span className="sf-clock-late">{copy.clockLate}</span> : null}
+              </button>
+            )}
+          </div>
         )}
 
         {venues.length > VENUE_LIST_MAX && (

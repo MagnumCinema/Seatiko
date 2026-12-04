@@ -7,7 +7,7 @@ import { Mailer } from '../../integrations/messaging/mailer.js';
 import { presentUser } from '../accounts/accounts.presenter.js';
 import { AccountsService } from '../accounts/accounts.service.js';
 import { badRequest, conflict, forbidden, notFound, pgCode } from '../../core/errors/domain-error.js';
-import { Clock, formatDbTime, VENUE_TIME_ZONE, venueLocalParts, venueLocalTime } from '../../core/time/time.js';
+import { Clock, dbDate, formatDbTime, VENUE_TIME_ZONE, venueLocalParts, venueLocalTime } from '../../core/time/time.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PlatformAuditService } from '../platform-audit/platform-audit.js';
 import { SHIFT_REQUEST, type ShiftRequestEvent } from '../staff-live/staff-live.events.js';
@@ -17,9 +17,19 @@ import type { ActivityChange } from '../../database/schema/index.js';
 import { type RoleLabel, VenueRolesService } from '../venue-roles/venue-roles.service.js';
 import { inviteMail, mailLocale } from './domain/invite-mail.js';
 import { hashInviteToken, INVITE_RESEND_COOLDOWN_SECONDS, INVITE_TTL_DAYS, looksLikeInviteToken, newInviteToken, qrKey, qrToken, readQrToken } from './domain/join-tokens.js';
+import {
+  actualMinutes,
+  CLOCK_AUTO_CLOSE_GRACE_MINUTES,
+  clockInDecision,
+  isAutoCloseDue,
+  isEarlyLeave,
+  plannedMinutes,
+  shiftBounds,
+  type PlannedShift,
+} from './domain/clock-rules.js';
 import { addDays, dayDiff, SHIFT_RESPONSES, type ShiftProblem, shiftProblems, strictMinutes, validDate } from './domain/shift-rules.js';
 import { patternProblem, workDays } from './domain/shift-patterns.js';
-import { type MemberRow, type PatternRow, type ShiftRow, StaffTeamRepository, type Tx } from './staff-team.repository.js';
+import { type ClockEventRow, type MemberRow, type PatternRow, type ShiftRow, StaffTeamRepository, type Tx } from './staff-team.repository.js';
 
 export type PatternStaff = Array<{ staff_id: string; phase?: number }>;
 export type PatternInput = {
@@ -74,6 +84,7 @@ const presentMember = (m: MemberRow, displayName?: string | null) => {
     role: m.role,
     status: m.status,
     on_shift: m.onShift,
+    ...(m.onShift && m.onShiftSince ? { on_shift_since: formatDbTime(m.onShiftSince) } : {}),
     ...(m.phone ? { phone: m.phone } : {}),
     created_at: formatDbTime(m.createdAt),
     // Invitation by link (BACKEND_TASKS №15).
@@ -115,10 +126,43 @@ const presentShift = (s: ShiftRow, labels?: Labels) => {
   };
 };
 
-/** Venue team (invites, on-shift flag) and the work schedule. */
+/** Venue team (clock in/out, schedule) and the work schedule. */
 
 /** A shift as one readable line for the journal: "Ion Popescu · 2026-12-02 09:00–17:00". */
 const shiftLabel = (s: { staffName: string; date: string; startTime: string; endTime: string }) => `${s.staffName} · ${s.date} ${s.startTime}–${s.endTime}`;
+
+const dayStartIso = (day: string) => {
+  const [y, m, d] = day.split('-').map(Number);
+  return venueLocalTime(y, m, d, 0).toISOString();
+};
+
+const dayEndIso = (day: string) => new Date(Date.parse(dayStartIso(addDays(day, 1))) - 1).toISOString();
+
+/** One clock session with planned vs actual minutes (payroll math unchanged — only exposed). */
+const presentClockEvent = (e: ClockEventRow, shift?: ShiftRow | null) => {
+  const planned = shift ? plannedMinutes({ startTime: shift.startTime, endTime: shift.endTime }) : undefined;
+  const out = e.clockedOutAt ? dbDate(e.clockedOutAt) : undefined;
+  const actual = out ? actualMinutes(dbDate(e.clockedInAt), out) : undefined;
+  return {
+    id: e.id,
+    venue_id: e.venueId,
+    staff_id: e.staffId,
+    shift_id: e.shiftId,
+    clocked_in_at: formatDbTime(e.clockedInAt),
+    ...(e.clockedOutAt ? { clocked_out_at: formatDbTime(e.clockedOutAt) } : {}),
+    late: e.late,
+    early_leave: e.earlyLeave,
+    auto_closed: e.autoClosed,
+    ...(shift
+      ? {
+          planned: { date: shift.date, start_time: shift.startTime, end_time: shift.endTime, minutes: planned },
+        }
+      : {}),
+    ...(actual !== undefined ? { actual_minutes: actual } : {}),
+    created_at: formatDbTime(e.createdAt),
+  };
+};
+
 @Injectable()
 export class StaffTeamService {
   private readonly logger = new Logger(StaffTeamService.name);
@@ -523,7 +567,7 @@ export class StaffTeamService {
     const venueId = standing.venueId;
     const m = await this.teamMember(venueId, staffId);
     await this.roles.checkGrant(standing, m.role);
-    const { deletedShifts } = await this.repo.retire(staffId, 'delete', this.venueToday(), futureShifts === 'delete');
+    const { deletedShifts } = await this.repo.retire(staffId, 'delete', this.venueToday(), futureShifts === 'delete', this.now());
     await this.log(venueId, ownerId, 'STAFF_REMOVED', { type: 'staff', id: staffId, label: m.name || m.email }, deletedShifts ? { note: String(deletedShifts) } : {});
     return { ok: true, deleted_shifts: deletedShifts };
   }
@@ -535,7 +579,7 @@ export class StaffTeamService {
     const m = await this.teamMember(venueId, staffId);
     await this.roles.checkGrant(standing, m.role);
     if (m.status === 'REVOKED') throw conflict('already_inactive');
-    const { member, deletedShifts } = await this.repo.retire(staffId, 'deactivate', this.venueToday(), futureShifts === 'delete');
+    const { member, deletedShifts } = await this.repo.retire(staffId, 'deactivate', this.venueToday(), futureShifts === 'delete', this.now());
     await this.log(venueId, ownerId, 'STAFF_DEACTIVATED', { type: 'staff', id: staffId, label: m.name || m.email }, { changes: [{ field: 'status', before: m.status, after: 'REVOKED' }], ...(deletedShifts ? { note: String(deletedShifts) } : {}) });
     return { staff: presentMember(member!), deleted_shifts: deletedShifts };
   }
@@ -579,11 +623,129 @@ export class StaffTeamService {
     return presentMember(updated);
   }
 
-  /** Sets "on shift" (or flips it without a value). */
-  async toggleShift(ownerId: string, id: string, staffId: string, onShift?: boolean) {
-    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage');
-    const m = await this.teamMember(venueId, staffId);
-    return presentMember(await this.repo.updateMember(staffId, { onShift: onShift ?? !m.onShift }));
+  /** Who is on shift now at the venue (from clock events, not a manual flag). */
+  async onShiftNow(ownerId: string, id: string) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage', 'venue.shifts_manage');
+    return (await this.repo.onShiftMembers(venueId)).map(({ m, displayName }) => presentMember(m, displayName));
+  }
+
+  /** Clock history of one member; from/to are venue-local YYYY-MM-DD (inclusive). */
+  async clockHistory(ownerId: string, id: string, staffId: string, fromDay?: string, toDay?: string) {
+    const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage', 'venue.shifts_manage', 'venue.analytics');
+    await this.teamMember(venueId, staffId);
+    if (fromDay && !validDate(fromDay)) throw badRequest('invalid_date');
+    if (toDay && !validDate(toDay)) throw badRequest('invalid_date');
+    const fromIso = fromDay ? dayStartIso(fromDay) : undefined;
+    const toIso = toDay ? dayEndIso(toDay) : undefined;
+    const events = await this.repo.clockHistory(venueId, staffId, fromIso, toIso);
+    const shifts = new Map((await Promise.all(events.map((e) => this.repo.shift(e.shiftId)))).filter(Boolean).map((s) => [s!.id, s!]));
+    return events.map((e) => presentClockEvent(e, shifts.get(e.shiftId)));
+  }
+
+  /**
+   * Staff clock-in at a venue against the planned schedule (BACKEND_TASKS №44).
+   * Only ACTIVE members; REVOKED and others are refused. One open session at a time.
+   */
+  async clockIn(userId: string, venueOrAppId: string) {
+    const venueId = await this.access.resolveVenueId(venueOrAppId);
+    const member = await this.requireActiveClockMember(userId, venueId);
+    if (await this.repo.openClock(member.id)) throw conflict('already_clocked_in');
+    const today = this.venueToday();
+    const days = [addDays(today, -1), today, addDays(today, 1)];
+    const rows = await this.repo.clockableShifts(member.id, days);
+    const planned: PlannedShift[] = rows.map((s) => ({ id: s.id, date: s.date, startTime: s.startTime, endTime: s.endTime }));
+    const decision = clockInDecision(planned, this.clock.now());
+    if (!decision.ok) throw conflict(decision.reason);
+    const at = this.now();
+    const event = await this.repo.openClockSession(
+      {
+        id: randomUUID(),
+        venueId,
+        staffId: member.id,
+        shiftId: decision.shift.id,
+        clockedInAt: at,
+        late: decision.late,
+        earlyLeave: false,
+        autoClosed: false,
+        createdAt: at,
+      },
+      member.id,
+      at,
+    ).catch((error: unknown) => {
+      if (pgCode(error) === '23505') throw conflict('already_clocked_in');
+      throw error;
+    });
+    const shift = rows.find((s) => s.id === decision.shift.id);
+    return { clock: presentClockEvent(event, shift), staff: presentMember(await this.repo.member(member.id) as MemberRow) };
+  }
+
+  /** Staff clock-out of the open session at a venue. */
+  async clockOut(userId: string, venueOrAppId: string) {
+    const venueId = await this.access.resolveVenueId(venueOrAppId);
+    const member = await this.requireActiveClockMember(userId, venueId);
+    const open = await this.repo.openClock(member.id);
+    if (!open || open.venueId !== venueId) throw conflict('not_clocked_in');
+    const shift = await this.repo.shift(open.shiftId);
+    const now = this.clock.now();
+    const early = shift ? isEarlyLeave({ id: shift.id, date: shift.date, startTime: shift.startTime, endTime: shift.endTime }, now) : false;
+    const event = await this.repo.closeClockSession(open.id, member.id, {
+      clockedOutAt: now.toISOString(),
+      earlyLeave: early,
+      autoClosed: false,
+    });
+    return { clock: presentClockEvent(event, shift), staff: presentMember(await this.repo.member(member.id) as MemberRow) };
+  }
+
+  /** Own clock status at a venue (open session + whether clock-in is available). */
+  async myClock(userId: string, venueOrAppId: string) {
+    const venueId = await this.access.resolveVenueId(venueOrAppId);
+    const member = await this.requireActiveClockMember(userId, venueId);
+    const open = await this.repo.openClock(member.id);
+    if (open) {
+      const shift = await this.repo.shift(open.shiftId);
+      return { on_shift: true, on_shift_since: formatDbTime(open.clockedInAt), clock: presentClockEvent(open, shift) };
+    }
+    const today = this.venueToday();
+    const days = [addDays(today, -1), today, addDays(today, 1)];
+    const rows = await this.repo.clockableShifts(member.id, days);
+    const decision = clockInDecision(
+      rows.map((s) => ({ id: s.id, date: s.date, startTime: s.startTime, endTime: s.endTime })),
+      this.clock.now(),
+    );
+    return {
+      on_shift: false,
+      can_clock_in: decision.ok,
+      ...(decision.ok
+        ? { next_shift: { id: decision.shift.id, date: decision.shift.date, start_time: decision.shift.startTime, end_time: decision.shift.endTime, late: decision.late } }
+        : { reason: decision.reason }),
+    };
+  }
+
+  /** Job: forgotten clock-outs close at planned end + grace (flagged auto_closed). */
+  async autoCloseForgotten(): Promise<number> {
+    const now = this.clock.now();
+    let closed = 0;
+    for (const { event, shift } of await this.repo.openClocksWithShift()) {
+      const planned = { id: shift.id, date: shift.date, startTime: shift.startTime, endTime: shift.endTime };
+      if (!isAutoCloseDue(planned, now)) continue;
+      const bounds = shiftBounds(shift.date, shift.startTime, shift.endTime);
+      const at = bounds ? new Date(bounds.end.getTime() + CLOCK_AUTO_CLOSE_GRACE_MINUTES * 60_000) : now;
+      await this.repo.closeClockSession(event.id, event.staffId, {
+        clockedOutAt: at.toISOString(),
+        earlyLeave: false,
+        autoClosed: true,
+      });
+      closed += 1;
+    }
+    return closed;
+  }
+
+  private async requireActiveClockMember(userId: string, venueId: string): Promise<MemberRow> {
+    const member = await this.repo.memberOfUser(venueId, userId);
+    if (!member) throw forbidden();
+    if (member.status === 'REVOKED') throw conflict('staff_revoked');
+    if (member.status !== 'ACTIVE') throw conflict('staff_inactive');
+    return member;
   }
 
   /**

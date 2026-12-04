@@ -22,6 +22,7 @@ import {
   assignVenueStaffRole,
   declineVenueStaffJoin,
   deleteVenueWorkShift,
+  fetchStaffClockHistory,
   fetchVenueStaffQrInvite,
   inviteVenueStaff,
   listVenueRoles,
@@ -29,7 +30,7 @@ import {
   listVenueWorkShifts,
   removeVenueStaff,
   resendVenueStaffInvite,
-  toggleVenueStaffShift,
+  type StaffClockEvent,
   type StaffMember,
   type StaffQrInvite,
   type VenueRole,
@@ -320,19 +321,26 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
     }
   }
 
-  async function toggleOnShift(member: StaffMember, on: boolean) {
-    const name = memberName(member);
-    setBusy(member.id, true);
-    setStaff((prev) => prev.map((m) => (m.id === member.id ? { ...m, on_shift: on } : m)));
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [history, setHistory] = useState<StaffClockEvent[] | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
+
+  async function toggleHistory(member: StaffMember) {
+    if (historyFor === member.id) {
+      setHistoryFor(null);
+      setHistory(null);
+      return;
+    }
+    setHistoryFor(member.id);
+    setHistoryBusy(true);
+    setHistory(null);
     try {
-      const updated = await toggleVenueStaffShift(venueId, member.id, on);
-      setStaff((prev) => prev.map((m) => (m.id === member.id ? { ...m, on_shift: updated.on_shift } : m)));
-      notify({ kind: "success", text: fill(on ? t.onShiftOn : t.onShiftOff, { name }) });
+      setHistory(await fetchStaffClockHistory(venueId, member.id));
     } catch {
-      setStaff((prev) => prev.map((m) => (m.id === member.id ? { ...m, on_shift: member.on_shift } : m)));
       notify({ kind: "error", text: t.actionFailed });
+      setHistoryFor(null);
     } finally {
-      setBusy(member.id, false);
+      setHistoryBusy(false);
     }
   }
 
@@ -544,18 +552,32 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
                           </span>
                         </p>
                         <div className="cs-state">
-                          <label className="cabinet-role-switch cs-switch" title={t.onShiftHint}>
-                            <input
-                              type="checkbox"
-                              role="switch"
-                              aria-label={`${t.onShift}: ${name}`}
-                              checked={status === "on_shift"}
-                              disabled={busy}
-                              onChange={(e) => void toggleOnShift(member, e.target.checked)}
-                            />
-                            <span className="cabinet-role-switch-track" aria-hidden="true" />
-                            <span className="cabinet-role-switch-label">{t.onShift}</span>
-                          </label>
+                          <span
+                            className={`cs-clock-badge ${status === "on_shift" ? "is-live" : ""}`}
+                            title={t.onShiftHint}
+                          >
+                            {status === "on_shift"
+                              ? member.on_shift_since && Number.isFinite(Date.parse(member.on_shift_since))
+                                ? fill(t.onShiftSince, {
+                                    time: new Intl.DateTimeFormat(intlLocale(locale), {
+                                      timeZone: VENUE_TIME_ZONE,
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    }).format(new Date(member.on_shift_since)),
+                                  })
+                                : t.onShift
+                              : t.offShift}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--sm cs-btn cs-clock-history-btn"
+                            disabled={busy || (historyBusy && historyFor === member.id)}
+                            aria-expanded={historyFor === member.id}
+                            aria-label={`${t.clockHistory}: ${name}`}
+                            onClick={() => void toggleHistory(member)}
+                          >
+                            {historyFor === member.id ? t.clockHistoryHide : t.clockHistory}
+                          </button>
                         </div>
                       </>
                     )}
@@ -569,6 +591,59 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
                     >
                       <TrashIcon />
                     </button>
+                    {historyFor === member.id && (
+                      <div className="cs-clock-history" role="region" aria-label={t.clockHistory}>
+                        {historyBusy && <p className="cs-clock-history-empty">{t.clockHistoryLoading}</p>}
+                        {!historyBusy && history && history.length === 0 && (
+                          <p className="cs-clock-history-empty">{t.clockHistoryEmpty}</p>
+                        )}
+                        {!historyBusy && history && history.length > 0 && (
+                          <ul>
+                            {history.map((ev) => {
+                              const inAt = Number.isFinite(Date.parse(ev.clocked_in_at))
+                                ? new Intl.DateTimeFormat(intlLocale(locale), {
+                                    timeZone: VENUE_TIME_ZONE,
+                                    day: "numeric",
+                                    month: "short",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  }).format(new Date(ev.clocked_in_at))
+                                : "—";
+                              const outAt =
+                                ev.clocked_out_at && Number.isFinite(Date.parse(ev.clocked_out_at))
+                                  ? new Intl.DateTimeFormat(intlLocale(locale), {
+                                      timeZone: VENUE_TIME_ZONE,
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    }).format(new Date(ev.clocked_out_at))
+                                  : "…";
+                              const flags = [
+                                ev.late ? t.clockLate : "",
+                                ev.early_leave ? t.clockEarlyLeave : "",
+                                ev.auto_closed ? t.clockAutoClosed : "",
+                              ].filter(Boolean);
+                              const planned =
+                                ev.planned && ev.planned.minutes != null
+                                  ? fill(t.clockPlannedMin, { minutes: String(ev.planned.minutes) })
+                                  : "";
+                              const actual =
+                                ev.actual_minutes != null ? fill(t.clockActualMin, { minutes: String(ev.actual_minutes) }) : "";
+                              return (
+                                <li key={ev.id}>
+                                  <strong>
+                                    {inAt} – {outAt}
+                                  </strong>
+                                  <span>
+                                    {[planned, actual].filter(Boolean).join(" · ")}
+                                    {flags.length ? ` · ${flags.join(", ")}` : ""}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}
