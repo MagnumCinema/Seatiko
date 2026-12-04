@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { Env } from '../config/env.schema.js';
-import type { PoolClient, QueryResult } from 'pg';
+import { Client, type PoolClient, type QueryResult } from 'pg';
 import type { Database } from './database.module.js';
 import migrationsSnapshot from './migrations-snapshot.json';
 import { CITIES } from './reference/cities.js';
@@ -52,10 +52,24 @@ export const LOCK_POLL_INTERVAL_MS = 250;
 /** Max time to poll for an advisory lock before failing with MIGRATION_LOCK_BUSY. */
 export const LOCK_WAIT_MS = 15_000;
 
+/** Minimal query surface shared by PoolClient and a dedicated Client. */
+export type SqlClient = {
+  query: PoolClient['query'];
+};
+
+export type LockSession = {
+  client: SqlClient;
+  dispose: (failure?: Error) => void | Promise<void>;
+};
+
 export type AdvisoryLockOptions = {
   waitMs?: number;
   pollMs?: number;
   busyMessage?: string;
+  /** Direct (unpooled) URL so session locks stay on one backend; falls back to the app pool. */
+  lockUrl?: string;
+  /** Test seam / override for opening the lock connection. */
+  openLockSession?: () => Promise<LockSession>;
 };
 
 type JournalFile = { entries: Array<{ when: number }> };
@@ -77,7 +91,7 @@ function isUndefinedRelation(error: unknown): boolean {
  * last row, or its folderMillis (`when`) is greater than the newest applied `created_at`.
  * Missing migrations table/schema ⇒ treat as pending (empty DB).
  */
-export async function hasPendingMigrations(client: PoolClient, migrationsFolder: string): Promise<boolean> {
+export async function hasPendingMigrations(client: SqlClient, migrationsFolder: string): Promise<boolean> {
   const newest = newestJournalMillis(migrationsFolder);
   if (newest === undefined) return false;
   let result: QueryResult<{ created_at: string }>;
@@ -94,27 +108,51 @@ export async function hasPendingMigrations(client: PoolClient, migrationsFolder:
   return Number(last.created_at) < newest;
 }
 
+/** Opens a dedicated Client on lockUrl (no query_timeout) or checks out a pooled connection. */
+export async function openLockSession(db: Database, lockUrl?: string): Promise<LockSession> {
+  if (lockUrl) {
+    // Unpooled / direct: session advisory locks must stay on one backend (PgBouncer transaction
+    // mode can unlock on a different connection and leave the lock held forever).
+    const client = new Client({ connectionString: lockUrl, connectionTimeoutMillis: 10_000 });
+    await client.connect();
+    return {
+      client,
+      dispose: async () => {
+        await client.end().catch(() => undefined);
+      },
+    };
+  }
+  const client = await db.$client.connect();
+  return {
+    client,
+    dispose: (failure) => {
+      client.release(failure);
+    },
+  };
+}
+
 /**
- * Runs `fn` while one pooled connection holds the session advisory lock `key`.
+ * Runs `fn` while one connection holds the session advisory lock `key`.
  * Uses pg_try_advisory_lock with a short poll so a held lock cannot sit under
  * query_timeout / the Vercel init cap the way blocking pg_advisory_lock does.
+ * Prefer DATABASE_URL_UNPOOLED via options.lockUrl on Neon pooled deployments.
  */
 export async function withAdvisoryLock<T>(
   db: Database,
   key: number,
-  fn: (client: PoolClient) => Promise<T>,
+  fn: (client: SqlClient) => Promise<T>,
   options: AdvisoryLockOptions = {},
 ): Promise<T> {
   const waitMs = options.waitMs ?? LOCK_WAIT_MS;
   const pollMs = options.pollMs ?? LOCK_POLL_INTERVAL_MS;
   const busyMessage = options.busyMessage ?? MIGRATION_LOCK_BUSY;
-  const client = await db.$client.connect();
+  const session = await (options.openLockSession?.() ?? openLockSession(db, options.lockUrl));
   let failure: Error | undefined;
   let acquired = false;
   try {
     const deadline = Date.now() + waitMs;
     for (;;) {
-      const result = await client.query<{ locked: boolean }>('select pg_try_advisory_lock($1) as locked', [key]);
+      const result = await session.client.query<{ locked: boolean }>('select pg_try_advisory_lock($1) as locked', [key]);
       if (result.rows[0]?.locked) {
         acquired = true;
         break;
@@ -125,24 +163,24 @@ export async function withAdvisoryLock<T>(
       await sleep(pollMs);
     }
     try {
-      return await fn(client);
+      return await fn(session.client);
     } finally {
       if (acquired) {
-        await client.query('select pg_advisory_unlock($1)', [key]);
+        await session.client.query('select pg_advisory_unlock($1)', [key]);
       }
     }
   } catch (error) {
     failure = error instanceof Error ? error : new Error(String(error));
     throw error;
   } finally {
-    // After a failure the connection is dropped, not reused, so the lock can't outlive it.
-    client.release(failure);
+    await session.dispose(failure);
   }
 }
 
 /**
  * Runs migrations only when the journal is ahead of the DB. Up-to-date cold starts
- * skip the lock entirely; when pending, try-lock (with re-check) then migrate.
+ * skip the lock entirely; when pending, try-lock on an unpooled client (when configured)
+ * with re-check, then migrate.
  */
 export async function migrateWithLock(
   db: Database,
@@ -166,7 +204,7 @@ export async function migrateWithLock(
     MIGRATION_LOCK_KEY,
     async (client) => {
       if (!(await hasPendingMigrations(client, migrationsFolder))) return;
-      await run(drizzle({ client, casing: 'snake_case' }), { migrationsFolder });
+      await run(drizzle({ client: client as PoolClient, casing: 'snake_case' }), { migrationsFolder });
     },
     options,
   );
@@ -187,6 +225,7 @@ export class DatabaseBootstrap implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    const lockUrl = this.config.get('DATABASE_URL_UNPOOLED', { infer: true });
     if (this.config.get('DB_MIGRATE_ON_START', { infer: true })) {
       let migrationsFolder = resolveExistingPath([
         join(__dirname, 'migrations'),
@@ -199,7 +238,7 @@ export class DatabaseBootstrap implements OnModuleInit {
         migrationsFolder = materializeBundledMigrations(migrationsSnapshot as Record<string, string>);
       }
       if (migrationsFolder) {
-        await migrateWithLock(this.db, migrationsFolder);
+        await migrateWithLock(this.db, migrationsFolder, migrate, { lockUrl });
       } else {
         this.logger.warn('migrations folder not found; skipping auto-migrate');
       }
@@ -213,14 +252,14 @@ export class DatabaseBootstrap implements OnModuleInit {
       });
 
     if (this.config.get('SEED_DEMO_ON_EMPTY_DB', { infer: true })) {
-      await this.seedDemoIfEmpty();
+      await this.seedDemoIfEmpty(lockUrl);
     }
     this.logger.log('database ready');
   }
 
   /** Under SEED_LOCK_KEY: the emptiness check and the seed (which truncates) cannot interleave with another instance. */
-  private async seedDemoIfEmpty(): Promise<void> {
-    await withAdvisoryLock(this.db, SEED_LOCK_KEY, () => this.seedDemoLocked());
+  private async seedDemoIfEmpty(lockUrl?: string): Promise<void> {
+    await withAdvisoryLock(this.db, SEED_LOCK_KEY, () => this.seedDemoLocked(), { lockUrl });
   }
 
   private async seedDemoLocked(): Promise<void> {

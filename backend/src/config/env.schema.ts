@@ -15,6 +15,11 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().positive().optional(),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
   DATABASE_URL: z.url(),
+  /**
+   * Direct (non-PgBouncer) Postgres URL for session advisory locks during migrate/seed.
+   * On Neon/Vercel, DATABASE_URL is often the pooled endpoint where session locks are unsafe.
+   */
+  DATABASE_URL_UNPOOLED: z.url().optional(),
   UPLOAD_DIR: z.string().default(process.env.VERCEL ? '/tmp/uploads' : './data/uploads'),
   /** HMAC key of table QR codes; the Go API's default keeps printed codes valid. */
   QR_SECRET: z.string().default(DEFAULT_QR_SECRET),

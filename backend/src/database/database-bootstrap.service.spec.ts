@@ -167,6 +167,42 @@ describe('withAdvisoryLock (seed path)', () => {
     ]);
     expect(released).toEqual([undefined]);
   });
+
+  it('uses a dedicated lock session instead of the pool when openLockSession is provided', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'seatiko-migrate-unpooled-'));
+    writeJournal(folder, 1_700_000_000_100);
+    let poolConnects = 0;
+    const { db, steps, released } = fakeDb((q) => {
+      if (q.includes('__drizzle_migrations')) return { rows: [{ created_at: '1700000000000' }] };
+      return { rows: [] };
+    });
+    const poolConnect = db.$client.connect.bind(db.$client);
+    db.$client.connect = async () => {
+      poolConnects += 1;
+      return poolConnect();
+    };
+    const dedicatedSteps: string[] = [];
+    const dedicatedReleased: unknown[] = [];
+    await migrateWithLock(db, folder, async (_db, config) => void dedicatedSteps.push(`migrate ${config.migrationsFolder}`), {
+      openLockSession: async () => ({
+        client: {
+          query: async (q: string, params: unknown[] = []) => {
+            dedicatedSteps.push(`${q} ${JSON.stringify(params)}`);
+            if (q.includes('__drizzle_migrations')) return { rows: [{ created_at: '1700000000000' }] };
+            if (q.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] };
+            return { rows: [] };
+          },
+        },
+        dispose: (error?: Error) => void dedicatedReleased.push(error),
+      }),
+    });
+    expect(poolConnects).toBe(1);
+    expect(steps.some((s) => s.includes('pg_try_advisory_lock'))).toBe(false);
+    expect(dedicatedSteps[0]).toContain('pg_try_advisory_lock');
+    expect(dedicatedSteps).toContain(`migrate ${folder}`);
+    expect(dedicatedReleased).toEqual([undefined]);
+    expect(released).toEqual([undefined]);
+  });
 });
 
 /**
