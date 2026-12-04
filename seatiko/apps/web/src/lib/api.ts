@@ -2572,6 +2572,32 @@ export async function submitProfileChangeRequest(
   return data.change_request;
 }
 
+/** Period figures + trends from GET /admin/overview?period= (BACKEND_TASKS №85). */
+export type AdminOverviewTrend = {
+  value: number;
+  previous: number;
+  delta: number;
+  delta_pct: number | null;
+};
+
+export type AdminOverviewFigures = {
+  revenue_paid_mdl: number;
+  orders_paid: number;
+  reservations: number;
+  reservations_cancelled: number;
+  orders: number;
+  applications_submitted: number;
+  venues_published: number;
+  new_users: number;
+};
+
+export type AdminOverviewPeriod = {
+  preset: "7d" | "30d" | "90d" | "custom";
+  from: string;
+  to: string;
+  days: number;
+};
+
 export type AdminOverview = {
   users_total: number;
   guests_total: number;
@@ -2588,7 +2614,31 @@ export type AdminOverview = {
   change_requests_open: number;
   reservations_by_status: Record<string, number>;
   orders_by_status: Record<string, number>;
+  /** Present when the request asked for a period. */
+  period?: AdminOverviewPeriod;
+  previous_period?: { from: string; to: string };
+  figures?: AdminOverviewFigures;
+  previous_figures?: AdminOverviewFigures;
+  trends?: Partial<Record<keyof AdminOverviewFigures, AdminOverviewTrend>>;
 };
+
+/** One row of the platform journal (GET /admin/audit, BACKEND_TASKS №79). */
+export type PlatformAuditEntry = {
+  id: string;
+  actor_user_id: string | null;
+  actor_role: string;
+  actor_name: string;
+  actor_email?: string;
+  action: string;
+  target_type: string;
+  target_id?: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  note?: string;
+  created_at: string;
+};
+
+export type PlatformAuditPage = { audit: PlatformAuditEntry[]; next_cursor?: string | null };
 
 export type AdminPerson = {
   id: string;
@@ -2697,9 +2747,40 @@ export type ProfileChangeRequest = {
   note?: string;
 };
 
-export async function adminOverview(): Promise<AdminOverview> {
-  const data = await apiFetch<{ overview: AdminOverview }>("/api/v1/admin/overview");
+export async function adminOverview(period?: "7d" | "30d" | "90d"): Promise<AdminOverview> {
+  const data = await apiFetch<{ overview: AdminOverview }>("/api/v1/admin/overview", {
+    query: period ? { period } : undefined,
+  });
   return data.overview;
+}
+
+/** Platform audit journal (admin actions, roles/blocks, moderation). */
+export async function adminListAudit(
+  params: {
+    cursor?: string;
+    limit?: number;
+    from?: string;
+    to?: string;
+    actor?: string;
+    action?: string | string[];
+    target_type?: string;
+    target_id?: string;
+  } = {},
+): Promise<PlatformAuditPage> {
+  const action = Array.isArray(params.action) ? params.action.filter(Boolean).join(",") : params.action;
+  const data = await apiFetch<PlatformAuditPage>("/api/v1/admin/audit", {
+    query: {
+      cursor: params.cursor,
+      limit: params.limit,
+      from: params.from,
+      to: params.to,
+      actor: params.actor,
+      action,
+      target_type: params.target_type,
+      target_id: params.target_id,
+    },
+  });
+  return { audit: data.audit ?? [], ...(data.next_cursor ? { next_cursor: data.next_cursor } : {}) };
 }
 
 export async function adminListPeople(): Promise<AdminPerson[]> {

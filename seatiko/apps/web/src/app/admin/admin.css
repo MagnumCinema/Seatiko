@@ -165,6 +165,27 @@ html[data-theme="light"] .ad-dashboard {
   color: var(--site-fg);
 }
 .ad-stat small { color: var(--site-muted); font-size: 0.75rem; }
+.ad-trend {
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  margin: 2px 0 0;
+  color: var(--site-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ad-trend span,
+.ad-trend em { white-space: nowrap; }
+.ad-trend em { color: var(--site-muted); font-style: normal; font-weight: 500; }
+.ad-trend.is-up { color: var(--ad-ok); }
+.ad-trend.is-down { color: var(--ad-danger); }
+.ad-trend.is-flat,
+.ad-trend.is-none { color: var(--site-muted); }
 
 .ad-attention {
   display: grid;
