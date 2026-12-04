@@ -759,15 +759,23 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     // A person edited the record in the CRM: the next sync sends Seatiko's values again — protected and
     // rejected fields come back, allowed edits arrive normalised. Our own writes echo back and are left alone.
     const data = event.data && Object.keys(event.data).length ? event.data : event.record;
-    try {
-      return { ok: true, applied: await this.applyEvent(event) };
-    } finally {
+    const restore = async () => {
       this.state.last_webhook_at = iso(this.clock.now());
       if (!isEcho(data) && typeof data?.id === 'string') {
         await this.repo.invalidateLink(data.id);
         this.trigger();
       }
+    };
+    let applied: boolean;
+    try {
+      applied = await this.applyEvent(event);
+    } catch (error) {
+      // The reason the edit was refused matters more than a second failure here: keep it.
+      await restore().catch((second: unknown) => this.logger.warn(`Twenty CRM: link of ${String(data?.id)} not invalidated: ${String(second)}`));
+      throw error;
     }
+    await restore();
+    return { ok: true, applied };
   }
 
   private async applyEvent(event: { event?: string; eventName?: string; data?: TwentyRecord; record?: TwentyRecord; updatedFields?: string[] }): Promise<boolean> {

@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { ConfigService } from '@nestjs/config';
 import type { Clock } from '../../core/time/time.js';
-import type { CrmRepository } from './crm.repository.js';
+import { CrmRepository } from './crm.repository.js';
 import { CrmService } from './crm.service.js';
 
 const SECRET = 'webhook-secret';
@@ -106,5 +106,62 @@ describe('CRM webhook: login email and rejected edits', () => {
     expect(repo.updateUserFromCrm).not.toHaveBeenCalled();
     expect(repo.invalidateLink).not.toHaveBeenCalled();
     expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it('keeps the rejection reason when invalidating the link fails too', async () => {
+    const { repo, post } = setup();
+    repo.invalidateLink.mockRejectedValue(new Error('db down'));
+    await expect(
+      post({ eventName: 'eventRequest.updated', data: { id: 'twenty-event-2', seatikoInquiryId: 'inq-2', requestStatus: 'WRONG' } }),
+    ).rejects.toThrow('invalid_status');
+  });
+
+  it('never writes the email in the repository', async () => {
+    const written: Record<string, unknown>[] = [];
+    const db = {
+      select: () => ({ from: () => ({ where: async () => [{ id: 'u1', email: 'real@example.md', firstName: 'A', lastName: 'B', deletedAt: null }] }) }),
+      update: () => ({ set: (values: Record<string, unknown>) => (written.push(values), { where: async () => {} }) }),
+    };
+    const input = { firstName: 'Ada', lastName: 'L', phone: '', locale: 'ro', email: 'attacker@evil.example' };
+    await new CrmRepository(db as never).updateUserFromCrm('u1', input, NOW.toISOString());
+    expect(written).toHaveLength(1);
+    expect(written[0]).not.toHaveProperty('email');
+    expect(written[0]).toMatchObject({ firstName: 'Ada', locale: 'ro' });
+  });
+
+  it('sends the Seatiko email back to the CRM on the next sync', async () => {
+    const links = new Map([['u1', { twentyId: 'twenty-u1', hash: 'sent-before' }]]);
+    const empty = async () => [];
+    const repo = {
+      updateUserFromCrm: async () => 'ok' as const,
+      invalidateLink: async (id: string) => {
+        for (const l of links.values()) if (l.twentyId === id) l.hash = '';
+      },
+      users: async () => [{ id: 'u1', email: 'real@example.md', firstName: 'Ada', lastName: 'L', phone: '', role: 'guest', locale: 'ro', createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(), deletedAt: null }],
+      links: async (kind: string) => new Map(kind === 'person' ? links : []),
+      saveLinks: async () => {},
+      dropLinks: async () => {},
+      applications: empty, activities: empty, cities: empty, reservations: empty, staff: empty, shifts: empty,
+      eventInquiries: empty, changeRequests: empty, supportRequests: empty, openPlaces: empty,
+      roleNames: async () => new Map(), approvedChanges: async () => new Map(),
+      venueStats: async () => new Map(), payrollStats: async () => new Map(),
+    };
+    const sent: Record<string, unknown[]> = {};
+    const client = {
+      checkSchema: async () => {},
+      listAll: empty,
+      batchUpsert: async (plural: string, rows: unknown[]) => ((sent[plural] = rows), []),
+    };
+    const config = { get: (key: string) => (key === 'TWENTY_WEBHOOK_SECRET' ? SECRET : key === 'TWENTY_SYNC_INTERVAL_SECONDS' ? 15 : '') } as unknown as ConfigService<never, true>;
+    const service = new CrmService(repo as unknown as CrmRepository, { now: () => NOW } as Clock, {} as never, {} as never, config as never);
+    Object.assign(service, { client });
+    vi.spyOn(service, 'trigger').mockImplementation(() => undefined);
+
+    const raw = Buffer.from(JSON.stringify({ eventName: 'person.updated', data: { id: 'twenty-u1', seatikoUserId: 'u1', emails: { primaryEmail: 'attacker@evil.example' } } }));
+    const ts = String(NOW.getTime());
+    await service.webhook(raw, sign(raw, ts), ts);
+    await service.reconcile();
+
+    expect(sent.people).toEqual([expect.objectContaining({ id: 'twenty-u1', emails: expect.objectContaining({ primaryEmail: 'real@example.md' }) })]);
   });
 });
