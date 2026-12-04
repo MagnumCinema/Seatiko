@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyAppFilter,
   attentionItems,
+  auditFieldChanges,
   changeHasCriticalFields,
   changeText,
   crmHealth,
@@ -10,6 +11,7 @@ import {
   filterOrders,
   filterOrdersByStatus,
   filterPeople,
+  filterPlatformAudit,
   filterReservations,
   formatMoney,
   formatOrderId,
@@ -17,11 +19,14 @@ import {
   filterApplications,
   matchingActivityActions,
   openChangeRequests,
+  overviewStat,
   pendingApplications,
   personName,
   requestAgeMs,
   slaLevel,
   sortByOldestCreated,
+  trendArrow,
+  trendTone,
   DAY_MS,
   VENUE_MODERATION_ACTIONS,
 } from "./admin-console";
@@ -32,6 +37,7 @@ import type {
   AdminOverview,
   AdminPerson,
   AdminReservationRow,
+  PlatformAuditEntry,
   ProfileChangeRequest,
   VenueApplication,
 } from "./api";
@@ -277,5 +283,76 @@ describe("admin-console", () => {
     expect(filterApplications(apps, "мало", (a) => a.name.ru)).toHaveLength(1);
     expect(filterApplications(apps, "REJECTED", (a) => a.name.ru)).toHaveLength(1);
     expect(VENUE_MODERATION_ACTIONS.has("APPLICATION_APPROVED")).toBe(true);
+  });
+
+  it("builds platform audit before→after rows and filters the feed", () => {
+    expect(auditFieldChanges({ role: "guest" }, { role: "admin" })).toEqual([
+      { field: "role", before: "guest", after: "admin" },
+    ]);
+    const rows: PlatformAuditEntry[] = [
+      {
+        id: "1",
+        actor_user_id: "a1",
+        actor_role: "admin",
+        actor_name: "Ana",
+        action: "user.role_changed",
+        target_type: "user",
+        target_id: "u1",
+        before: { role: "guest" },
+        after: { role: "staff" },
+        created_at: "2026-12-01T00:00:00Z",
+      },
+      {
+        id: "2",
+        actor_user_id: "a1",
+        actor_role: "admin",
+        actor_name: "Ana",
+        action: "admin.login",
+        target_type: "user",
+        before: null,
+        after: { method: "password" },
+        created_at: "2026-12-02T00:00:00Z",
+      },
+    ];
+    expect(filterPlatformAudit(rows, "роль", { "user.role_changed": "Сменена роль пользователя" })).toHaveLength(1);
+    expect(filterPlatformAudit(rows, "Ana", {})).toHaveLength(2);
+  });
+
+  it("reads overview period figures and trend arrows", () => {
+    const overview: AdminOverview = {
+      users_total: 10,
+      guests_total: 5,
+      owners_total: 2,
+      staff_total: 3,
+      venues_published: 1,
+      applications_pending: 2,
+      reservations_active: 1,
+      reservations_total: 4,
+      orders_total: 3,
+      orders_paid: 2,
+      revenue_paid_mdl: 100,
+      waiter_calls_pending: 0,
+      change_requests_open: 0,
+      reservations_by_status: {},
+      orders_by_status: {},
+      figures: {
+        revenue_paid_mdl: 50,
+        orders_paid: 1,
+        reservations: 8,
+        reservations_cancelled: 1,
+        orders: 4,
+        applications_submitted: 2,
+        venues_published: 1,
+        new_users: 3,
+      },
+      trends: {
+        revenue_paid_mdl: { value: 50, previous: 25, delta: 25, delta_pct: 100 },
+        new_users: { value: 3, previous: 0, delta: 3, delta_pct: null },
+      },
+    };
+    expect(overviewStat(overview, "revenue_paid_mdl", 100).value).toBe(50);
+    expect(trendArrow(overview.trends?.revenue_paid_mdl)).toBe("↑");
+    expect(trendTone(overview.trends?.revenue_paid_mdl)).toBe("up");
+    expect(trendTone(overview.trends?.new_users)).toBe("up");
   });
 });

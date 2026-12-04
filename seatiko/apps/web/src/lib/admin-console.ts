@@ -7,13 +7,21 @@ import type {
   AdminCRMStatus,
   AdminOrderRow,
   AdminOverview,
+  AdminOverviewFigures,
+  AdminOverviewTrend,
   AdminPerson,
   AdminReservationRow,
   ApplicationStatus,
+  PlatformAuditEntry,
   ProfileChangeRequest,
+  VenueActivityChange,
   VenueApplication,
 } from "@/lib/api";
 import { normalizeSearch } from "@/lib/cabinet-bookings";
+
+export type OverviewPeriodPreset = "7d" | "30d" | "90d";
+export type ActivityFeed = "venues" | "platform";
+export const OVERVIEW_PERIODS: OverviewPeriodPreset[] = ["7d", "30d", "90d"];
 
 export type AdminSection =
   | "overview"
@@ -310,4 +318,64 @@ export function matchingActivityActions(query: string, labels: Record<string, st
   return Object.entries(labels)
     .filter(([code, label]) => normalizeSearch(label).includes(q) || normalizeSearch(code).includes(q))
     .map(([code]) => code);
+}
+
+/** before/after objects from the platform journal → the same field rows the venue journal uses. */
+export function auditFieldChanges(
+  before: Record<string, unknown> | null | undefined,
+  after: Record<string, unknown> | null | undefined,
+): VenueActivityChange[] {
+  const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
+  return [...keys]
+    .sort((a, b) => a.localeCompare(b))
+    .map((field) => ({ field, before: before?.[field] ?? null, after: after?.[field] ?? null }));
+}
+
+/** Client-side search over a loaded platform audit page (actor, note, target, action code/label). */
+export function filterPlatformAudit(
+  rows: PlatformAuditEntry[],
+  query: string,
+  labels: Record<string, string>,
+): PlatformAuditEntry[] {
+  const q = normalizeSearch(query);
+  if (!q) return rows;
+  return rows.filter((row) =>
+    normalizeSearch(
+      [
+        row.action,
+        labels[row.action] ?? "",
+        row.actor_name,
+        row.actor_email ?? "",
+        row.actor_role,
+        row.target_type,
+        row.target_id ?? "",
+        row.note ?? "",
+        JSON.stringify(row.before ?? {}),
+        JSON.stringify(row.after ?? {}),
+      ].join(" "),
+    ).includes(q),
+  );
+}
+
+export function trendTone(trend: AdminOverviewTrend | undefined, upIsGood = true): "up" | "down" | "flat" | "none" {
+  if (!trend) return "none";
+  if (trend.delta === 0) return "flat";
+  return (trend.delta > 0) === upIsGood ? "up" : "down";
+}
+
+export function trendArrow(trend: AdminOverviewTrend | undefined): "" | "↑" | "↓" | "→" {
+  if (!trend) return "";
+  if (trend.delta > 0) return "↑";
+  if (trend.delta < 0) return "↓";
+  return "→";
+}
+
+/** Prefer period figures when the overview was loaded with ?period=. */
+export function overviewStat(
+  overview: AdminOverview,
+  key: keyof AdminOverviewFigures,
+  fallback: number,
+): { value: number; trend?: AdminOverviewTrend } {
+  const value = overview.figures ? overview.figures[key] : fallback;
+  return { value, ...(overview.trends?.[key] ? { trend: overview.trends[key] } : {}) };
 }
