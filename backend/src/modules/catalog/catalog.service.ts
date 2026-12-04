@@ -4,7 +4,7 @@ import { Clock, dbDate, formatTime, venueLocalTime } from '../../core/time/time.
 import { tableRotation } from './domain/table-rotation.js';
 import { DEFAULT_CITY_ID } from '../../database/reference/cities.js';
 import type { MenuLang } from '../menu/domain/menu-rules.js';
-import { CatalogRepository, type Db, type TableRecord, type VenueRecord } from './catalog.repository.js';
+import { CatalogRepository, type CityRecord, type Db, type TableRecord, type VenueRecord } from './catalog.repository.js';
 import { presentCity, presentPublicMenuItem, presentTable, presentVenue, sortMenu, venueFromApplication } from './catalog.presenter.js';
 import { type AvailabilityQuery, type AvailabilityTable, estimatedFreeAt, searchAvailability, venueAvailability } from './domain/availability.js';
 import { bookingDisabledReason, quotedWaitMinutes, turnoverBuffer, visitMinutes } from './domain/booking-rules.js';
@@ -34,6 +34,11 @@ export class CatalogService {
 
   async listCities() {
     return (await this.repo.listCities()).map(presentCity);
+  }
+
+  /** Raw city rows (bounds, available) for open-places import and other modules. */
+  cityRecords(): Promise<CityRecord[]> {
+    return this.repo.listCities();
   }
 
   /** City or 404 city_not_found. */

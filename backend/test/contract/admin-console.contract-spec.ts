@@ -1,9 +1,9 @@
-import { api, DEMO, localTime, login, newGuest, newOwner, pngBlob, publishedVenue, VENUE_PROFILE as profile } from './client.js';
+import { api, DEMO, joinTeam, localTime, login, newGuest, newOwner, pngBlob, publishedVenue, VENUE_PROFILE as profile } from './client.js';
 
 // The admin console: BACKEND_TASKS №75 (search, filters, pages), №76 (the owner hears of moderation),
-// №77 (assignee and internal notes), №78 (suspend a published venue, reject an approved one), №81 (an
-// order's card), №82 (the restaurant drawer, pausing bookings), №83 (support cancels a booking),
-// №84 (one object to the CRM), №85 (overview period and trends).
+// №77 (assignee and internal notes), №78 (suspend a published venue, reject an approved one), №80 (person
+// card), №81 (an order's card), №82 (the restaurant drawer, pausing bookings), №83 (support cancels a
+// booking), №84 (one object to the CRM), №85 (overview period and trends).
 
 let admin: string;
 let venue: Awaited<ReturnType<typeof publishedVenue>>;
@@ -192,6 +192,35 @@ describe('suspending a published venue (№78)', () => {
   });
 });
 
+describe('person card (№80)', () => {
+  it('shows profile, venues as owner/staff, and recent bookings', async () => {
+    const guest = await newGuest('person-card');
+    const booked = await api('POST', '/api/v1/reservations', {
+      token: guest.token,
+      body: { venue_id: venue.venueId, table_id: venue.tables[2].id, guests: 2, reserved_for: localTime(5, '15:00') },
+    });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+
+    const joined = await joinTeam(venue.venueId, venue.ownerToken, guest, { role: 'waiter' });
+    expect(joined.status, JSON.stringify(joined.body)).toBe(201);
+
+    const card = await adm(`/people/${guest.user.id}`);
+    expect(card.status, JSON.stringify(card.body)).toBe(200);
+    expect(card.body.person).toMatchObject({ id: guest.user.id, email: guest.email, blocked: false });
+    expect(card.body.venues.some((v: any) => v.venue_id === venue.venueId && v.relation === 'staff' && v.role === 'waiter')).toBe(true);
+    expect(card.body.reservations.some((r: any) => r.id === booked.body.reservation.id)).toBe(true);
+    expect(Array.isArray(card.body.orders)).toBe(true);
+
+    const ownerId = (await api('GET', '/api/v1/me', { token: venue.ownerToken })).body.user.id;
+    const ownerCard = await adm(`/people/${ownerId}`);
+    expect(ownerCard.status).toBe(200);
+    expect(ownerCard.body.venues.some((v: any) => v.application_id === venue.appId && v.relation === 'owner' && v.role === 'owner')).toBe(true);
+
+    expect((await adm('/people/no-such-user')).body).toEqual({ error: 'user_not_found' });
+    expect((await api('GET', `/api/v1/admin/people/${guest.user.id}`, { token: guest.token })).status).toBe(403);
+  });
+});
+
 describe('restaurant drawer and booking pause (№82)', () => {
   it('shows operational figures and pauses bookings with a reason', async () => {
     const drawer = await adm(`/companies/${venue.venueId}`);
@@ -253,6 +282,28 @@ describe('support cancels a booking, the order card (№81, №83)', () => {
     expect(card.body.order.items[0].line_total).toBe(card.body.order.items[0].price * 2);
     expect((await adm('/orders/nope')).body.error).toBe('order_not_found');
     expect((await adm('/orders', { query: { q: order.id } })).body.orders.map((o: any) => o.id)).toEqual([order.id]);
+    // Unpaid: nothing to return; with payment at the venue a refund is never possible online (№6, №81).
+    expect((await adm(`/orders/${order.id}/refund`, { body: { reason: 'x', idempotency_key: 'short' } }, 'POST')).body.error).toBe('invalid_idempotency_key');
+    expect((await adm(`/orders/${order.id}/refund`, { body: { reason: 'x', idempotency_key: `refund-${order.id}` } }, 'POST')).body.error).toBe('not_refundable');
+  });
+
+  it('a paid order carries its venue payment; a refund is 409 provider_unavailable', async () => {
+    const guest = await newGuest('order-refund');
+    const table = (await api('GET', `/api/v1/restaurant/venues/${venue.venueId}/qr`, { token: venue.ownerToken })).body.tables.find((t: any) => t.status === 'FREE');
+    const session = (await api('POST', '/api/v1/sessions/qr', { token: guest.token, body: { venue_id: venue.venueId, table_id: table.id, token: table.qr_token } })).body.session;
+    const dish = await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/menu`, {
+      token: venue.ownerToken,
+      body: { category: { ru: 'Супы', en: 'Soups', ro: 'Supe' }, name: { ru: 'Зама', en: 'Zeama', ro: 'Zeamă' }, description: { ru: '', en: '', ro: '' }, price: 60 },
+    });
+    const order = (await api('POST', `/api/v1/sessions/${session.id}/orders`, { token: guest.token, body: { items: [{ menu_item_id: dish.body.item.id, qty: 1 }] } })).body.order;
+    const paid = await api('PATCH', `/api/v1/staff/orders/${order.id}`, { token: venue.ownerToken, body: { status: 'PAID', venue_id: venue.venueId } });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(200);
+    const card = (await adm(`/orders/${order.id}`)).body.order;
+    expect(card.payment).toMatchObject({ status: 'PAID', provider: 'venue', method: 'venue', amount: order.total, currency: 'MDL', refundable: false, refund_unavailable_reason: 'provider_unavailable', refunds: [] });
+    const refund = await adm(`/orders/${order.id}/refund`, { body: { reason: 'Гость пожаловался', idempotency_key: `refund-${order.id}` } }, 'POST');
+    expect(refund.status).toBe(409);
+    expect(refund.body.error).toBe('provider_unavailable');
+    await api('POST', `/api/v1/sessions/${session.id}/close`, { token: guest.token });
   });
 });
 

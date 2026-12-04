@@ -193,7 +193,7 @@ export function GuestProfile({ user, onUserUpdated, onLogout }: GuestProfileProp
               <span className="guest-role-badge">{roleLabel}</span>
             </div>
             <h1 className="guest-hero-name">{name}</h1>
-            <p className="guest-hero-contact">{user.email}</p>
+            {user.email ? <p className="guest-hero-contact">{user.email}</p> : null}
           </div>
         </div>
       </section>

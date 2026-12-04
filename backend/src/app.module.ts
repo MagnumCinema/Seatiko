@@ -22,6 +22,7 @@ import { MapModule } from './modules/map/map.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { OwnershipModule } from './modules/ownership/ownership.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
+import { PaymentsModule } from './modules/payments/payments.module.js';
 import { ReservationsModule } from './modules/reservations/reservations.module.js';
 import { FloorModule } from './modules/floor/floor.module.js';
 import { StaffLiveModule } from './modules/staff-live/staff-live.module.js';
@@ -77,6 +78,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     TableStateModule,
     VenueActivityModule,
     OrdersModule,
+    PaymentsModule,
     AccountsModule,
     CatalogModule,
     MapModule,

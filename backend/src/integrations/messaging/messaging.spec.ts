@@ -45,6 +45,15 @@ describe('SmtpMailer', () => {
     expect(receipt.status).toBe('FAILED');
     expect(repo.finish).toHaveBeenCalledWith('m1', { status: 'FAILED', error: '535 auth failed' });
   });
+
+  it('never tries an address under .invalid (no email from Telegram / Apple, erased accounts)', async () => {
+    const repo = outbox();
+    const nest = { send: vi.fn() };
+    const receipt = await new SmtpMailer(repo as never, clock as never, nest as never).send({ ...mail, to: 'telegram-3f2a@no-email.invalid' });
+    expect(receipt.status).toBe('FAILED');
+    expect(nest.send).not.toHaveBeenCalled();
+    expect(repo.finish).toHaveBeenCalledWith('m1', { status: 'FAILED', error: 'undeliverable_address' });
+  });
 });
 
 describe('GET /admin/outbox', () => {

@@ -19,6 +19,15 @@ describe('venue booking settings (№39)', () => {
     expect((await rules({ min_party_size: 6, max_party_size: 4 })).status).toBe(400);
   });
 
+  it('a booking deposit waits for online payments (№41, №6)', async () => {
+    expect((await api('GET', `/api/v1/venues/${venue.venueId}`)).body.venue.deposit_amount).toBe(0);
+    const on = await rules({ deposit_amount: 200 });
+    expect(on.status).toBe(409);
+    expect(on.body.error).toBe('provider_unavailable');
+    expect((await rules({ deposit_amount: -5 })).status).toBe(400);
+    expect((await rules({ deposit_amount: 0 })).status).toBe(200);
+  });
+
   it('a longer window opens later days; a larger party than the venue books is sent to a banquet request', async () => {
     const guest = await newGuest('settings-far');
     expect((await book(guest.token, { table_id: venue.tables[0].id, reserved_for: localTime(10, '13:00') })).body).toMatchObject({ error: 'invalid_time', reason: 'too_far' });
@@ -68,6 +77,42 @@ describe('late cancellations and no-shows (№41)', () => {
     const list = (await api('GET', '/api/v1/restaurant/reservations', { token: venue.ownerToken })).body.reservations;
     expect(list.find((x: any) => x.id === r.body.reservation.id)).toMatchObject({ cancelled_late: true, guest_no_shows: 0, guest_late_cancellations: 1 });
     await rules({ free_cancel_before_min: null });
+  });
+
+  it('defaults: after 3 no-shows need confirmation; the API shows the values in force', async () => {
+    const v = (await api('GET', `/api/v1/venues/${venue.venueId}`)).body.venue;
+    expect(v).toMatchObject({ no_show_limit: 3, no_show_limit_action: 'confirm' });
+  });
+
+  it('no_show_limit 0 is rejected (use action off); 1 is accepted', async () => {
+    expect((await rules({ no_show_limit: 0 })).status).toBe(400);
+    const ok = await rules({ no_show_limit: 1, no_show_limit_action: 'confirm' });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.venue).toMatchObject({ no_show_limit: 1, no_show_limit_action: 'confirm' });
+    await rules({ no_show_limit: null, no_show_limit_action: null });
+  });
+
+  it('off: no restriction', async () => {
+    await rules({ no_show_limit: 1, no_show_limit_action: 'off' });
+    const guest = await newGuest('noshow-off');
+    const r = await book(guest.token, { table_id: venue.tables[0].id, reserved_for: localTime(2, '14:00') });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.reservation.status).toBe('CONFIRMED');
+    await api('POST', `/api/v1/reservations/${r.body.reservation.id}/cancel`, { token: guest.token });
+    await rules({ no_show_limit: null, no_show_limit_action: null });
+  });
+
+  it('staff PHONE booking skips the no-show policy even when the venue would block', async () => {
+    await rules({ no_show_limit: 1, no_show_limit_action: 'block' });
+    // Owner is a staff actor; PHONE source would otherwise run the policy on their account.
+    const r = await api('POST', '/api/v1/reservations', {
+      token: venue.ownerToken,
+      body: { venue_id: venue.venueId, table_id: venue.tables[2].id, guests: 2, reserved_for: localTime(2, '16:00'), source: 'PHONE' },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.reservation.status).toBe('CONFIRMED');
+    await api('POST', `/api/v1/restaurant/reservations/${r.body.reservation.id}/cancel`, { token: venue.ownerToken, body: { reason: 'тест' } });
+    await rules({ no_show_limit: null, no_show_limit_action: null });
   });
 });
 

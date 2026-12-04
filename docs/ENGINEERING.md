@@ -393,7 +393,7 @@ API=http://localhost/api/v1
 
 | Метод | Маршрут | Назначение |
 |---|---|---|
-| `GET` | `/healthz` вне `/api/v1` | здоровье API и CRM |
+| `GET` | `/healthz` вне `/api/v1` | здоровье API и CRM; `?detail=1` добавляет `images: ok/unavailable` (грузится ли sharp для загрузки фото) |
 | `GET` | `/cities` | города |
 | `GET` | `/venues?city_id=city-balti` | опубликованные рестораны |
 | `GET` | `/venues/:id` | карточка ресторана |
@@ -404,6 +404,8 @@ API=http://localhost/api/v1
 | `POST` | `/discover/ai` | keyword/AI-поиск (mobile / legacy; web wizard не вызывает) |
 | `POST` | `/auth/register` | регистрация гостя/владельца |
 | `POST` | `/auth/login` | получение JWT |
+| `GET` | `/auth/providers` | какие кнопки входа показывать (Google, Apple, Telegram, демо) |
+| `POST` | `/auth/google` · `/auth/apple` · `/auth/telegram` | вход или регистрация через Google / Apple / Telegram (BACKEND_TASKS №12) |
 | `GET` | `/integrations/twenty/status` | состояние CRM sync |
 | `POST` | `/integrations/twenty/webhook` | подписанный webhook Twenty |
 
@@ -914,5 +916,6 @@ curl -I http://crm.localhost/
 - [Продуктовая логика](./APP_LOGIC.md)
 - [Пошаговая инструкция Seatiko со скриншотами](../seatiko/README.md)
 - [Правила двусторонней CRM-интеграции](./TWENTY_CRM_INTEGRATION.md)
+- [Платежи: порт провайдера, переменные, подключение банка](./PAYMENTS.md)
 - [Android](../seatiko/apps/mobile/README.md)
 - [Web](../seatiko/apps/web/README.md)

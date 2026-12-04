@@ -54,6 +54,15 @@ const credential = z.string().min(1).max(4096);
 const nonce = z.string().min(16).max(128).optional();
 const googleBody = z.object({ credential, nonce, role: z.string().optional(), locale: z.string().optional(), ...terms });
 const connectGoogleBody = z.object({ credential, nonce, password: z.string().max(128).optional() });
+// Sign in with Apple: its identity token, the nonce of this sign-in, and the name Apple hands
+// the site only on the first sign-in.
+const appleBody = z.object({ credential, nonce, first_name: name, last_name: name, role: z.string().optional(), locale: z.string().optional(), ...terms });
+// The Telegram Login Widget's fields as received (id, first_name, last_name, username,
+// photo_url, auth_date, hash); every one is signed, so none is dropped or renamed.
+const telegramAuthData = z
+  .record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), z.union([z.string().max(1024), z.number()]))
+  .refine((d) => Object.keys(d).length <= 16, 'invalid_telegram_auth');
+const telegramBody = z.object({ auth_data: telegramAuthData, role: z.string().optional(), locale: z.string().optional(), ...terms });
 
 /** Sign-in limit per client address, as the Go API (40 per minute). */
 const AUTH_LIMIT = { default: { limit: 40, ttl: 60_000 } };
@@ -119,7 +128,7 @@ export class AccountsController {
     return this.accounts.verifyEmail(body.token);
   }
 
-  /** Which sign-in buttons the site and the app show (Google client ID). */
+  /** Which sign-in buttons the site and the app show (Google and Apple client IDs, Telegram bot). */
   @Public()
   @Get('auth/providers')
   providers() {
@@ -133,6 +142,24 @@ export class AccountsController {
   @HttpCode(200)
   google(@Body({ schema: googleBody }) body: z.infer<typeof googleBody>) {
     return this.accounts.signInWithGoogle(body);
+  }
+
+  /** Sign in or sign up with a Sign in with Apple identity token; answers like /auth/google. */
+  @Public()
+  @Throttle(AUTH_LIMIT)
+  @Post('auth/apple')
+  @HttpCode(200)
+  apple(@Body({ schema: appleBody }) body: z.infer<typeof appleBody>) {
+    return this.accounts.signInWithApple(body);
+  }
+
+  /** Sign in or sign up with the Telegram Login Widget's signed data; answers like /auth/google. */
+  @Public()
+  @Throttle(AUTH_LIMIT)
+  @Post('auth/telegram')
+  @HttpCode(200)
+  telegram(@Body({ schema: telegramBody }) body: z.infer<typeof telegramBody>) {
+    return this.accounts.signInWithTelegram(body);
   }
 
   @Get('me/identities')

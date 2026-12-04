@@ -4,9 +4,11 @@ import { orders as ordersTable } from '../../database/schema/index.js';
 import { badRequest, conflict, DomainError, notFound, unavailable } from '../../core/errors/domain-error.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import { bookingDisabledReason } from '../catalog/domain/booking-rules.js';
+import { roleTitle } from '../crm/domain/workplace.js';
 import { CrmService, CrmSyncError, type SyncObject } from '../crm/crm.service.js';
 import { OwnerNotifier } from '../notifications/owner-notifier.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
+import { PaymentsService, type RefundRequest } from '../payments/payments.service.js';
 import { PlatformAuditService } from '../platform-audit/platform-audit.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
@@ -73,6 +75,7 @@ export class AdminService {
     private readonly crm: CrmService,
     private readonly clock: Clock,
     private readonly journalPlatform: PlatformAuditService,
+    private readonly payments: PaymentsService,
   ) {}
 
   /** The snapshot, and with a period its figures next to the period before (BACKEND_TASKS №85). */
@@ -99,6 +102,76 @@ export class AdminService {
   async people(q: ListQuery, f: PeopleFilter) {
     const { rows, total } = await this.reports.people(q, f);
     return { rows: rows.map(presentAdminPerson), total };
+  }
+
+  /**
+   * Person card for the admin console (BACKEND_TASKS №80): profile, venues as owner/staff,
+   * and the person's latest bookings and orders.
+   */
+  async person(id: string) {
+    const user = await this.reports.person(id);
+    if (!user) throw notFound('user_not_found');
+    const [{ owned, staff }, reservationRows, orderIds] = await Promise.all([
+      this.reports.personVenues(id),
+      this.reports.personReservations(id),
+      this.reports.personOrderIds(id),
+    ]);
+    const ownedVenueIds = new Set(owned.flatMap((o) => (o.venueId ? [o.venueId] : [])));
+    const venues = [
+      ...owned.map((o) => ({
+        application_id: o.applicationId,
+        ...(o.venueId ? { venue_id: o.venueId } : {}),
+        name: o.name ?? EMPTY,
+        relation: 'owner' as const,
+        role: 'owner',
+        role_title: roleTitle('owner'),
+        status: o.status,
+      })),
+      ...staff
+        .filter((s) => !ownedVenueIds.has(s.venueId))
+        .map((s) => ({
+          venue_id: s.venueId,
+          name: s.venueName ?? EMPTY,
+          relation: 'staff' as const,
+          role: s.role,
+          role_title: roleTitle(s.role, s.roleName ?? ''),
+          status: s.status,
+        })),
+    ];
+    const loaded = orderIds.length ? await this.orderRecords.load(inArray(ordersTable.id, orderIds)) : [];
+    const byId = new Map(loaded.map((o) => [o.id, o]));
+    return {
+      person: presentAdminPerson(user),
+      venues,
+      reservations: reservationRows.map(({ r, venueName, tableNumber }) => ({
+        id: r.id,
+        venue_id: r.venueId,
+        venue_name: venueName ?? EMPTY,
+        table_id: r.tableId,
+        table_number: tableNumber ?? 0,
+        guests: r.guests,
+        reserved_for: formatDbTime(r.reservedFor),
+        status: r.status,
+        ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
+        created_at: formatDbTime(r.createdAt),
+      })),
+      orders: orderIds.flatMap((oid) => {
+        const o = byId.get(oid);
+        if (!o) return [];
+        return [
+          {
+            id: o.id,
+            venue_id: o.venueId,
+            venue_name: o.venueName ?? EMPTY,
+            status: o.status,
+            total: o.total,
+            paid: o.status === 'PAID',
+            items_count: o.items.reduce((n, it) => n + it.qty, 0),
+            created_at: formatDbTime(o.createdAt),
+          },
+        ];
+      }),
+    };
   }
 
   async companies(q: ListQuery, f: CompanyFilter) {
@@ -239,26 +312,20 @@ export class AdminService {
 
   /**
    * One order for the payments tab (BACKEND_TASKS №81): its lines with sums, payment state, the guest,
-   * the table session and the booking it belongs to. Refunds wait for a payment provider.
+   * the table session and the booking it belongs to. The payment comes from the payments table; it is
+   * refundable only when its provider can return money (not for payment at the venue).
    */
   async order(id: string) {
     const o = await this.orderRecords.byId(id);
     if (!o) throw notFound('order_not_found');
-    const [[guest], links] = await Promise.all([this.reports.guests([o.userId]), this.reports.orderLinks(o)]);
+    const [[guest], links, payment] = await Promise.all([this.reports.guests([o.userId]), this.reports.orderLinks(o), this.payments.orderPayment(o)]);
     const base = presentOrder(o, this.clock.now());
     return {
       ...base,
       items: base.items.map((it) => ({ ...it, line_total: it.price * it.qty })),
       items_count: o.items.reduce((n, it) => n + it.qty, 0),
       guest: guest ? { id: guest.id, name: nameOf(guest), email: guest.email, ...(guest.phone ? { phone: guest.phone } : {}) } : null,
-      payment: {
-        status: o.status === 'PAID' ? 'PAID' : o.status === 'CANCELLED' ? 'CANCELLED' : 'UNPAID',
-        method: o.paymentMethod || null,
-        paid_at: o.paidAt ? formatDbTime(o.paidAt) : null,
-        check_number: o.checkNumber || null,
-        amount: o.total,
-        refundable: false,
-      },
+      payment,
       session: links.session
         ? {
             id: links.session.s.id,
@@ -279,6 +346,11 @@ export class AdminService {
           }
         : null,
     };
+  }
+
+  /** Full or partial refund through the payment's provider (BACKEND_TASKS №81); journaled as payment.refunded. */
+  refundOrder(actorId: string, id: string, req: RefundRequest) {
+    return this.payments.refundOrder(actorId, id, req);
   }
 
   /** The platform journal with a keyset cursor (BACKEND_TASKS №79). */

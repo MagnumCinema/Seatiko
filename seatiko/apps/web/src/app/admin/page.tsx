@@ -15,8 +15,12 @@ import {
   adminListChangeRequests,
   adminListCompanies,
   adminListOrders,
+  adminGetPerson,
+  adminGetOrder,
+  adminRefundOrder,
   adminListPeople,
   adminUpdatePerson,
+  adminListAudit,
   adminListReservations,
   adminOverview,
   adminPublishApplication,
@@ -32,9 +36,13 @@ import {
   type AdminCompany,
   type AdminCRMStatus,
   type AdminOrderRow,
+  type AdminOrderDetail,
   type AdminOverview,
+  type AdminOverviewTrend,
   type AdminPerson,
+  type AdminPersonCard,
   type AdminReservationRow,
+  type PlatformAuditEntry,
   type ProfileChangeRequest,
   type User,
   type VenueActivity,
@@ -43,6 +51,7 @@ import {
 import {
   applyAppFilter,
   attentionItems,
+  auditFieldChanges,
   changeHasCriticalFields,
   changeText,
   crmHealth,
@@ -51,19 +60,25 @@ import {
   filterCompanies,
   filterOrdersByStatus,
   filterPeople,
+  filterPlatformAudit,
   filterReservations,
   formatMoney,
   formatOrderId,
   isAdminSection,
   matchingActivityActions,
+  overviewStat,
   personName,
   sortByOldestCreated,
+  trendArrow,
+  trendTone,
   VENUE_MODERATION_ACTIONS,
+  type ActivityFeed,
   type AdminSection,
   type AppFilter,
   type ChangeStatusFilter,
   type OrderPaidFilter,
   type OrderStatusFilter,
+  type OverviewPeriodPreset,
   type ReservationFilter,
   type RoleFilter,
 } from "@/lib/admin-console";
@@ -74,6 +89,8 @@ import {
   APP_FILTER_QUEUE,
   AdminDateMenu,
   ApplicationDetailModal,
+  PersonCardModal,
+  OrderCardModal,
   PhotoLightbox,
   RejectPresets,
   SlaBadge,
@@ -246,6 +263,60 @@ function ChangeDiff({
   );
 }
 
+function AuditDiff({
+  entry,
+  fieldLabels,
+}: {
+  entry: PlatformAuditEntry;
+  fieldLabels: Record<string, string>;
+}) {
+  const rows = auditFieldChanges(entry.before, entry.after);
+  if (!rows.length) return <span className="ad-muted">—</span>;
+  return (
+    <div className="ad-diff">
+      {rows.map((row) => (
+        <div key={row.field}>
+          <b>{fieldLabels[row.field] ?? row.field}:</b>{" "}
+          <span className="ad-muted">{changeText(row.before)}</span> → {changeText(row.after)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TrendLine({
+  trend,
+  copy,
+  intl,
+  upIsGood = true,
+}: {
+  trend?: AdminOverviewTrend;
+  copy: { vsPrev: string; new: string; none: string };
+  intl: string;
+  upIsGood?: boolean;
+}) {
+  const tone = trendTone(trend, upIsGood);
+  const arrow = trendArrow(trend);
+  let text = copy.none;
+  if (trend) {
+    if (trend.previous === 0 && trend.value > 0) text = copy.new;
+    else if (trend.delta_pct == null) text = copy.none;
+    else
+      text = new Intl.NumberFormat(intl, {
+        style: "percent",
+        maximumFractionDigits: 0,
+        signDisplay: "exceptZero",
+      }).format(trend.delta_pct / 100);
+  }
+  return (
+    <p className={`ad-trend is-${tone}`}>
+      {arrow && <b aria-hidden="true">{arrow}</b>}
+      <span>{text}</span>
+      {trend && trend.delta_pct != null && <em>{copy.vsPrev}</em>}
+    </p>
+  );
+}
+
 export default function AdminPage() {
   usePageTitle("admin");
   const router = useRouter();
@@ -253,6 +324,7 @@ export default function AdminPage() {
   const site = getSiteCopy(locale);
   const copy = site.admin;
   const historyActions = site.cabinet.history.actions as Record<string, string>;
+  const platformActions = copy.activity.actions as Record<string, string>;
   const contentRef = useRef<HTMLElement>(null);
   const intl = intlLocale(locale);
 
@@ -260,6 +332,7 @@ export default function AdminPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [section, setSection] = useState<AdminSection>("overview");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [overviewPeriod, setOverviewPeriod] = useState<OverviewPeriodPreset>("7d");
   const [apps, setApps] = useState<VenueApplication[]>([]);
   const [filter, setFilter] = useState<AppFilter>(APP_FILTER_QUEUE);
   const [people, setPeople] = useState<AdminPerson[]>([]);
@@ -272,7 +345,9 @@ export default function AdminPage() {
   const [orderPaidFilter, setOrderPaidFilter] = useState<OrderPaidFilter>("");
   const [changes, setChanges] = useState<ProfileChangeRequest[]>([]);
   const [changeStatusFilter, setChangeStatusFilter] = useState<ChangeStatusFilter>("");
+  const [activityFeed, setActivityFeed] = useState<ActivityFeed>("platform");
   const [activity, setActivity] = useState<VenueActivity[]>([]);
+  const [audit, setAudit] = useState<PlatformAuditEntry[]>([]);
   const [activityCursor, setActivityCursor] = useState<string | undefined>();
   const [activityFrom, setActivityFrom] = useState("");
   const [activityTo, setActivityTo] = useState("");
@@ -290,9 +365,20 @@ export default function AdminPage() {
   const [changeNote, setChangeNote] = useState("");
   const [openChangeId, setOpenChangeId] = useState<string | null>(null);
   const [openActivityId, setOpenActivityId] = useState<string | null>(null);
+  const [openAuditId, setOpenAuditId] = useState<string | null>(null);
   const [detailAppId, setDetailAppId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ urls: string[]; index: number } | null>(null);
   const [confirmChangeId, setConfirmChangeId] = useState<string | null>(null);
+  const [personConfirm, setPersonConfirm] = useState<
+    | { kind: "role"; person: AdminPerson; role: string }
+    | { kind: "block"; person: AdminPerson; blocked: boolean }
+    | null
+  >(null);
+  const [personCard, setPersonCard] = useState<AdminPersonCard | null>(null);
+  const [personCardLoading, setPersonCardLoading] = useState(false);
+  // Order card of the payments tab (BACKEND_TASKS №81).
+  const [orderCard, setOrderCard] = useState<{ id: string; order: AdminOrderDetail | null; failed: boolean } | null>(null);
+  const [orderBusy, setOrderBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [activityQ, setActivityQ] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -342,7 +428,7 @@ export default function AdminPage() {
     setError(null);
     try {
       if (section === "overview") {
-        const [stats, crmStatus] = await Promise.all([adminOverview(), adminCRMStatus()]);
+        const [stats, crmStatus] = await Promise.all([adminOverview(overviewPeriod), adminCRMStatus()]);
         setOverview(stats);
         setCrm(crmStatus);
       } else if (section === "moderation") {
@@ -369,29 +455,44 @@ export default function AdminPage() {
         setChanges(changeRows);
         setCompanies(companyRows);
       } else if (section === "activity") {
-        const actions = matchingActivityActions(activityQ, historyActions);
-        const [page, changeRows, appRows, peopleRows, companyRows] = await Promise.all([
-          listVenueActivity({
+        if (activityFeed === "platform") {
+          const matched = matchingActivityActions(activityQ, platformActions);
+          const page = await adminListAudit({
             limit: 50,
-            ...(activityQ ? { q: activityQ } : {}),
-            ...(actions.length && !activityType ? { actions } : {}),
             ...(activityFrom ? { from: activityFrom } : {}),
             ...(activityTo ? { to: activityTo } : {}),
             ...(activityActor ? { actor: activityActor } : {}),
-            ...(activityVenue ? { venue_id: activityVenue } : {}),
-            ...(activityType ? { type: activityType } : {}),
-          }),
-          adminListChangeRequests(),
-          adminListApplications(),
-          adminListPeople(),
-          adminListCompanies(),
-        ]);
-        setActivity(page.activity);
-        setActivityCursor(page.next_cursor);
-        setChanges(changeRows);
-        setApps(appRows);
-        setPeople(peopleRows);
-        setCompanies(companyRows);
+            ...(activityType ? { action: activityType } : matched.length ? { action: matched } : {}),
+          });
+          setAudit(filterPlatformAudit(page.audit, activityQ, platformActions));
+          setActivityCursor(page.next_cursor ?? undefined);
+          setActivity([]);
+        } else {
+          const actions = matchingActivityActions(activityQ, historyActions);
+          const [page, changeRows, appRows, peopleRows, companyRows] = await Promise.all([
+            listVenueActivity({
+              limit: 50,
+              ...(activityQ ? { q: activityQ } : {}),
+              ...(actions.length && !activityType ? { actions } : {}),
+              ...(activityFrom ? { from: activityFrom } : {}),
+              ...(activityTo ? { to: activityTo } : {}),
+              ...(activityActor ? { actor: activityActor } : {}),
+              ...(activityVenue ? { venue_id: activityVenue } : {}),
+              ...(activityType ? { type: activityType } : {}),
+            }),
+            adminListChangeRequests(),
+            adminListApplications(),
+            adminListPeople(),
+            adminListCompanies(),
+          ]);
+          setActivity(page.activity);
+          setActivityCursor(page.next_cursor);
+          setAudit([]);
+          setChanges(changeRows);
+          setApps(appRows);
+          setPeople(peopleRows);
+          setCompanies(companyRows);
+        }
       } else if (section === "crm") {
         setCrm(await adminCRMStatus());
       }
@@ -404,8 +505,11 @@ export default function AdminPage() {
     section,
     filter,
     copy.errors.load,
+    overviewPeriod,
+    activityFeed,
     activityQ,
     historyActions,
+    platformActions,
     activityFrom,
     activityTo,
     activityActor,
@@ -449,7 +553,7 @@ export default function AdminPage() {
       setOk(success);
       await loadSection();
       if (section !== "overview") {
-        adminOverview()
+        adminOverview(overviewPeriod)
           .then(setOverview)
           .catch(() => {});
       }
@@ -468,11 +572,55 @@ export default function AdminPage() {
     try {
       const updated = await adminUpdatePerson(person.id, patch);
       setPeople((current) => current.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)));
+      if (personCard?.person.id === updated.id) {
+        setPersonCard((current) => (current ? { ...current, person: { ...current.person, ...updated } } : current));
+      }
       setOk(tr("admin.people.saved", { name: personName(updated) }));
+      setPersonConfirm(null);
     } catch (e) {
       setError(tr(apiErrorKey(e), apiErrorParams(e)));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openPersonCard(person: AdminPerson) {
+    setPersonCardLoading(true);
+    setError(null);
+    try {
+      setPersonCard(await adminGetPerson(person.id));
+    } catch (e) {
+      setError(tr(apiErrorKey(e), apiErrorParams(e)));
+    } finally {
+      setPersonCardLoading(false);
+    }
+  }
+
+  async function openOrderCard(id: string) {
+    setOrderCard({ id, order: null, failed: false });
+    try {
+      const order = await adminGetOrder(id);
+      setOrderCard((current) => (current?.id === id ? { id, order, failed: false } : current));
+    } catch {
+      setOrderCard((current) => (current?.id === id ? { id, order: null, failed: true } : current));
+    }
+  }
+
+  async function refundOrder(input: { amount?: number; reason: string }) {
+    if (!orderCard?.order) return;
+    const id = orderCard.id;
+    setOrderBusy(true);
+    setError(null);
+    try {
+      // One key per attempt from this card: a retried request returns the same refund.
+      const key = `refund-${id}-${Date.now()}`;
+      await adminRefundOrder(id, { ...input, idempotency_key: key });
+      setOrderCard({ id, order: await adminGetOrder(id), failed: false });
+      setOk(copy.orders.refundDone);
+    } catch (e) {
+      setError(e instanceof ApiError && e.code === "provider_unavailable" ? copy.orders.refundVenue : copy.orders.refundFailed);
+    } finally {
+      setOrderBusy(false);
     }
   }
 
@@ -487,6 +635,8 @@ export default function AdminPage() {
     setRejectChangeFor(null);
     setDetailAppId(null);
     setConfirmChangeId(null);
+    setPersonConfirm(null);
+    setPersonCard(null);
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 960px)").matches) {
       window.requestAnimationFrame(() => contentRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     }
@@ -519,20 +669,34 @@ export default function AdminPage() {
     if (!activityCursor || busy) return;
     setBusy(true);
     try {
-      const actions = matchingActivityActions(activityQ, historyActions);
-      const page = await listVenueActivity({
-        limit: 50,
-        cursor: activityCursor,
-        ...(activityQ ? { q: activityQ } : {}),
-        ...(actions.length && !activityType ? { actions } : {}),
-        ...(activityFrom ? { from: activityFrom } : {}),
-        ...(activityTo ? { to: activityTo } : {}),
-        ...(activityActor ? { actor: activityActor } : {}),
-        ...(activityVenue ? { venue_id: activityVenue } : {}),
-        ...(activityType ? { type: activityType } : {}),
-      });
-      setActivity((prev) => [...prev, ...page.activity]);
-      setActivityCursor(page.next_cursor);
+      if (activityFeed === "platform") {
+        const matched = matchingActivityActions(activityQ, platformActions);
+        const page = await adminListAudit({
+          limit: 50,
+          cursor: activityCursor,
+          ...(activityFrom ? { from: activityFrom } : {}),
+          ...(activityTo ? { to: activityTo } : {}),
+          ...(activityActor ? { actor: activityActor } : {}),
+          ...(activityType ? { action: activityType } : matched.length ? { action: matched } : {}),
+        });
+        setAudit((prev) => [...prev, ...filterPlatformAudit(page.audit, activityQ, platformActions)]);
+        setActivityCursor(page.next_cursor ?? undefined);
+      } else {
+        const actions = matchingActivityActions(activityQ, historyActions);
+        const page = await listVenueActivity({
+          limit: 50,
+          cursor: activityCursor,
+          ...(activityQ ? { q: activityQ } : {}),
+          ...(actions.length && !activityType ? { actions } : {}),
+          ...(activityFrom ? { from: activityFrom } : {}),
+          ...(activityTo ? { to: activityTo } : {}),
+          ...(activityActor ? { actor: activityActor } : {}),
+          ...(activityVenue ? { venue_id: activityVenue } : {}),
+          ...(activityType ? { type: activityType } : {}),
+        });
+        setActivity((prev) => [...prev, ...page.activity]);
+        setActivityCursor(page.next_cursor);
+      }
     } catch (e) {
       setError(e instanceof ApiError ? e.code : copy.errors.load);
     } finally {
@@ -641,6 +805,11 @@ export default function AdminPage() {
     for (const entry of activity) {
       if (entry.actor.user_id) map.set(entry.actor.user_id, entry.actor.name || entry.actor.user_id.slice(0, 8));
     }
+    for (const entry of audit) {
+      if (entry.actor_user_id) {
+        map.set(entry.actor_user_id, entry.actor_name || entry.actor_email || entry.actor_user_id.slice(0, 8));
+      }
+    }
     for (const person of people) map.set(person.id, personName(person));
     return [
       { value: "", label: copy.activity.allActors },
@@ -648,7 +817,7 @@ export default function AdminPage() {
         .sort((a, b) => a[1].localeCompare(b[1], intl))
         .map(([value, label]) => ({ value, label })),
     ];
-  }, [activity, people, copy.activity.allActors, intl]);
+  }, [activity, audit, people, copy.activity.allActors, intl]);
   const activityVenueOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const company of companies) {
@@ -670,6 +839,16 @@ export default function AdminPage() {
     ];
   }, [companies, apps, activity, nameOf, copy.activity.allVenues, intl]);
   const activityTypeOptions = useMemo(() => {
+    if (activityFeed === "platform") {
+      const codes = new Set<string>(Object.keys(platformActions));
+      for (const entry of audit) codes.add(entry.action);
+      return [
+        { value: "", label: copy.activity.allTypes },
+        ...[...codes]
+          .sort((a, b) => (platformActions[a] ?? a).localeCompare(platformActions[b] ?? b, intl))
+          .map((value) => ({ value, label: platformActions[value] ?? value })),
+      ];
+    }
     const codes = new Set<string>(Object.keys(historyActions));
     for (const entry of activity) codes.add(entry.action);
     return [
@@ -678,7 +857,16 @@ export default function AdminPage() {
         .sort((a, b) => (historyActions[a] ?? a).localeCompare(historyActions[b] ?? b, intl))
         .map((value) => ({ value, label: historyActions[value] ?? value })),
     ];
-  }, [activity, historyActions, copy.activity.allTypes, intl]);
+  }, [activityFeed, activity, audit, historyActions, platformActions, copy.activity.allTypes, intl]);
+  const periodOptions = [
+    { value: "7d", label: copy.period.d7 },
+    { value: "30d", label: copy.period.d30 },
+    { value: "90d", label: copy.period.d90 },
+  ];
+  const feedOptions = [
+    { value: "platform", label: copy.activity.feedPlatform },
+    { value: "venues", label: copy.activity.feedVenues },
+  ];
 
   const roleLabel = (role: string) => copy.roles[role as keyof typeof copy.roles] ?? role;
   const formatWhen = (iso: string) =>
@@ -849,48 +1037,94 @@ export default function AdminPage() {
           <div className="ad-stack">
             {section === "overview" && overview && (
               <>
+                <div className="ad-toolbar ad-toolbar--filters">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.period.label}</span>
+                    <SelectMenu
+                      value={overviewPeriod}
+                      onChange={(value) => setOverviewPeriod(value as OverviewPeriodPreset)}
+                      options={periodOptions}
+                      ariaLabel={copy.period.label}
+                      size="compact"
+                    />
+                  </label>
+                </div>
                 <div className="ad-stat-grid">
-                  <article className="ad-stat">
-                    <span>{copy.stats.revenue}</span>
-                    <strong>{formatMoney(overview.revenue_paid_mdl, intl)}</strong>
-                    <small>{copy.stats.revenueHint}</small>
-                  </article>
-                  <article className="ad-stat">
-                    <span>{copy.stats.reservations}</span>
-                    <strong>{overview.reservations_active}</strong>
-                    <small>{fill(copy.stats.reservationsOf, { n: overview.reservations_total })}</small>
-                  </article>
-                  <article className="ad-stat">
-                    <span>{copy.stats.venues}</span>
-                    <strong>{overview.venues_published}</strong>
-                    <small>{copy.stats.venuesHint}</small>
-                  </article>
-                  <article className="ad-stat">
-                    <span>{copy.stats.moderation}</span>
-                    <strong>{overview.applications_pending}</strong>
-                    <small>{copy.stats.moderationHint}</small>
-                  </article>
-                  <article className="ad-stat">
-                    <span>{copy.stats.people}</span>
-                    <strong>{overview.users_total}</strong>
-                    <small>
-                      {fill(copy.stats.peopleHint, {
-                        guests: overview.guests_total,
-                        owners: overview.owners_total,
-                        staff: overview.staff_total,
-                      })}
-                    </small>
-                  </article>
-                  <article className="ad-stat">
-                    <span>{copy.stats.orders}</span>
-                    <strong>{overview.orders_total}</strong>
-                    <small>{fill(copy.stats.ordersHint, { n: overview.orders_paid })}</small>
-                  </article>
-                  <article className="ad-stat">
-                    <span>{copy.stats.changes}</span>
-                    <strong>{overview.change_requests_open}</strong>
-                    <small>{copy.stats.changesHint}</small>
-                  </article>
+                  {(() => {
+                    const revenue = overviewStat(overview, "revenue_paid_mdl", overview.revenue_paid_mdl);
+                    const bookings = overviewStat(overview, "reservations", overview.reservations_active);
+                    const venues = overviewStat(overview, "venues_published", overview.venues_published);
+                    const peopleStat = overviewStat(overview, "new_users", overview.users_total);
+                    const ordersStat = overviewStat(overview, "orders", overview.orders_total);
+                    const submitted = overviewStat(overview, "applications_submitted", overview.applications_pending);
+                    const periodMode = Boolean(overview.figures);
+                    return (
+                      <>
+                        <article className="ad-stat">
+                          <span>{copy.stats.revenue}</span>
+                          <strong>{formatMoney(revenue.value, intl)}</strong>
+                          <small>{periodMode ? copy.stats.revenuePeriodHint : copy.stats.revenueHint}</small>
+                          <TrendLine trend={revenue.trend} copy={copy.trends} intl={intl} />
+                        </article>
+                        <article className="ad-stat">
+                          <span>{periodMode ? copy.stats.reservationsPeriod : copy.stats.reservations}</span>
+                          <strong>{bookings.value}</strong>
+                          <small>
+                            {periodMode
+                              ? copy.stats.reservationsPeriodHint
+                              : fill(copy.stats.reservationsOf, { n: overview.reservations_total })}
+                          </small>
+                          <TrendLine trend={bookings.trend} copy={copy.trends} intl={intl} />
+                        </article>
+                        <article className="ad-stat">
+                          <span>{copy.stats.venues}</span>
+                          <strong>{venues.value}</strong>
+                          <small>{periodMode ? copy.stats.venuesPeriodHint : copy.stats.venuesHint}</small>
+                          <TrendLine trend={venues.trend} copy={copy.trends} intl={intl} />
+                        </article>
+                        <article className="ad-stat">
+                          <span>{periodMode ? copy.stats.submitted : copy.stats.moderation}</span>
+                          <strong>{periodMode ? submitted.value : overview.applications_pending}</strong>
+                          <small>{periodMode ? copy.stats.submittedHint : copy.stats.moderationHint}</small>
+                          {periodMode ? (
+                            <TrendLine trend={submitted.trend} copy={copy.trends} intl={intl} />
+                          ) : (
+                            <TrendLine copy={copy.trends} intl={intl} />
+                          )}
+                        </article>
+                        <article className="ad-stat">
+                          <span>{periodMode ? copy.stats.peoplePeriod : copy.stats.people}</span>
+                          <strong>{peopleStat.value}</strong>
+                          <small>
+                            {periodMode
+                              ? copy.stats.peoplePeriodHint
+                              : fill(copy.stats.peopleHint, {
+                                  guests: overview.guests_total,
+                                  owners: overview.owners_total,
+                                  staff: overview.staff_total,
+                                })}
+                          </small>
+                          <TrendLine trend={peopleStat.trend} copy={copy.trends} intl={intl} />
+                        </article>
+                        <article className="ad-stat">
+                          <span>{copy.stats.orders}</span>
+                          <strong>{ordersStat.value}</strong>
+                          <small>
+                            {fill(periodMode ? copy.stats.ordersPeriodHint : copy.stats.ordersHint, {
+                              n: overview.figures?.orders_paid ?? overview.orders_paid,
+                            })}
+                          </small>
+                          <TrendLine trend={ordersStat.trend} copy={copy.trends} intl={intl} />
+                        </article>
+                        <article className="ad-stat">
+                          <span>{copy.stats.changes}</span>
+                          <strong>{overview.change_requests_open}</strong>
+                          <small>{copy.stats.changesHint}</small>
+                          <TrendLine copy={copy.trends} intl={intl} />
+                        </article>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div className="ad-attention">
@@ -1183,7 +1417,7 @@ export default function AdminPage() {
                 </div>
                 <div className="ad-table-wrap">
                   <p className="ad-note">{copy.people.note}</p>
-                  <table className="ad-table">
+                  <table className="ad-table ad-table--people">
                     <thead>
                       <tr>
                         <th>{copy.people.name}</th>
@@ -1198,7 +1432,14 @@ export default function AdminPage() {
                       {filteredPeople.map((p) => (
                         <tr key={p.id}>
                           <td>
-                            <strong>{personName(p)}</strong>
+                            <button
+                              type="button"
+                              className="ad-link ad-person-open"
+                              disabled={busy || personCardLoading}
+                              onClick={() => void openPersonCard(p)}
+                            >
+                              <strong>{personName(p)}</strong>
+                            </button>
                           </td>
                           <td>{p.email}</td>
                           <td>
@@ -1208,7 +1449,7 @@ export default function AdminPage() {
                               <SelectMenu
                                 value={p.role}
                                 onChange={(value) => {
-                                  if (value !== p.role) void updatePerson(p, { role: value });
+                                  if (value !== p.role) setPersonConfirm({ kind: "role", person: p, role: value });
                                 }}
                                 options={roleOptions.filter((o) => o.value)}
                                 ariaLabel={`${tr("admin.people.role_change")}: ${personName(p)}`}
@@ -1226,9 +1467,9 @@ export default function AdminPage() {
                                 {p.blocked && <span className="ad-pill is-blocked">{tr("admin.people.blocked")}</span>}
                                 <button
                                   type="button"
-                                  className="btn btn--secondary btn--sm"
+                                  className="btn btn--secondary btn--sm ad-access-btn"
                                   disabled={busy}
-                                  onClick={() => void updatePerson(p, { blocked: !p.blocked })}
+                                  onClick={() => setPersonConfirm({ kind: "block", person: p, blocked: !p.blocked })}
                                 >
                                   {p.blocked ? tr("admin.people.unblock") : tr("admin.people.block")}
                                 </button>
@@ -1355,7 +1596,9 @@ export default function AdminPage() {
                     {filteredOrders.map((o) => (
                       <tr key={o.id}>
                         <td>
-                          <strong title={o.id}>{formatOrderId(o.id)}</strong>
+                          <button type="button" className="ad-link ad-person-open" title={copy.orders.open} onClick={() => void openOrderCard(o.id)}>
+                            <strong title={o.id}>{formatOrderId(o.id)}</strong>
+                          </button>
                           <div className="ad-muted">{formatWhen(o.created_at)}</div>
                         </td>
                         <td>{nameOf(o)}</td>
@@ -1565,6 +1808,22 @@ export default function AdminPage() {
             {section === "activity" && (
               <>
                 <div className="ad-toolbar ad-toolbar--filters">
+                  <label className="ad-filter-field">
+                    <span className="ad-filter-label">{copy.activity.feedLabel}</span>
+                    <SelectMenu
+                      value={activityFeed}
+                      onChange={(value) => {
+                        setActivityFeed(value as ActivityFeed);
+                        setActivityType("");
+                        setActivityVenue("");
+                        setOpenActivityId(null);
+                        setOpenAuditId(null);
+                      }}
+                      options={feedOptions}
+                      ariaLabel={copy.activity.feedLabel}
+                      size="compact"
+                    />
+                  </label>
                   <AdminDateMenu
                     label={copy.filters.from}
                     value={activityFrom}
@@ -1591,16 +1850,18 @@ export default function AdminPage() {
                       size="compact"
                     />
                   </label>
-                  <label className="ad-filter-field">
-                    <span className="ad-filter-label">{copy.activity.filterVenue}</span>
-                    <SelectMenu
-                      value={activityVenue}
-                      onChange={setActivityVenue}
-                      options={activityVenueOptions}
-                      ariaLabel={copy.activity.filterVenue}
-                      size="compact"
-                    />
-                  </label>
+                  {activityFeed === "venues" && (
+                    <label className="ad-filter-field">
+                      <span className="ad-filter-label">{copy.activity.filterVenue}</span>
+                      <SelectMenu
+                        value={activityVenue}
+                        onChange={setActivityVenue}
+                        options={activityVenueOptions}
+                        ariaLabel={copy.activity.filterVenue}
+                        size="compact"
+                      />
+                    </label>
+                  )}
                   <label className="ad-filter-field">
                     <span className="ad-filter-label">{copy.activity.filterType}</span>
                     <SelectMenu
@@ -1613,7 +1874,86 @@ export default function AdminPage() {
                   </label>
                 </div>
               <div className="ad-table-wrap" style={{ padding: "8px 16px 16px" }}>
-                {activity.length === 0 ? (
+                {activityFeed === "platform" ? (
+                  audit.length === 0 ? (
+                    <div className="ad-empty">
+                      <strong>
+                        {activityQ ? copy.activity.emptySearchTitle : copy.activity.emptyPlatformTitle}
+                      </strong>
+                      {activityQ ? copy.activity.emptySearchHint : copy.activity.emptyPlatformHint}
+                    </div>
+                  ) : (
+                    <div className="ad-activity">
+                      {audit.map((entry) => {
+                        const open = openAuditId === entry.id;
+                        const actorRole =
+                          copy.activity.actor[entry.actor_role as keyof typeof copy.activity.actor] ??
+                          copy.activity.actor.unknown;
+                        const actorLabel = entry.actor_name || entry.actor_email || "—";
+                        const canOpen =
+                          Boolean(entry.before && Object.keys(entry.before).length) ||
+                          Boolean(entry.after && Object.keys(entry.after).length) ||
+                          Boolean(entry.note);
+                        return (
+                          <div key={entry.id} className={`ad-activity-row${open ? " is-open" : ""}`}>
+                            <div className="ad-activity-when">{formatWhen(entry.created_at)}</div>
+                            <div className="ad-activity-body">
+                              <div className="ad-activity-title">
+                                <strong>{platformActions[entry.action] ?? entry.action}</strong>
+                                {canOpen && (
+                                  <button
+                                    type="button"
+                                    className="ad-history-toggle"
+                                    aria-expanded={open}
+                                    onClick={() => setOpenAuditId(open ? null : entry.id)}
+                                  >
+                                    {open ? copy.activity.close : copy.activity.open}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="ad-activity-meta">
+                                <span>
+                                  {entry.actor_user_id ? (
+                                    <button
+                                      type="button"
+                                      className="ad-link"
+                                      onClick={() => go("people", actorLabel)}
+                                      title={copy.activity.openUser}
+                                    >
+                                      {fill(copy.activity.by, { name: actorLabel, role: actorRole })}
+                                    </button>
+                                  ) : (
+                                    fill(copy.activity.by, { name: actorLabel, role: actorRole })
+                                  )}
+                                </span>
+                                {(entry.target_type || entry.target_id) && (
+                                  <span>
+                                    {copy.activity.target}: {entry.target_type}
+                                    {entry.target_id ? ` · ${entry.target_id.slice(0, 8)}` : ""}
+                                  </span>
+                                )}
+                                {entry.note && !open && <span>{entry.note}</span>}
+                              </div>
+                              {open && (
+                                <div className="ad-history-detail ad-history-detail--nested">
+                                  {entry.note && (
+                                    <p className="ad-activity-note">
+                                      <b>{copy.changes.reason}:</b> {entry.note}
+                                    </p>
+                                  )}
+                                  <div className="ad-history-diff">
+                                    <h4>{copy.activity.beforeAfter}</h4>
+                                    <AuditDiff entry={entry} fieldLabels={copy.activity.fields} />
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : activity.length === 0 ? (
                   <div className="ad-empty">
                     <strong>{activityQ ? copy.activity.emptySearchTitle : copy.activity.emptyTitle}</strong>
                     {activityQ ? copy.activity.emptySearchHint : copy.activity.emptyHint}
@@ -1932,6 +2272,64 @@ export default function AdminPage() {
           if (confirmChangeId) void approveChange(confirmChangeId);
         }}
         onCancel={() => setConfirmChangeId(null)}
+      />
+      {orderCard ? (
+        <OrderCardModal
+          key={orderCard.id}
+          order={orderCard.order}
+          loading={!orderCard.order && !orderCard.failed}
+          failed={orderCard.failed}
+          locale={locale}
+          intl={intl}
+          copy={copy}
+          formatWhen={formatWhen}
+          busy={orderBusy}
+          onRefund={(input) => void refundOrder(input)}
+          onClose={() => setOrderCard(null)}
+        />
+      ) : null}
+      <PersonCardModal
+        card={personCard}
+        locale={locale}
+        intl={intl}
+        copy={copy}
+        roleLabel={roleLabel}
+        formatWhen={formatWhen}
+        busy={busy || personCardLoading}
+        onClose={() => setPersonCard(null)}
+      />
+      <ConfirmDialog
+        open={Boolean(personConfirm)}
+        title={
+          personConfirm?.kind === "role"
+            ? tr("admin.people.confirm_role_title")
+            : personConfirm?.blocked
+              ? tr("admin.people.confirm_block_title")
+              : tr("admin.people.confirm_unblock_title")
+        }
+        body={
+          personConfirm?.kind === "role"
+            ? tr("admin.people.confirm_role_body", {
+                name: personName(personConfirm.person),
+                from: roleLabel(personConfirm.person.role),
+                to: roleLabel(personConfirm.role),
+              })
+            : personConfirm
+              ? tr(personConfirm.blocked ? "admin.people.confirm_block_body" : "admin.people.confirm_unblock_body", {
+                  name: personName(personConfirm.person),
+                })
+              : undefined
+        }
+        confirmLabel={tr("admin.people.confirm")}
+        cancelLabel={tr("admin.people.cancel")}
+        tone={personConfirm?.kind === "block" && personConfirm.blocked ? "danger" : "primary"}
+        busy={busy}
+        onConfirm={() => {
+          if (!personConfirm) return;
+          if (personConfirm.kind === "role") void updatePerson(personConfirm.person, { role: personConfirm.role });
+          else void updatePerson(personConfirm.person, { blocked: personConfirm.blocked });
+        }}
+        onCancel={() => setPersonConfirm(null)}
       />
     </PanelShell>
   );

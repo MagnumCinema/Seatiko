@@ -37,7 +37,7 @@ function setup() {
     memberByInviteHash: async (hash: string) => members.find((m) => m.inviteTokenHash === hash),
     membershipsOf: async (u: User) => members.filter((m) => m.userId === u.id || m.email === u.email),
     insertMember: async (row: MemberRow) => {
-      const m = { userId: '', name: '', phone: '', onShift: false, inviteTokenHash: '', invitedAt: null, inviteExpiresAt: null, invitedBy: '', acceptedAt: null, ...row } as MemberRow;
+      const m = { userId: '', name: '', phone: '', onShift: false, onShiftSince: null, inviteTokenHash: '', invitedAt: null, inviteExpiresAt: null, invitedBy: '', acceptedAt: null, ...row } as MemberRow;
       members.push(m);
       return m;
     },

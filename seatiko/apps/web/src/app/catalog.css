@@ -639,6 +639,12 @@ html[data-theme="light"] .cat-card-soon {
   white-space: nowrap;
 }
 
+.cat-more-sentinel {
+  height: 1px;
+  width: 100%;
+  pointer-events: none;
+}
+
 .cat-more {
   display: flex;
   justify-content: center;

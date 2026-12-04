@@ -17,8 +17,11 @@ docker compose up -d --build
 
 - применяет миграции базы и справочник городов;
 - создаёт администратора из `SEATIKO_ADMIN_EMAIL` / `SEATIKO_ADMIN_PASSWORD`;
-- загружает настоящие кафе и рестораны Бельц из OpenStreetMap и Overture (~1 мин, потом раз в неделю;
-  другие города — `OPEN_PLACES_CITIES=balti,chisinau`);
+- в фоне при старте (если данные устарели) и по ночному cron загружает кафе и рестораны из
+  OpenStreetMap и Overture для всех городов из таблицы `cities` (не только Бельцы; `available`
+  не ограничивает импорт). На Vercel `OPEN_PLACES_IMPORT` выключен — холодный старт остаётся
+  лёгким; прод обновляет места workflow `.github/workflows/open-places.yml` (или вручную
+  `npm run places:import`);
 - синхронизирует Twenty CRM, если задан `TWENTY_API_KEY` (через пару секунд после каждого изменения).
 
 Демо-данных на сайте нет: только настоящие места и аккаунты, которые регистрируются.

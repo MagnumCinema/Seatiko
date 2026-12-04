@@ -1,11 +1,15 @@
 import { formatDbTime } from '../../core/time/time.js';
 import type { UserRecord } from './accounts.repository.js';
+import { hasRealEmail } from './no-email.js';
 
 /** The user JSON of the Go API (no password hash or storage key; omitempty fields left out). */
 export function presentUser(u: UserRecord) {
+  const realEmail = hasRealEmail(u.email);
   return {
     id: u.id,
-    email: u.email,
+    /** '' for an account created with Telegram (or Apple without an email) until one is added. */
+    email: realEmail ? u.email : '',
+    has_email: realEmail,
     ...(u.phone ? { phone: u.phone } : {}),
     first_name: u.firstName,
     last_name: u.lastName,

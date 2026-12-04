@@ -37,6 +37,12 @@ const rulesBody = z.object({
   max_party_size: z.number().int().nullable().optional(),
   turnover_buffer_min: z.number().int().nullable().optional(),
   free_cancel_before_min: z.number().int().nullable().optional(),
+  // After N no-shows in 180 days; null = default 3; 1–20 (use action off to disable) (BACKEND_TASKS №41).
+  no_show_limit: z.number().int().min(1).max(20).nullable().optional(),
+  // off | confirm | block; null = default confirm.
+  no_show_limit_action: z.enum(['off', 'confirm', 'block']).nullable().optional(),
+  // MDL guests pay online to hold a booking; 0 = none. 409 provider_unavailable until online payments are connected.
+  deposit_amount: z.number().int().optional(),
   visit_duration_min: z.number().int().optional(),
   max_visit_duration_min: z.number().int().optional(),
 });

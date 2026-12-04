@@ -511,3 +511,9 @@ html[data-theme="light"] .rt-bar.dirty { box-shadow: 0 10px 30px rgba(26, 36, 32
   .rt-bar-actions .btn { flex: 1 1 0;
 }
 }
+
+/* Booking deposit (BACKEND_TASKS №41): off with a note until online payments are connected. */
+.rt-deposit-note { margin: 0 0 8px; }
+.rt-deposit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.rt-deposit-actions .btn { white-space: nowrap; }
+.rt-deposit-ok { color: var(--rt-ok); font-weight: 650; }

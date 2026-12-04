@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { badRequest, notFound } from '../../core/errors/domain-error.js';
+import { badRequest, conflict, notFound } from '../../core/errors/domain-error.js';
 import { randomQr } from '../../core/qr/qr-token.js';
 import { Clock, formatDbTime, VENUE_TIME_ZONE } from '../../core/time/time.js';
 import { presentTable, presentVenue } from '../catalog/catalog.presenter.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
+import { validDepositAmount } from '../payments/domain/payment-rules.js';
+import { PaymentsService } from '../payments/payments.service.js';
 import { normalizeZone } from '../waitlist/waitlist.service.js';
 import { changesOf, VenueActivityService } from '../venue-activity/venue-activity.js';
 import type { Capability } from '../venue-roles/domain/role-presets.js';
@@ -43,6 +45,12 @@ export type RulesInput = Partial<{
   max_party_size: number | null;
   turnover_buffer_min: number | null;
   free_cancel_before_min: number | null;
+  /** null = default 3; 1–20. */
+  no_show_limit: number | null;
+  /** null = default confirm. */
+  no_show_limit_action: 'off' | 'confirm' | 'block' | null;
+  /** MDL a guest pays online to hold a booking; 0 = none (BACKEND_TASKS №41). */
+  deposit_amount: number;
   visit_duration_min: number;
   max_visit_duration_min: number;
 }>;
@@ -87,6 +95,7 @@ export class VenueAdminService {
     private readonly orders: OrdersRepository,
     private readonly journal: VenueActivityService,
     private readonly clock: Clock,
+    private readonly payments: PaymentsService,
   ) {}
 
   /** Owner of this venue (or of the application it came from), else 403; returns the venue id. */
@@ -280,18 +289,24 @@ export class VenueAdminService {
       maxPartySize: input.max_party_size === undefined ? v.maxPartySize : input.max_party_size,
       turnoverBufferMin: input.turnover_buffer_min === undefined ? v.turnoverBufferMin : input.turnover_buffer_min,
       freeCancelBeforeMin: input.free_cancel_before_min === undefined ? v.freeCancelBeforeMin : input.free_cancel_before_min,
+      noShowLimit: input.no_show_limit === undefined ? v.noShowLimit : input.no_show_limit,
+      noShowLimitAction: input.no_show_limit_action === undefined ? v.noShowLimitAction : input.no_show_limit_action,
       visitDurationMin: input.visit_duration_min ?? v.visitDurationMin,
       maxVisitDurationMin: input.max_visit_duration_min ?? v.maxVisitDurationMin,
     };
     if (!validBookingRules(next)) throw badRequest('bad_request');
     const allowPreorder = input.allow_preorder ?? v.allowPreorder;
     const bookingPaused = input.booking_paused ?? v.bookingPaused;
+    // A deposit is charged online: it can be switched on only once an online payment provider is connected.
+    const depositAmount = input.deposit_amount ?? v.depositAmount;
+    if (!validDepositAmount(depositAmount)) throw badRequest('bad_request');
+    if (depositAmount > 0 && depositAmount !== v.depositAmount && !this.payments.capabilities.onlinePayments) throw conflict('provider_unavailable');
     // Resuming clears an admin's pause reason (BACKEND_TASKS №82).
-    if (venue) await this.repo.updateVenue(venueId, { ...next, allowPreorder, bookingPaused, ...(bookingPaused ? {} : { bookingPausedReason: '' }) });
-    else await this.repo.setApplicationRules(venueId, { ...next, allowPreorder, bookingPaused }, this.clock.now().toISOString());
+    if (venue) await this.repo.updateVenue(venueId, { ...next, allowPreorder, bookingPaused, depositAmount, ...(bookingPaused ? {} : { bookingPausedReason: '' }) });
+    else await this.repo.setApplicationRules(venueId, { ...next, allowPreorder, bookingPaused, depositAmount }, this.clock.now().toISOString());
     const snake = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).map(([k, val]) => [k.replace(/[A-Z0-9]+/g, (c) => `_${c.toLowerCase()}`), val]));
-    const before = snake({ ...Object.fromEntries(Object.keys(next).map((k) => [k, v[k as keyof typeof v]])), allowPreorder: v.allowPreorder, bookingPaused: v.bookingPaused });
-    const changes = changesOf(before, snake({ ...next, allowPreorder, bookingPaused }));
+    const before = snake({ ...Object.fromEntries(Object.keys(next).map((k) => [k, v[k as keyof typeof v]])), allowPreorder: v.allowPreorder, bookingPaused: v.bookingPaused, depositAmount: v.depositAmount });
+    const changes = changesOf(before, snake({ ...next, allowPreorder, bookingPaused, depositAmount }));
     if (changes.length) await this.journal.log({ venueId, actorId: ownerId, action: 'RULES_UPDATED', target: { type: 'rules' }, changes });
     return presentVenue(venue ? (await this.catalog.publishedVenue(venueId))! : await this.catalog.getVenueRecord(venueId));
   }
@@ -356,6 +371,7 @@ export class VenueAdminService {
           status: r.status,
           source: r.source,
           ...(r.notes ? { notes: r.notes } : {}),
+          ...(r.status === 'PENDING' && r.pendingReason ? { pending_reason: r.pendingReason } : {}),
           ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
           ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
           ...(r.cancelledLate ? { cancelled_late: true } : {}),

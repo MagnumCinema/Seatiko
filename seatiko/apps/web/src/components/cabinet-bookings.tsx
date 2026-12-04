@@ -483,6 +483,21 @@ function BookingDetails({
             </div>
           )}
 
+          {state === "pending" && (
+            <div className="cb-drawer-block">
+              <p>
+                {booking.pendingReason === "frequent_no_shows"
+                  ? copy.pendingReasonNoShows
+                  : booking.pendingReason === "large_party"
+                    ? copy.pendingReasonLargeParty
+                    : copy.statePending}
+                {typeof booking.guestNoShows === "number" && booking.pendingReason === "frequent_no_shows"
+                  ? ` (${booking.guestNoShows})`
+                  : null}
+              </p>
+            </div>
+          )}
+
           {booking.notes && (
             <div className="cb-drawer-block is-note">
               <h4>{copy.notesLabel}</h4>

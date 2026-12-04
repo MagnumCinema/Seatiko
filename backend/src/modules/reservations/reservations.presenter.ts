@@ -42,6 +42,7 @@ export function presentReservation(
     reserved_for: formatDbTime(r.reservedFor),
     ...(r.durationMin ? { duration_min: r.durationMin } : {}),
     status: r.status,
+    ...(r.status === 'PENDING' && r.pendingReason ? { pending_reason: r.pendingReason } : {}),
     ...(r.cancelledBy ? { cancelled_by: r.cancelledBy } : {}),
     ...(r.cancelReason ? { cancel_reason: r.cancelReason } : {}),
     ...(r.cancelledLate ? { cancelled_late: true } : {}),

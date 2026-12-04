@@ -42,6 +42,15 @@ describe('env', () => {
     expect(env.SEED_DEMO_ON_EMPTY_DB).toBe(true);
   });
 
+  it('accepts optional DATABASE_URL_UNPOOLED for session locks', () => {
+    expect(validateEnv(base).DATABASE_URL_UNPOOLED).toBeUndefined();
+    const env = validateEnv({
+      ...base,
+      DATABASE_URL_UNPOOLED: 'postgres://u:p@ep-demo.neon.tech/neondb?sslmode=require',
+    });
+    expect(env.DATABASE_URL_UNPOOLED).toBe('postgres://u:p@ep-demo.neon.tech/neondb?sslmode=require');
+  });
+
   it('production refuses the public example JWT secret and the demo seed', () => {
     const prod = { ...base, APP_ENV: 'production' };
     expect(() => validateEnv({ ...prod, JWT_SECRET: 'dev-seatiko-change-me' })).toThrow(/JWT_SECRET: JWT_SECRET is the public example value/);

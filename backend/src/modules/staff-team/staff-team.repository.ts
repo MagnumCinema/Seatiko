@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
-import { type LocalizedString, shiftPatterns, staffMembers, users, venues, workShifts } from '../../database/schema/index.js';
+import { type LocalizedString, shiftPatterns, staffClockEvents, staffMembers, users, venues, workShifts } from '../../database/schema/index.js';
 
 /** The database or a transaction on it. */
 export type Tx = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
@@ -11,6 +11,7 @@ export type MemberRow = typeof staffMembers.$inferSelect;
 export type ShiftRow = typeof workShifts.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type PatternRow = typeof shiftPatterns.$inferSelect;
+export type ClockEventRow = typeof staffClockEvents.$inferSelect;
 
 /** Venue team and its work schedule. */
 @Injectable()
@@ -91,16 +92,20 @@ export class StaffTeamRepository {
 
   /**
    * Removes or deactivates a member and, unless kept, their shifts from `fromDay` on, in one transaction.
-   * Past shifts stay for history and pay. Returns how many shifts went.
+   * Past shifts stay for history and pay. An open clock session is closed at `at`. Returns how many shifts went.
    */
-  async retire(id: string, mode: 'delete' | 'deactivate', fromDay: string, dropShifts: boolean): Promise<{ member?: MemberRow; deletedShifts: number }> {
+  async retire(id: string, mode: 'delete' | 'deactivate', fromDay: string, dropShifts: boolean, at: string): Promise<{ member?: MemberRow; deletedShifts: number }> {
     return this.db.transaction(async (tx) => {
       const gone = dropShifts ? await tx.delete(workShifts).where(and(eq(workShifts.staffId, id), gte(workShifts.date, fromDay))).returning({ id: workShifts.id }) : [];
+      await tx
+        .update(staffClockEvents)
+        .set({ clockedOutAt: at, earlyLeave: true, autoClosed: false })
+        .where(and(eq(staffClockEvents.staffId, id), isNull(staffClockEvents.clockedOutAt)));
       if (mode === 'delete') {
         await tx.delete(staffMembers).where(eq(staffMembers.id, id));
         return { deletedShifts: gone.length };
       }
-      const [member] = await tx.update(staffMembers).set({ status: 'REVOKED', onShift: false }).where(eq(staffMembers.id, id)).returning();
+      const [member] = await tx.update(staffMembers).set({ status: 'REVOKED', onShift: false, onShiftSince: null }).where(eq(staffMembers.id, id)).returning();
       return { member, deletedShifts: gone.length };
     });
   }
@@ -236,5 +241,122 @@ export class StaffTeamRepository {
 
   async deleteShifts(ids: string[]): Promise<void> {
     if (ids.length) await this.db.delete(workShifts).where(inArray(workShifts.id, ids));
+  }
+
+  // —— Clock in / out (BACKEND_TASKS №44) ——
+
+  /** Active membership of an account in a venue. */
+  async activeMemberOf(venueId: string, userId: string): Promise<MemberRow | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(staffMembers)
+      .where(and(eq(staffMembers.venueId, venueId), eq(staffMembers.userId, userId), eq(staffMembers.status, 'ACTIVE')))
+      .limit(1);
+    return row;
+  }
+
+  /** Any membership of an account in a venue (including REVOKED), for clear error codes. */
+  async memberOfUser(venueId: string, userId: string): Promise<MemberRow | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(staffMembers)
+      .where(and(eq(staffMembers.venueId, venueId), eq(staffMembers.userId, userId)))
+      .limit(1);
+    return row;
+  }
+
+  openClock(staffId: string, db: Tx = this.db): Promise<ClockEventRow | undefined> {
+    return db
+      .select()
+      .from(staffClockEvents)
+      .where(and(eq(staffClockEvents.staffId, staffId), isNull(staffClockEvents.clockedOutAt)))
+      .limit(1)
+      .then((rows) => rows[0]);
+  }
+
+  /** Planned shifts a person may clock into on these venue-local days. */
+  clockableShifts(staffId: string, days: string[], db: Tx = this.db): Promise<ShiftRow[]> {
+    if (!days.length) return Promise.resolve([]);
+    return db
+      .select()
+      .from(workShifts)
+      .where(and(eq(workShifts.staffId, staffId), inArray(workShifts.date, days), inArray(workShifts.status, ['PENDING', 'CONFIRMED', 'SWAP_REQUESTED'])));
+  }
+
+  async insertClock(row: typeof staffClockEvents.$inferInsert, db: Tx = this.db): Promise<ClockEventRow> {
+    const [created] = await db.insert(staffClockEvents).values(row).returning();
+    return created;
+  }
+
+  async updateClock(id: string, patch: Partial<typeof staffClockEvents.$inferInsert>, db: Tx = this.db): Promise<ClockEventRow> {
+    const [row] = await db.update(staffClockEvents).set(patch).where(eq(staffClockEvents.id, id)).returning();
+    return row;
+  }
+
+  /** Clock history of a member, newest first; optional inclusive bounds on clocked_in_at (ISO). */
+  clockHistory(venueId: string, staffId: string, fromIso?: string, toIso?: string): Promise<ClockEventRow[]> {
+    return this.db
+      .select()
+      .from(staffClockEvents)
+      .where(
+        and(
+          eq(staffClockEvents.venueId, venueId),
+          eq(staffClockEvents.staffId, staffId),
+          fromIso ? gte(staffClockEvents.clockedInAt, fromIso) : undefined,
+          toIso ? lte(staffClockEvents.clockedInAt, toIso) : undefined,
+        ),
+      )
+      .orderBy(desc(staffClockEvents.clockedInAt));
+  }
+
+  /** Members currently on shift at the venue (from the denormalised flag). */
+  onShiftMembers(venueId: string) {
+    return this.db
+      .select({ m: staffMembers, displayName: users.displayName })
+      .from(staffMembers)
+      .leftJoin(users, eq(users.id, staffMembers.userId))
+      .where(and(eq(staffMembers.venueId, venueId), eq(staffMembers.onShift, true)))
+      .orderBy(asc(staffMembers.onShiftSince));
+  }
+
+  /** Open clock sessions with their planned shift (job + lazy close on Vercel). */
+  openClocksWithShift(scope?: { staffId?: string; venueId?: string }): Promise<Array<{ event: ClockEventRow; shift: ShiftRow }>> {
+    return this.db
+      .select({ event: staffClockEvents, shift: workShifts })
+      .from(staffClockEvents)
+      .innerJoin(workShifts, eq(workShifts.id, staffClockEvents.shiftId))
+      .where(
+        and(
+          isNull(staffClockEvents.clockedOutAt),
+          scope?.staffId ? eq(staffClockEvents.staffId, scope.staffId) : undefined,
+          scope?.venueId ? eq(staffClockEvents.venueId, scope.venueId) : undefined,
+        ),
+      );
+  }
+
+  /** Closes an open session and clears the member's on-shift flag in one transaction. */
+  async closeClockSession(
+    eventId: string,
+    staffId: string,
+    patch: { clockedOutAt: string; earlyLeave: boolean; autoClosed: boolean },
+  ): Promise<ClockEventRow> {
+    return this.db.transaction(async (tx) => {
+      const [event] = await tx.update(staffClockEvents).set(patch).where(eq(staffClockEvents.id, eventId)).returning();
+      await tx.update(staffMembers).set({ onShift: false, onShiftSince: null }).where(eq(staffMembers.id, staffId));
+      return event;
+    });
+  }
+
+  /** Opens a session and marks the member on shift in one transaction. */
+  async openClockSession(
+    row: typeof staffClockEvents.$inferInsert,
+    staffId: string,
+    since: string,
+  ): Promise<ClockEventRow> {
+    return this.db.transaction(async (tx) => {
+      const [event] = await tx.insert(staffClockEvents).values(row).returning();
+      await tx.update(staffMembers).set({ onShift: true, onShiftSince: since }).where(eq(staffMembers.id, staffId));
+      return event;
+    });
   }
 }

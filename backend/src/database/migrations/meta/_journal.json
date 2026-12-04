@@ -225,6 +225,27 @@
       "when": 1796333050271,
       "tag": "0031_spicy_cassandra_nova",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796394000000,
+      "tag": "0032_no_show_booking_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796403424046,
+      "tag": "0033_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796403424047,
+      "tag": "0034_staff_clock",
+      "breakpoints": true
     }
   ]
 }

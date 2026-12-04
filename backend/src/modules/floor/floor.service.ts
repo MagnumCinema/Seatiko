@@ -15,6 +15,7 @@ import { VenueActivityService } from '../venue-activity/venue-activity.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { checkNumber, presentOrder, presentStaffOrder } from '../orders/order.presenter.js';
 import { type OrderRecord, OrdersRepository } from '../orders/orders.repository.js';
+import { PaymentsService } from '../payments/payments.service.js';
 import { ORDER_READY, type OrderReadyEvent, WAITER_CALLED, type WaiterCalledEvent } from '../staff-live/staff-live.events.js';
 import { type FloorListFilter, isOrderStatus, orderTransition, stageTimes } from './domain/order-flow.js';
 import { FloorRepository, type SessionRow, type StaffCallRow, type WaiterCallRow } from './floor.repository.js';
@@ -76,6 +77,7 @@ export class FloorService {
     private readonly events: EventEmitter2,
     private readonly clock: Clock,
     config: ConfigService<Env, true>,
+    private readonly payments: PaymentsService,
   ) {
     const secret = config.get('QR_SECRET', { infer: true }).trim();
     const production = config.get('APP_ENV', { infer: true }) === 'production';
@@ -244,19 +246,26 @@ export class FloorService {
     return presentOrder(o, this.clock.now());
   }
 
-  /** In the app: paid now. At the venue: the waiter takes it (a table order is served). */
+  /**
+   * In the app: through the online payment provider (BACKEND_TASKS №6) — 409 provider_unavailable while
+   * only payment at the venue is connected; with a provider, a pending payment and the page to pay on,
+   * and the order turns PAID on the provider's webhook. At the venue: the waiter takes it (a table order is served).
+   */
   async pay(userId: string, orderId: string, rawMethod: string) {
     const now = this.clock.now();
     const o = await this.orders.byId(orderId);
     if (!o) throw notFound('order_not_found');
     if (o.userId !== userId) throw forbidden();
     if (o.status === 'CANCELLED') throw conflict('conflict');
+    let payment: Awaited<ReturnType<PaymentsService['startOrderPayment']>> | undefined;
     if (o.status !== 'PAID') {
       if (hasPendingAgeCheck(o)) throw conflict('age_check_pending');
       const method = rawMethod.trim().toLowerCase();
       const patch: Partial<typeof orders.$inferInsert> = { updatedAt: now.toISOString() };
-      if (['app', 'card', 'online'].includes(method)) Object.assign(patch, { status: 'PAID', paymentMethod: 'app', paidAt: now.toISOString() }, stageTimes(o, 'PAID', now.toISOString()));
-      else if (['venue', 'cash', 'at_venue'].includes(method)) {
+      if (['app', 'card', 'online'].includes(method)) {
+        payment = await this.payments.startOrderPayment(o);
+        patch.paymentMethod = 'app';
+      } else if (['venue', 'cash', 'at_venue'].includes(method)) {
         patch.paymentMethod = 'venue';
         if (!o.preorder && ['SUBMITTED', 'PREPARING', 'READY'].includes(o.status)) Object.assign(patch, { status: 'SERVED' }, stageTimes(o, 'SERVED', now.toISOString()));
       } else throw badRequest('bad_request');
@@ -266,7 +275,7 @@ export class FloorService {
       });
     }
     const paid = presentOrder((await this.orders.byId(orderId))!, now);
-    return { status: paid.status === 'PAID' ? 'paid' : 'pending', order: paid };
+    return { status: paid.status === 'PAID' ? 'paid' : 'pending', order: paid, ...(payment ? { payment } : {}) };
   }
 
   async callWaiter(userId: string, sessionId: string, reason: string) {
@@ -371,8 +380,10 @@ export class FloorService {
       if ((status === 'SERVED' || status === 'PAID') && actorId && !o.servedBy) patch.servedBy = actorId;
       if (status === 'PAID' && !o.paidAt) {
         patch.paidAt = at;
-        if (!o.paymentMethod) patch.paymentMethod = 'venue';
         if (!o.checkNumber) patch.checkNumber = checkNumber(now, (await this.orders.count(tx)) - 1);
+        // The money was taken at the venue: the venue provider records the payment (BACKEND_TASKS №6).
+        const payment = await this.payments.recordVenuePayment(tx, o, actorId, at);
+        if (payment.provider === 'venue') patch.paymentMethod = 'venue';
       }
       if (status === 'CANCELLED') patch.cancelReason = reason;
       await this.orders.update(tx, id, patch);

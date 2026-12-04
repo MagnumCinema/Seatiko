@@ -13,6 +13,15 @@ paths:
       tags:
         - Service
       description: Process health. CRM diagnostics are available on the integration status endpoint.
+      parameters:
+        - name: detail
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - '1'
+          description: 1 adds images - whether uploaded photos can be processed on this host (sharp loads).
       responses:
         '200':
           description: OK
@@ -27,6 +36,12 @@ paths:
                     type: string
                   crm:
                     $ref: '#/components/schemas/CRMStatus'
+                  images:
+                    type: string
+                    enum:
+                      - ok
+                      - unavailable
+                    description: Only with detail=1. unavailable means uploads answer 503 image_processing_unavailable.
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/integrations/twenty/status:
@@ -904,7 +919,8 @@ paths:
         - Accounts
       description: Which sign-in buttons to show. google.client_id is the web OAuth client ID for Google Identity
         Services (and the server client ID for Android Credential Manager); google.enabled is false when the server has
-        no GOOGLE_CLIENT_IDS.
+        no GOOGLE_CLIENT_IDS. apple.client_id is the Services ID for Sign in with Apple JS (APPLE_CLIENT_IDS);
+        telegram.bot_username is the bot for the Telegram Login Widget (TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME).
       responses:
         '200':
           description: OK
@@ -920,6 +936,24 @@ paths:
                         type: boolean
                       client_id:
                         type: string
+                  apple:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      client_id:
+                        type: string
+                  telegram:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      bot_username:
+                        type: string
+                      bot_id:
+                        type: string
+                        description: The numeric part of the bot token before the colon (public); Telegram.Login.auth
+                          takes it.
                   demo_login:
                     type: boolean
                     description: Show the demo sign-in buttons. DEMO_LOGIN=true/false, or auto - when the seed's demo
@@ -1092,6 +1126,126 @@ paths:
                   type: string
                   description: The nonce the client put in this sign-in's request to Google; when sent, the token must
                     carry it.
+                role:
+                  type: string
+                  enum:
+                    - guest
+                    - restaurant
+                  description: Only used when the account is created.
+                locale:
+                  type: string
+                terms_accepted:
+                  type: boolean
+                  description: Recorded as terms_accepted_at when the account is created.
+                terms_version:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  token:
+                    type: string
+                  created:
+                    type: boolean
+                    description: true when this sign-in created the account.
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/auth/apple:
+    post:
+      operationId: AppleSignIn
+      summary: Apple Sign In
+      tags:
+        - Accounts
+      description: Signs in (or signs up) with a Sign in with Apple identity token (iss https://appleid.apple.com, aud one
+        of APPLE_CLIENT_IDS, not expired, nonce when sent). An Apple account is found by its id (sub), never by email. A
+        first sign-in creates an account without a password; a verified Apple email (private relay included) goes on it,
+        otherwise the account has no email (has_email false) until the person adds one. Errors invalid_apple_token (401),
+        link_required (409, an account with this email exists - sign in with its password), apple_signin_disabled /
+        apple_unavailable (503).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - credential
+              properties:
+                credential:
+                  type: string
+                  description: The identity token (authorization.id_token from Sign in with Apple JS).
+                nonce:
+                  type: string
+                  description: The nonce the site passed to AppleID.auth.init; when sent, the token must carry it.
+                first_name:
+                  type: string
+                  description: From Apple's user object, which Apple hands the site only on the first sign-in. Used only
+                    when the account is created.
+                last_name:
+                  type: string
+                role:
+                  type: string
+                  enum:
+                    - guest
+                    - restaurant
+                  description: Only used when the account is created.
+                locale:
+                  type: string
+                terms_accepted:
+                  type: boolean
+                  description: Recorded as terms_accepted_at when the account is created.
+                terms_version:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  token:
+                    type: string
+                  created:
+                    type: boolean
+                    description: true when this sign-in created the account.
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/auth/telegram:
+    post:
+      operationId: TelegramSignIn
+      summary: Telegram Sign In
+      tags:
+        - Accounts
+      description: Signs in (or signs up) with the Telegram Login Widget. hash must be the HMAC-SHA256 (key SHA256 of the
+        bot token) of the sorted data-check-string of every other field, and auth_date at most 24 hours old. A Telegram
+        account is found by its user id. Telegram shares no email - a new account has none (has_email false) until the
+        person adds one. Errors invalid_telegram_auth / telegram_auth_expired (401), telegram_signin_disabled (503).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - auth_data
+              properties:
+                auth_data:
+                  type: object
+                  description: The widget's user object exactly as received (id, first_name, last_name, username,
+                    photo_url, auth_date, hash); every field is signed.
+                  additionalProperties:
+                    oneOf:
+                      - type: string
+                      - type: number
                 role:
                   type: string
                   enum:
@@ -1308,6 +1462,8 @@ paths:
           description: file_too_large
         '415':
           description: unsupported_image
+        '503':
+          description: image_processing_unavailable - the server cannot load its image library (logged); not the file's fault.
         default:
           $ref: '#/components/responses/APIError'
     delete:
@@ -2942,7 +3098,11 @@ paths:
       summary: Pay Order
       tags:
         - Dining
-      description: Updates the demo payment state for an existing order.
+      description: >-
+        method venue: the guest pays at the venue (a table order is served); staff close it as PAID, which records
+        the payment. method app: through the online payment provider (BACKEND_TASKS №6, docs/PAYMENTS.md) —
+        409 provider_unavailable while only payment at the venue is connected; with a provider the answer carries
+        a pending `payment` with `checkout_url` and the order turns PAID on the provider's webhook.
       security:
         - BearerAuth: []
       requestBody:
@@ -2963,6 +3123,67 @@ paths:
                     $ref: '#/components/schemas/Order'
                   status:
                     type: string
+                    enum: [paid, pending]
+                  payment:
+                    $ref: '#/components/schemas/PaymentStart'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/payments/methods:
+    get:
+      operationId: PaymentMethods
+      summary: How guests can pay now (BACKEND_TASKS №6)
+      description: provider venue = payment at the venue only; online payments, refunds and booking deposits are off.
+      tags:
+        - Dining
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  provider: { type: string, example: venue }
+                  methods:
+                    type: array
+                    items: { type: string, enum: [venue, online] }
+                  online_payments: { type: boolean }
+                  refunds: { type: boolean }
+                  partial_refunds: { type: boolean }
+                  deposits: { type: boolean }
+  /api/v1/payments/webhook/{provider}:
+    post:
+      operationId: PaymentWebhook
+      summary: A payment provider's callback (BACKEND_TASKS №6)
+      description: >-
+        Verified by the provider's adapter over the raw body (401 invalid_signature otherwise) and applied once:
+        a repeated or out-of-order event changes nothing and still answers 200. 404 for a provider without
+        webhooks (venue) or one that is not configured.
+      tags:
+        - Dining
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  result: { type: string, enum: [applied, duplicate, ignored] }
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/staff/waiter-calls:
@@ -6269,6 +6490,48 @@ paths:
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/people/{id}:
+    get:
+      operationId: AdminGetPerson
+      summary: Admin Get Person
+      tags:
+        - Administration
+      description: Person card (role admin) with the profile, venues where the person is owner or staff, and recent
+        bookings and orders. Errors user_not_found (404).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  person:
+                    $ref: '#/components/schemas/AdminPerson'
+                  venues:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  reservations:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  orders:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        default:
+          $ref: '#/components/responses/APIError'
     patch:
       operationId: AdminUpdatePerson
       summary: Admin Update Person
@@ -7122,7 +7385,10 @@ paths:
     get:
       operationId: AdminGetOrder
       summary: One order for the payments tab (BACKEND_TASKS №81)
-      description: Lines with sums, payment state, the guest, the table session and the booking. Refunds wait for a payment provider (payment.refundable is false).
+      description: >-
+        Lines with sums, the payment from the payments table (BACKEND_TASKS №6), the guest, the table session and the
+        booking. payment.refundable is true only when the payment's provider can return money; payment taken at the
+        venue never is (refund_unavailable_reason provider_unavailable).
       tags:
         - Administration
       security:
@@ -7139,6 +7405,59 @@ paths:
                 properties:
                   order:
                     $ref: '#/components/schemas/AdminOrderDetail'
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/admin/orders/{id}/refund:
+    post:
+      operationId: AdminRefundOrder
+      summary: Refund an order, full or partial (BACKEND_TASKS №81)
+      description: >-
+        Through the provider that took the money; journaled as payment.refunded (payment.refund_failed when the provider
+        refuses, 503 provider_error). The same idempotency key returns the same refund (409 idempotency_key_reused for
+        another order). 409 provider_unavailable while orders are paid at the venue; 409 not_refundable when nothing
+        is left to return; 400 invalid_amount above it.
+      tags:
+        - Administration
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+          description: Alternative to idempotency_key in the body.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                amount:
+                  type: integer
+                  minimum: 1
+                  description: MDL; omitted = everything still refundable.
+                reason:
+                  type: string
+                  maxLength: 500
+                idempotency_key:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  refund:
+                    $ref: '#/components/schemas/PaymentRefund'
+                  payment:
+                    $ref: '#/components/schemas/OrderPayment'
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/audit:
@@ -8050,6 +8369,52 @@ components:
         created_at:
           type: string
           format: date-time
+    PaymentStart:
+      type: object
+      description: A payment started with an online provider; the guest pays on checkout_url.
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [order, deposit] }
+        status: { type: string, enum: [PENDING, PAID, FAILED, REFUNDED, PARTIALLY_REFUNDED, CANCELLED] }
+        amount: { type: integer }
+        currency: { type: string, example: MDL }
+        provider: { type: string }
+        checkout_url: { type: string }
+    PaymentRefund:
+      type: object
+      properties:
+        id: { type: string }
+        payment_id: { type: string }
+        amount: { type: integer }
+        status: { type: string, enum: [PENDING, SUCCEEDED, FAILED] }
+        reason: { type: string }
+        failure_reason: { type: string }
+        created_at: { type: string, format: date-time }
+    OrderPayment:
+      type: object
+      description: The order's payment (BACKEND_TASKS №6, №81). Orders without a payment row show UNPAID / CANCELLED / PAID from the order.
+      properties:
+        id: { type: string, nullable: true }
+        status: { type: string, enum: [PAID, UNPAID, CANCELLED, PENDING, FAILED, REFUNDED, PARTIALLY_REFUNDED] }
+        method: { type: string, nullable: true }
+        provider: { type: string, nullable: true, example: venue }
+        paid_at: { type: string, format: date-time, nullable: true }
+        check_number: { type: string, nullable: true }
+        amount: { type: integer }
+        currency: { type: string, example: MDL }
+        refunded_amount: { type: integer }
+        refundable_amount: { type: integer }
+        refundable: { type: boolean }
+        partial_refunds: { type: boolean }
+        refund_unavailable_reason:
+          type: string
+          nullable: true
+          enum: [provider_unavailable, not_refundable]
+          description: provider_unavailable = the provider that took the money cannot return it (payment at the venue).
+        refunds:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentRefund'
     AdminOrderDetail:
       allOf:
         - $ref: '#/components/schemas/Order'
@@ -8066,14 +8431,7 @@ components:
                 email: { type: string }
                 phone: { type: string }
             payment:
-              type: object
-              properties:
-                status: { type: string, enum: [PAID, UNPAID, CANCELLED] }
-                method: { type: string, nullable: true }
-                paid_at: { type: string, format: date-time, nullable: true }
-                check_number: { type: string, nullable: true }
-                amount: { type: integer }
-                refundable: { type: boolean }
+              $ref: '#/components/schemas/OrderPayment'
             session:
               type: object
               nullable: true
@@ -8527,6 +8885,22 @@ components:
           minimum: 0
           maximum: 2880
           description: A guest cancelling later than this before the booking cancels late (cancelled_late); null = 120 (№41).
+        no_show_limit:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 20
+          description: After this many no-shows in 180 days the action applies; null = 3; range 1–20 (use action off to disable) (№41).
+        no_show_limit_action:
+          type: string
+          nullable: true
+          enum: [off, confirm, block]
+          description: off = no restriction; confirm = PENDING; block = 409 frequent_no_shows; null = confirm (№41).
+        deposit_amount:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: MDL a guest pays online to hold a booking; 0 = none (№41). Above 0 needs an online payment provider (409 provider_unavailable otherwise).
         waitlist_call_min:
           type: integer
           nullable: true
@@ -9192,6 +9566,9 @@ components:
         status:
           type: string
           description: PENDING (waits for the venue to confirm) | CONFIRMED | CHECKED_IN ("I'm coming" or seated) | CANCELLED | NO_SHOW
+        pending_reason:
+          type: string
+          description: Why PENDING waits (large_party | frequent_no_shows); omitted otherwise (№41).
         cancelled_by:
           type: string
           description: Who cancelled (guest / venue); omitted otherwise.
@@ -9201,6 +9578,10 @@ components:
         cancelled_late:
           type: boolean
           description: The guest cancelled later than the venue's free_cancel_before_min (omitted otherwise).
+        deposit:
+          allOf:
+            - $ref: '#/components/schemas/PaymentStart'
+          description: Only on creation, when the venue asks a deposit and an online payment provider is connected (№41); never with payment at the venue.
         undo_until:
           type: string
           format: date-time
@@ -9283,6 +9664,15 @@ components:
           format: date-time
         status:
           type: string
+        pending_reason:
+          type: string
+          description: Why PENDING waits (large_party | frequent_no_shows); omitted otherwise (№41).
+        guest_no_shows:
+          type: integer
+          description: Guest no-shows over the last 180 days (№41).
+        guest_late_cancellations:
+          type: integer
+          description: Guest late cancellations over the last 180 days (№41).
         arrival_confirmed_at:
           type: string
           format: date-time
@@ -9616,7 +10006,11 @@ components:
           type: string
         email:
           type: string
-          format: email
+          description: Empty for an account created with Telegram (or Apple without an email) until the person
+            adds one (PATCH /me/email).
+        has_email:
+          type: boolean
+          description: false while the account has no email (Telegram, Apple without an email).
         phone:
           type: string
         first_name:
@@ -9790,6 +10184,16 @@ components:
         free_cancel_before_min:
           type: integer
           description: The value in force. A guest cancelling later than this before the booking cancels late (cancelled_late); null = 120 (№41).
+        no_show_limit:
+          type: integer
+          description: The value in force. After this many no-shows in 180 days the action applies; range 1–20 (№41).
+        no_show_limit_action:
+          type: string
+          enum: [off, confirm, block]
+          description: The value in force. What happens at the no-show limit (№41).
+        deposit_amount:
+          type: integer
+          description: MDL booking deposit (№41); 0 = none. Taken only when an online payment provider is connected.
         hours_text:
           type: string
           description: Opening hours line in venue local time, e.g. "Пн–Вс 10:00–22:00".

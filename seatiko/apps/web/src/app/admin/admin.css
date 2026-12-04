@@ -165,6 +165,27 @@ html[data-theme="light"] .ad-dashboard {
   color: var(--site-fg);
 }
 .ad-stat small { color: var(--site-muted); font-size: 0.75rem; }
+.ad-trend {
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  margin: 2px 0 0;
+  color: var(--site-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ad-trend span,
+.ad-trend em { white-space: nowrap; }
+.ad-trend em { color: var(--site-muted); font-style: normal; font-weight: 500; }
+.ad-trend.is-up { color: var(--ad-ok); }
+.ad-trend.is-down { color: var(--ad-danger); }
+.ad-trend.is-flat,
+.ad-trend.is-none { color: var(--site-muted); }
 
 .ad-attention {
   display: grid;
@@ -575,6 +596,18 @@ html[data-theme="dark"] .panel-page:has(.ad-dashboard) .site-nav-primary.btn.btn
   }
 }
 
+/* Phones up to 500px: the name no longer fits next to language, theme, notifications and the menu button, so the chip is
+   icon-only as on the rest of the site (the name stays in its title and aria-label). */
+@media (max-width: 500px) {
+  .panel-page:has(.ad-dashboard) .site-nav-primary > span.site-nav-user-name {
+    display: none;
+  }
+  .panel-page:has(.ad-dashboard) .site-nav-primary {
+    min-inline-size: var(--nav-control-h, 34px);
+    padding-inline: 10px;
+  }
+}
+
 @media (max-width: 1100px) {
   .ad-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ad-crm-grid { grid-template-columns: 1fr; }
@@ -866,4 +899,86 @@ html[data-theme="light"] .ad-date-popover {
 
 /* People: block / unblock next to the state */
 .ad-access { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.ad-access-btn {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.ad-person-open {
+  text-align: left;
+  max-width: 100%;
+}
+.ad-person-open strong {
+  white-space: nowrap;
+}
+.ad-table--people th:nth-child(3),
+.ad-table--people th:nth-child(4),
+.ad-table--people td:nth-child(3),
+.ad-table--people td:nth-child(4) {
+  white-space: nowrap;
+}
+.ad-person-section {
+  margin-top: 18px;
+  display: grid;
+  gap: 8px;
+}
+.ad-person-section h4 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+.ad-person-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.ad-person-list li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--site-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--site-fg) 3%, transparent);
+  min-width: 0;
+}
+.ad-person-list strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ad-person-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.ad-person-meta .ad-pill,
+.ad-person-meta .ad-muted {
+  white-space: nowrap;
+}
 .ad-pill.is-blocked { color: #bd5b49; background: rgba(189, 91, 73, .15); }
+
+@media (max-width: 720px) {
+  .ad-access-btn {
+    font-size: 0.72rem;
+    padding-inline: 8px;
+  }
+  .ad-table--people .select-menu-trigger {
+    max-width: 7.5rem;
+  }
+}
+
+/* Order card: payment and refund (BACKEND_TASKS №81). */
+.ad-refund-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--site-border);
+  background: color-mix(in srgb, var(--site-fg) 3%, transparent);
+  color: var(--site-muted);
+  font-size: 0.84rem;
+}
+.ad-order-card .modal-footer .btn,
+.ad-order-card .btn { white-space: nowrap; }
+.ad-refund-form .ad-filter-field { max-width: 240px; }

@@ -3,9 +3,11 @@
 import "@/app/cabinet/rules.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocale, type Locale } from "@/components/locale-provider";
+import { BookingDepositRule } from "@/components/booking-deposit-rule";
 import { BookingRulesNote } from "@/components/booking-rules-note";
 import { CabinetConfirmDialog } from "@/components/cabinet-confirm-dialog";
 import { VenueBookingRules } from "@/components/venue-booking-rules";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { fetchVenue, updateBookingRules, type Venue } from "@/lib/api";
 import { BOOKING_DAYS_AHEAD, MIN_LEAD_MIN } from "@/lib/booking-slots";
 import {
@@ -21,6 +23,14 @@ import {
   stepRuleValue,
   type TimelineKind,
 } from "@/lib/cabinet-rules";
+import {
+  DEFAULT_NO_SHOW_LIMIT,
+  DEFAULT_NO_SHOW_LIMIT_ACTION,
+  NO_SHOW_LIMIT_BOUNDS,
+  resolveNoShowLimit,
+  resolveNoShowLimitAction,
+  type NoShowLimitAction,
+} from "@/lib/no-show-policy";
 import { getSiteCopy } from "@/lib/site-copy";
 import { useLeaveGuard } from "@/lib/use-leave-guard";
 import { describeHours, hoursLabelsFor, hoursVaryByDay, parseHoursText, VENUE_HOURS, venueOpeningHours } from "@/lib/venue-hours";
@@ -37,7 +47,7 @@ import {
 } from "@/lib/venue-rules";
 
 type FormValues = Record<BookingRuleKey, string>;
-type GroupId = "time" | "late" | "seating" | "preorder";
+type GroupId = "time" | "late" | "seating" | "preorder" | "noshow";
 type PluralForms = { one: string; few: string; many: string; other: string };
 type Notice = { kind: "saved"; at: Date } | { kind: "error"; text: string } | { kind: "defaults" };
 
@@ -46,6 +56,7 @@ const GROUPS: { id: GroupId; keys: BookingRuleKey[] }[] = [
   { id: "late", keys: ["hold_minutes", "max_late_arrival_min"] },
   { id: "seating", keys: ["session_start_before_min", "release_before_min"] },
   { id: "preorder", keys: ["preorder_lead_min"] },
+  { id: "noshow", keys: [] },
 ];
 
 /** Shown first in the preview when there is something to show (times / lengths stay short). */
@@ -102,6 +113,13 @@ function GroupIcon({ id }: { id: GroupId }) {
           <path d="M4 14h16" />
         </svg>
       );
+    case "noshow":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9 9l6 6M15 9l-6 6" />
+        </svg>
+      );
     default:
       return (
         <svg {...common}>
@@ -133,9 +151,14 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
   const [reloadKey, setReloadKey] = useState(0);
   const [saved, setSaved] = useState<BookingRules>(DEFAULT_BOOKING_RULES);
   const [savedPreorder, setSavedPreorder] = useState(true);
+  const [savedNoShowLimit, setSavedNoShowLimit] = useState(DEFAULT_NO_SHOW_LIMIT);
+  const [savedNoShowAction, setSavedNoShowAction] = useState<NoShowLimitAction>(DEFAULT_NO_SHOW_LIMIT_ACTION);
   const [values, setValues] = useState<FormValues>(() => toFormValues(DEFAULT_BOOKING_RULES));
   const [preorder, setPreorder] = useState(true);
+  const [noShowLimit, setNoShowLimit] = useState(DEFAULT_NO_SHOW_LIMIT);
+  const [noShowAction, setNoShowAction] = useState<NoShowLimitAction>(DEFAULT_NO_SHOW_LIMIT_ACTION);
   const [venueHours, setVenueHours] = useState("");
+  const [deposit, setDeposit] = useState(0);
   const [touched, setTouched] = useState<Partial<Record<BookingRuleKey, boolean>>>({});
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -147,11 +170,18 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
   const apply = useCallback((venue: Partial<Venue> | null) => {
     const rules = resolveBookingRules(venue);
     const allow = venue?.allow_preorder !== false;
+    const limit = resolveNoShowLimit(venue?.no_show_limit);
+    const action = resolveNoShowLimitAction(venue?.no_show_limit_action);
     setSaved(rules);
     setValues(toFormValues(rules));
     setSavedPreorder(allow);
     setPreorder(allow);
+    setSavedNoShowLimit(limit);
+    setSavedNoShowAction(action);
+    setNoShowLimit(limit);
+    setNoShowAction(action);
     setVenueHours(venue?.hours_text ?? "");
+    setDeposit(venue?.deposit_amount ?? 0);
     setTouched({});
     setSubmitted(false);
   }, []);
@@ -184,9 +214,14 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
   // Compared as numbers: "090" is still 90; an empty field (NaN) counts as a change.
   const changedKeys = BOOKING_RULE_KEYS.filter((key) => parsed[key] !== saved[key]);
   const preorderChanged = preorder !== savedPreorder;
-  const changeCount = changedKeys.length + (preorderChanged ? 1 : 0);
+  const noShowLimitChanged = noShowLimit !== savedNoShowLimit;
+  const noShowActionChanged = noShowAction !== savedNoShowAction;
+  const changeCount = changedKeys.length + (preorderChanged ? 1 : 0) + (noShowLimitChanged ? 1 : 0) + (noShowActionChanged ? 1 : 0);
   const dirty = changeCount > 0;
-  const atDefaults = BOOKING_RULE_KEYS.every((key) => parsed[key] === DEFAULT_BOOKING_RULES[key]);
+  const atDefaults =
+    BOOKING_RULE_KEYS.every((key) => parsed[key] === DEFAULT_BOOKING_RULES[key]) &&
+    noShowLimit === DEFAULT_NO_SHOW_LIMIT &&
+    noShowAction === DEFAULT_NO_SHOW_LIMIT_ACTION;
 
   const units = { h: copy.unitH, min: copy.unitMin };
   const minutes = (min: number) => formatRuleMinutes(min, units);
@@ -258,6 +293,8 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
   function discard() {
     setValues(toFormValues(saved));
     setPreorder(savedPreorder);
+    setNoShowLimit(savedNoShowLimit);
+    setNoShowAction(savedNoShowAction);
     setTouched({});
     setSubmitted(false);
     setNotice(null);
@@ -265,8 +302,17 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
 
   function fillDefaults() {
     setValues(toFormValues(DEFAULT_BOOKING_RULES));
+    setNoShowLimit(DEFAULT_NO_SHOW_LIMIT);
+    setNoShowAction(DEFAULT_NO_SHOW_LIMIT_ACTION);
     setTouched({});
     setNotice({ kind: "defaults" });
+  }
+
+  function stepNoShowLimit(direction: 1 | -1) {
+    const { min, max } = NO_SHOW_LIMIT_BOUNDS;
+    const next = Math.min(max, Math.max(min, noShowLimit + direction));
+    setNoShowLimit(next);
+    if (notice?.kind !== "defaults") setNotice(null);
   }
 
   async function save() {
@@ -280,6 +326,9 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
     const patch: Parameters<typeof updateBookingRules>[1] = {};
     for (const key of changedKeys) patch[key] = parsed[key];
     if (preorderChanged) patch.allow_preorder = preorder;
+    // Store the chosen values; fillDefaults uses Seatiko defaults (null would also work for 3/confirm).
+    if (noShowLimitChanged) patch.no_show_limit = noShowLimit;
+    if (noShowActionChanged) patch.no_show_limit_action = noShowAction;
     setSaving(true);
     setNotice(null);
     try {
@@ -591,10 +640,100 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
                       </div>
                     ) : null}
                     {group.id === "preorder" && !preorder ? <p className="rt-hint rt-off-note">{copy.preorderOff}</p> : null}
-                    <div className="rt-fields">{group.keys.map((key) => field(key))}</div>
+                    {group.id === "noshow" ? (
+                      <div className="rt-fields">
+                        <div className={`rt-field rt-field-stacked${noShowActionChanged ? "" : ""}`}>
+                          <div className="rt-field-text">
+                            <span id="rules-noshow-action-label" className="rt-label">
+                              {copy.noshow.actionLabel}
+                              {noShowActionChanged ? (
+                                <span className="rt-changed" title={copy.changed}>
+                                  <span className="rt-sr">{copy.changed}</span>
+                                </span>
+                              ) : null}
+                            </span>
+                            <p id="rules-noshow-action-hint" className="rt-hint">
+                              {copy.noshow.actionHint}
+                            </p>
+                          </div>
+                          <SelectMenu
+                            id="rules-noshow-action"
+                            ariaLabelledBy="rules-noshow-action-label"
+                            ariaDescribedBy="rules-noshow-action-hint"
+                            value={noShowAction}
+                            disabled={saving}
+                            options={(["off", "confirm", "block"] as NoShowLimitAction[]).map((value) => ({
+                              value,
+                              label: copy.noshow.actions[value],
+                            }))}
+                            onChange={(value) => {
+                              setNoShowAction(value as NoShowLimitAction);
+                              if (notice?.kind !== "defaults") setNotice(null);
+                            }}
+                          />
+                        </div>
+                        <div className={`rt-field${noShowAction === "off" ? " muted" : ""}`}>
+                          <div className="rt-field-text">
+                            <label htmlFor="rules-noshow-limit" className="rt-label">
+                              {copy.noshow.limitLabel}
+                              {noShowLimitChanged ? (
+                                <span className="rt-changed" title={copy.changed}>
+                                  <span className="rt-sr">{copy.changed}</span>
+                                </span>
+                              ) : null}
+                            </label>
+                            <p id="rules-noshow-limit-hint" className="rt-hint">
+                              {copy.noshow.limitHint}
+                            </p>
+                          </div>
+                          <div className="rt-control">
+                            <div className="rt-stepper">
+                              <button
+                                type="button"
+                                className="stepper-btn"
+                                aria-label={`${copy.less}: ${copy.noshow.limitLabel}`}
+                                disabled={saving || noShowAction === "off" || noShowLimit <= NO_SHOW_LIMIT_BOUNDS.min}
+                                onClick={() => stepNoShowLimit(-1)}
+                              >
+                                <span aria-hidden="true">−</span>
+                              </button>
+                              <input
+                                id="rules-noshow-limit"
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                value={String(noShowLimit)}
+                                disabled={saving || noShowAction === "off"}
+                                aria-describedby="rules-noshow-limit-hint"
+                                onChange={(e) => {
+                                  const raw = e.target.value.replace(/\D/g, "").slice(0, 2);
+                                  if (raw === "") return;
+                                  const next = Math.min(NO_SHOW_LIMIT_BOUNDS.max, Math.max(NO_SHOW_LIMIT_BOUNDS.min, Number(raw)));
+                                  setNoShowLimit(next);
+                                  if (notice?.kind !== "defaults") setNotice(null);
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="stepper-btn"
+                                aria-label={`${copy.more}: ${copy.noshow.limitLabel}`}
+                                disabled={saving || noShowAction === "off" || noShowLimit >= NO_SHOW_LIMIT_BOUNDS.max}
+                                onClick={() => stepNoShowLimit(1)}
+                              >
+                                <span aria-hidden="true">+</span>
+                              </button>
+                            </div>
+                            <span className="rt-equiv" aria-hidden="true" />
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rt-fields">{group.keys.map((key) => field(key))}</div>
+                    )}
                   </section>
                 );
               })}
+              <BookingDepositRule venueId={venueId} amount={deposit} onSaved={setDeposit} />
             </div>
 
             <aside className="owner-card rt-preview" aria-labelledby="rules-preview-title">

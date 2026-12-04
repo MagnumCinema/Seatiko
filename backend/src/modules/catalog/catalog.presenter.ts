@@ -13,6 +13,8 @@ import {
   horizonDays,
   lateArrivalLimit,
   minNotice,
+  noShowLimit,
+  noShowLimitAction,
   partyLimits,
   preorderLead,
   turnoverBuffer,
@@ -69,6 +71,11 @@ export function presentVenue(v: VenueRecord) {
     max_party_size: partyLimits(v).max,
     turnover_buffer_min: turnoverBuffer(v),
     free_cancel_before_min: freeCancelBefore(v),
+    // BACKEND_TASKS №41: values in force (limit 1–20; action never omitted).
+    no_show_limit: noShowLimit(v),
+    no_show_limit_action: noShowLimitAction(v),
+    // A booking deposit in MDL (BACKEND_TASKS №41); taken only when an online payment provider is connected.
+    deposit_amount: v.depositAmount ?? 0,
     ...omitEmpty({ hours_text: v.hoursText, features: v.features }),
     // Structured hours by weekday with dated exceptions (BACKEND_TASKS №32), when the owner set them.
     ...(v.openingHours ? { opening_hours: v.openingHours } : {}),
@@ -123,6 +130,9 @@ export function venueFromApplication(app: ApplicationRecord): VenueRecord {
     maxPartySize: null,
     turnoverBufferMin: null,
     freeCancelBeforeMin: null,
+    noShowLimit: null,
+    noShowLimitAction: null,
+    depositAmount: 0,
     totalSeats: 0,
     hoursText: '',
     openingHours: app.openingHours,

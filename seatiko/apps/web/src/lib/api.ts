@@ -75,6 +75,12 @@ export type Venue = {
   max_late_arrival_min?: number;
   allow_preorder?: boolean;
   preorder_lead_min?: number;
+  /** After this many no-shows in 180 days (BACKEND_TASKS №41); 1–20. */
+  no_show_limit?: number;
+  /** off | confirm | block — what happens at the no-show limit. */
+  no_show_limit_action?: "off" | "confirm" | "block";
+  /** MDL a guest pays online to hold a booking; 0 = none (BACKEND_TASKS №41). Needs online payments. */
+  deposit_amount?: number;
   hours_text?: string;
   /** Online booking on (BACKEND_TASKS №60); until the API sends it, the page derives it from the tables. */
   bookable?: boolean;
@@ -207,7 +213,10 @@ function keepFloor(venueId: string, floor: Partial<VenueFloor>): VenueFloor {
 
 export type User = {
   id: string;
+  /** "" for an account created with Telegram (or Apple without an email) until one is added. */
   email: string;
+  /** false while the account has no email (Telegram, Apple without an email). */
+  has_email?: boolean;
   phone?: string;
   first_name: string;
   last_name: string;
@@ -228,15 +237,24 @@ export type User = {
   email_verified?: boolean;
   terms_accepted_at?: string;
   created_at: string;
+  /** No-shows and late cancellations over 180 days (BACKEND_TASKS №41). */
+  reliability?: { no_shows: number; late_cancellations: number; warning: boolean };
 };
 
 /**
  * Sign-in options of the server (GET /auth/providers). `demo_login`: the demo accounts exist
  * on this server (absent on an older API: keep showing them).
  */
-export type AuthProviders = { google: { enabled: boolean; client_id: string }; demo_login?: boolean };
+export type AuthProviders = {
+  google: { enabled: boolean; client_id: string };
+  /** Sign in with Apple: client_id is the Services ID (APPLE_CLIENT_IDS on the server). */
+  apple?: { enabled: boolean; client_id: string };
+  /** Telegram Login Widget: the bot (TELEGRAM_BOT_TOKEN / TELEGRAM_BOT_USERNAME on the server). */
+  telegram?: { enabled: boolean; bot_username: string; bot_id: string };
+  demo_login?: boolean;
+};
 /** A Google account connected to the user (GET /me/identities). */
-export type ConnectedIdentity = { provider: "google"; email: string; created_at: string };
+export type ConnectedIdentity = { provider: "google" | "apple" | "telegram"; email: string; created_at: string };
 
 /** Who confirmed the guest is 18+, where and when (shown read-only in the account). */
 export type AdultVerification = {
@@ -384,6 +402,8 @@ export type Reservation = {
   reserved_for: string;
   duration_min?: number;
   status: string;
+  /** Why PENDING waits for the venue (BACKEND_TASKS №41). */
+  pending_reason?: "large_party" | "frequent_no_shows" | string;
   notes?: string;
   source?: "WEB" | "ANDROID" | "IOS" | "PHONE" | "WALK_IN";
   arrival_confirmed_at?: string | null;
@@ -451,6 +471,11 @@ export type RestaurantReservation = {
   guest_phone?: string;
   cancelled_by?: string;
   cancel_reason?: string;
+  cancelled_late?: boolean;
+  /** Why a PENDING booking waits: large_party | frequent_no_shows (BACKEND_TASKS №41). */
+  pending_reason?: "large_party" | "frequent_no_shows" | string;
+  guest_no_shows?: number;
+  guest_late_cancellations?: number;
 };
 
 export type Session = {
@@ -738,6 +763,60 @@ export async function fetchVenues(cityId = "city-balti"): Promise<Venue[]> {
   return data.venues ?? [];
 }
 
+/** Filters / sort / cursor pages for GET /venues (BACKEND_TASKS №73). Always send `limit` so the API pages. */
+export type CatalogVenuesQuery = {
+  cityId?: string;
+  q?: string;
+  free?: boolean;
+  openNow?: boolean;
+  minRating?: number;
+  cuisine?: readonly string[];
+  priceLevel?: number;
+  sort?: "recommended" | "rating" | "free_tables" | "check_asc" | "check_desc";
+  limit?: number;
+  cursor?: string;
+  bounds?: MapBounds;
+  signal?: AbortSignal;
+};
+
+export type CatalogVenuesPage = {
+  venues: Venue[];
+  total: number;
+  next_cursor?: string;
+};
+
+export async function fetchCatalogVenues(query: CatalogVenuesQuery = {}): Promise<CatalogVenuesPage> {
+  const data = await apiFetch<{ venues: Venue[]; total?: number; next_cursor?: string | null }>(
+    "/api/v1/venues",
+    {
+      auth: false,
+      signal: query.signal,
+      query: {
+        city_id: query.cityId ?? "all",
+        q: query.q?.trim() || undefined,
+        free: query.free ? "true" : undefined,
+        open_now: query.openNow ? "true" : undefined,
+        min_rating: query.minRating,
+        cuisine: query.cuisine?.length ? query.cuisine.join(",") : undefined,
+        price_level: query.priceLevel || undefined,
+        sort: query.sort && query.sort !== "recommended" ? query.sort : undefined,
+        // Always set limit so the server returns total + next_cursor (legacy callers omit it).
+        limit: query.limit ?? 8,
+        cursor: query.cursor,
+        bounds: query.bounds
+          ? [query.bounds.south, query.bounds.west, query.bounds.north, query.bounds.east].join(",")
+          : undefined,
+      },
+    },
+  );
+  const venues = data.venues ?? [];
+  return {
+    venues,
+    total: typeof data.total === "number" ? data.total : venues.length,
+    ...(data.next_cursor ? { next_cursor: data.next_cursor } : {}),
+  };
+}
+
 export async function fetchMapPlaces(
   cityId: string,
   options: {
@@ -1013,6 +1092,35 @@ export async function verifyEmail(token: string): Promise<{ status: "verified"; 
  * Sign in or sign up with the ID token from the Google button. 409 link_required: an
  * account with this email exists — sign in with its password, then connect Google.
  */
+/** Sign in with Apple: identity token (+ the name Apple gives only on the first sign-in). */
+export async function appleSignIn(input: {
+  credential: string;
+  nonce?: string;
+  first_name?: string;
+  last_name?: string;
+  role?: UserRole;
+  locale?: string;
+  terms_accepted?: boolean;
+  terms_version?: string;
+}): Promise<AuthResponse & { created: boolean }> {
+  const data = await apiFetch<AuthResponse & { created: boolean }>("/api/v1/auth/apple", { method: "POST", body: input, auth: false });
+  setToken(data.token);
+  return data;
+}
+
+/** Telegram Login Widget: the signed fields exactly as Telegram returned them. */
+export async function telegramSignIn(input: {
+  auth_data: Record<string, string | number>;
+  role?: UserRole;
+  locale?: string;
+  terms_accepted?: boolean;
+  terms_version?: string;
+}): Promise<AuthResponse & { created: boolean }> {
+  const data = await apiFetch<AuthResponse & { created: boolean }>("/api/v1/auth/telegram", { method: "POST", body: input, auth: false });
+  setToken(data.token);
+  return data;
+}
+
 export async function googleSignIn(input: {
   credential: string;
   /** The nonce of this sign-in's request to Google; the token must carry it. */
@@ -1738,7 +1846,9 @@ export type StaffMember = {
   role: string;
   /** INVITED | DECLINED | PENDING_APPROVAL (asked by the shift QR) | ACTIVE | REVOKED */
   status: string;
+  /** From an open clock session (BACKEND_TASKS №44); owners no longer toggle this. */
   on_shift?: boolean;
+  on_shift_since?: string;
   phone?: string;
   created_at: string;
   /** Invitation by email (BACKEND_TASKS №15): when it was (last) sent and until when its link works. */
@@ -2011,21 +2121,25 @@ export async function downloadVenueQrSheet(venueId: string, lang: string): Promi
   return res.blob();
 }
 
-export async function updateBookingRules(
-  venueId: string,
-  rules: Partial<Pick<
-    Venue,
-    | "booking_interval_min"
-    | "visit_duration_min"
-    | "max_visit_duration_min"
-    | "hold_minutes"
-    | "max_late_arrival_min"
-    | "session_start_before_min"
-    | "release_before_min"
-    | "preorder_lead_min"
-    | "allow_preorder"
-  >>,
-): Promise<Venue> {
+export type BookingRulesPatch = Partial<{
+  booking_interval_min: number;
+  visit_duration_min: number;
+  max_visit_duration_min: number;
+  hold_minutes: number;
+  max_late_arrival_min: number;
+  session_start_before_min: number;
+  release_before_min: number;
+  preorder_lead_min: number;
+  allow_preorder: boolean;
+  /** null resets to the Seatiko default (3). */
+  no_show_limit: number | null;
+  /** null resets to confirm. */
+  no_show_limit_action: "off" | "confirm" | "block" | null;
+  /** MDL booking deposit; 409 provider_unavailable until online payments are connected. */
+  deposit_amount: number;
+}>;
+
+export async function updateBookingRules(venueId: string, rules: BookingRulesPatch): Promise<Venue> {
   const data = await apiFetch<{ venue: Venue }>(
     `/api/v1/restaurant/venues/${venueId}/booking-rules`,
     { method: "PATCH", body: rules },
@@ -2400,16 +2514,58 @@ export async function removeVenueStaff(
   );
 }
 
-export async function toggleVenueStaffShift(
+/** One clock session (BACKEND_TASKS №44): planned vs actual minutes are exposed; payroll math is unchanged. */
+export type StaffClockEvent = {
+  id: string;
+  venue_id: string;
+  staff_id: string;
+  shift_id: string;
+  clocked_in_at: string;
+  clocked_out_at?: string;
+  late: boolean;
+  early_leave: boolean;
+  auto_closed: boolean;
+  planned?: { date: string; start_time: string; end_time: string; minutes?: number };
+  actual_minutes?: number;
+  created_at: string;
+};
+
+export type StaffClockStatus = {
+  on_shift: boolean;
+  on_shift_since?: string;
+  can_clock_in?: boolean;
+  reason?: string;
+  clock?: StaffClockEvent;
+  next_shift?: { id: string; date: string; start_time: string; end_time: string; late: boolean };
+};
+
+export async function fetchStaffClock(venueId: string): Promise<StaffClockStatus> {
+  return apiFetch<StaffClockStatus>(`/api/v1/staff/clock`, { query: { venue_id: venueId } });
+}
+
+export async function staffClockIn(venueId: string): Promise<{ clock: StaffClockEvent; staff: StaffMember }> {
+  return apiFetch(`/api/v1/staff/clock-in`, { method: "POST", body: { venue_id: venueId } });
+}
+
+export async function staffClockOut(venueId: string): Promise<{ clock: StaffClockEvent; staff: StaffMember }> {
+  return apiFetch(`/api/v1/staff/clock-out`, { method: "POST", body: { venue_id: venueId } });
+}
+
+export async function fetchVenueOnShift(venueId: string): Promise<StaffMember[]> {
+  const data = await apiFetch<{ staff: StaffMember[] }>(`/api/v1/restaurant/venues/${venueId}/staff/on-shift`);
+  return data.staff;
+}
+
+export async function fetchStaffClockHistory(
   venueId: string,
   staffId: string,
-  onShift?: boolean,
-): Promise<StaffMember> {
-  const data = await apiFetch<{ staff: StaffMember }>(
-    `/api/v1/restaurant/venues/${venueId}/staff/${staffId}/shift`,
-    { method: "POST", body: { on_shift: onShift } },
+  range?: { from?: string; to?: string },
+): Promise<StaffClockEvent[]> {
+  const data = await apiFetch<{ events: StaffClockEvent[] }>(
+    `/api/v1/restaurant/venues/${venueId}/staff/${staffId}/clock`,
+    { query: range },
   );
-  return data.staff;
+  return data.events;
 }
 
 /** A guest's call from the table (QR session): `reason` is order, bill, question, other or initial. */
@@ -2518,6 +2674,32 @@ export async function submitProfileChangeRequest(
   return data.change_request;
 }
 
+/** Period figures + trends from GET /admin/overview?period= (BACKEND_TASKS №85). */
+export type AdminOverviewTrend = {
+  value: number;
+  previous: number;
+  delta: number;
+  delta_pct: number | null;
+};
+
+export type AdminOverviewFigures = {
+  revenue_paid_mdl: number;
+  orders_paid: number;
+  reservations: number;
+  reservations_cancelled: number;
+  orders: number;
+  applications_submitted: number;
+  venues_published: number;
+  new_users: number;
+};
+
+export type AdminOverviewPeriod = {
+  preset: "7d" | "30d" | "90d" | "custom";
+  from: string;
+  to: string;
+  days: number;
+};
+
 export type AdminOverview = {
   users_total: number;
   guests_total: number;
@@ -2534,7 +2716,31 @@ export type AdminOverview = {
   change_requests_open: number;
   reservations_by_status: Record<string, number>;
   orders_by_status: Record<string, number>;
+  /** Present when the request asked for a period. */
+  period?: AdminOverviewPeriod;
+  previous_period?: { from: string; to: string };
+  figures?: AdminOverviewFigures;
+  previous_figures?: AdminOverviewFigures;
+  trends?: Partial<Record<keyof AdminOverviewFigures, AdminOverviewTrend>>;
 };
+
+/** One row of the platform journal (GET /admin/audit, BACKEND_TASKS №79). */
+export type PlatformAuditEntry = {
+  id: string;
+  actor_user_id: string | null;
+  actor_role: string;
+  actor_name: string;
+  actor_email?: string;
+  action: string;
+  target_type: string;
+  target_id?: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  note?: string;
+  created_at: string;
+};
+
+export type PlatformAuditPage = { audit: PlatformAuditEntry[]; next_cursor?: string | null };
 
 export type AdminPerson = {
   id: string;
@@ -2643,9 +2849,40 @@ export type ProfileChangeRequest = {
   note?: string;
 };
 
-export async function adminOverview(): Promise<AdminOverview> {
-  const data = await apiFetch<{ overview: AdminOverview }>("/api/v1/admin/overview");
+export async function adminOverview(period?: "7d" | "30d" | "90d"): Promise<AdminOverview> {
+  const data = await apiFetch<{ overview: AdminOverview }>("/api/v1/admin/overview", {
+    query: period ? { period } : undefined,
+  });
   return data.overview;
+}
+
+/** Platform audit journal (admin actions, roles/blocks, moderation). */
+export async function adminListAudit(
+  params: {
+    cursor?: string;
+    limit?: number;
+    from?: string;
+    to?: string;
+    actor?: string;
+    action?: string | string[];
+    target_type?: string;
+    target_id?: string;
+  } = {},
+): Promise<PlatformAuditPage> {
+  const action = Array.isArray(params.action) ? params.action.filter(Boolean).join(",") : params.action;
+  const data = await apiFetch<PlatformAuditPage>("/api/v1/admin/audit", {
+    query: {
+      cursor: params.cursor,
+      limit: params.limit,
+      from: params.from,
+      to: params.to,
+      actor: params.actor,
+      action,
+      target_type: params.target_type,
+      target_id: params.target_id,
+    },
+  });
+  return { audit: data.audit ?? [], ...(data.next_cursor ? { next_cursor: data.next_cursor } : {}) };
 }
 
 export async function adminListPeople(): Promise<AdminPerson[]> {
@@ -2657,6 +2894,127 @@ export async function adminListPeople(): Promise<AdminPerson[]> {
 export async function adminUpdatePerson(id: string, patch: { role?: string; blocked?: boolean; note?: string }): Promise<AdminPerson> {
   const data = await apiFetch<{ person: AdminPerson }>(`/api/v1/admin/people/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
   return data.person;
+}
+
+/** Person card: profile, venues as owner/staff, recent bookings and orders (BACKEND_TASKS №80). */
+export type AdminPersonVenue = {
+  application_id?: string;
+  venue_id?: string;
+  name: LocalizedString;
+  relation: "owner" | "staff";
+  role: string;
+  role_title: string;
+  status: string;
+};
+
+export type AdminPersonReservation = {
+  id: string;
+  venue_id: string;
+  venue_name: LocalizedString;
+  table_id: string;
+  table_number: number;
+  guests: number;
+  reserved_for: string;
+  status: string;
+  cancelled_by?: string;
+  created_at: string;
+};
+
+export type AdminPersonOrder = {
+  id: string;
+  venue_id: string;
+  venue_name: LocalizedString;
+  status: string;
+  total: number;
+  paid: boolean;
+  items_count: number;
+  created_at: string;
+};
+
+export type AdminPersonCard = {
+  person: AdminPerson;
+  venues: AdminPersonVenue[];
+  reservations: AdminPersonReservation[];
+  orders: AdminPersonOrder[];
+};
+
+export async function adminGetPerson(id: string): Promise<AdminPersonCard> {
+  return apiFetch<AdminPersonCard>(`/api/v1/admin/people/${encodeURIComponent(id)}`);
+}
+
+/** How guests can pay now (BACKEND_TASKS №6): `venue` only until an online provider is connected. */
+export type PaymentMethods = {
+  provider: string;
+  methods: Array<"venue" | "online">;
+  online_payments: boolean;
+  refunds: boolean;
+  partial_refunds: boolean;
+  deposits: boolean;
+};
+
+/** Payment at the venue only: what the site assumes until the API says otherwise. */
+export const VENUE_ONLY_PAYMENTS: PaymentMethods = {
+  provider: "venue",
+  methods: ["venue"],
+  online_payments: false,
+  refunds: false,
+  partial_refunds: false,
+  deposits: false,
+};
+
+export async function fetchPaymentMethods(): Promise<PaymentMethods> {
+  return apiFetch<PaymentMethods>("/api/v1/payments/methods");
+}
+
+export type PaymentRefund = {
+  id: string;
+  payment_id: string;
+  amount: number;
+  status: "PENDING" | "SUCCEEDED" | "FAILED";
+  reason: string;
+  failure_reason?: string;
+  created_at: string;
+};
+
+/** The order's payment for the admin card (BACKEND_TASKS №81). */
+export type OrderPayment = {
+  id: string | null;
+  status: string;
+  method: string | null;
+  provider: string | null;
+  paid_at: string | null;
+  check_number: string | null;
+  amount: number;
+  currency: string;
+  refunded_amount: number;
+  refundable_amount: number;
+  refundable: boolean;
+  partial_refunds: boolean;
+  /** provider_unavailable: the money was taken at the venue, it cannot be returned online. */
+  refund_unavailable_reason: "provider_unavailable" | "not_refundable" | null;
+  refunds: PaymentRefund[];
+};
+
+export type AdminOrderDetail = Omit<Order, "items"> & {
+  items: Array<OrderItem & { line_total: number }>;
+  items_count: number;
+  guest: { id: string; name: string; email: string; phone?: string } | null;
+  payment: OrderPayment;
+  session: { id: string; status: string; table_id: string; table_number: number; started_at: string; closed_at?: string } | null;
+  reservation: { id: string; status: string; reserved_for: string; guests: number; table_number: number } | null;
+};
+
+export async function adminGetOrder(id: string): Promise<AdminOrderDetail> {
+  const data = await apiFetch<{ order: AdminOrderDetail }>(`/api/v1/admin/orders/${encodeURIComponent(id)}`);
+  return data.order;
+}
+
+/** Full refund without `amount`; the key makes a retry return the same refund. */
+export async function adminRefundOrder(
+  id: string,
+  input: { amount?: number; reason: string; idempotency_key: string },
+): Promise<{ refund: PaymentRefund; payment: OrderPayment }> {
+  return apiFetch(`/api/v1/admin/orders/${encodeURIComponent(id)}/refund`, { method: "POST", body: input });
 }
 
 export async function adminListCompanies(): Promise<AdminCompany[]> {

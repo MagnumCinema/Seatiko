@@ -62,6 +62,26 @@ export const EXPECTED_STATUSES = ['PENDING', 'CONFIRMED', 'CHECKED_IN'];
 /** Does a booking for this many guests wait for the venue to confirm it? */
 export const needsConfirmation = (v: { confirmMinGuests: number | null }, guests: number) => v.confirmMinGuests !== null && guests >= v.confirmMinGuests;
 
+/** Why a PENDING booking waits: large parties and frequent no-shows (BACKEND_TASKS №41). */
+export type PendingReason = 'large_party' | 'frequent_no_shows';
+
+/** Prefer the no-show reason when both apply so the owner sees why the guest needs a check. */
+export function pendingReasonFor(opts: { largeParty: boolean; frequentNoShows: boolean }): PendingReason | '' {
+  if (opts.frequentNoShows) return 'frequent_no_shows';
+  if (opts.largeParty) return 'large_party';
+  return '';
+}
+
+/**
+ * Phone / walk-in bookings taken by venue staff (same gate as off-grid times): the no-show
+ * policy does not run on the staff account that creates them (BACKEND_TASKS №41 review).
+ */
+export function staffTookBooking(source: string | undefined, isStaffActor: boolean): boolean {
+  if (!isStaffActor) return false;
+  const s = bookingSource(source);
+  return s === 'PHONE' || s === 'WALK_IN';
+}
+
 /**
  * The window a booking holds its tables: [reserved_for, max(reserved_for, arrival) + duration + buffer);
  * the venue's turnover buffer keeps the table for clearing after the guests leave (BACKEND_TASKS №40).

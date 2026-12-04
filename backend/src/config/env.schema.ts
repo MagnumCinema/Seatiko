@@ -15,6 +15,11 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().positive().optional(),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
   DATABASE_URL: z.url(),
+  /**
+   * Direct (non-PgBouncer) Postgres URL for session advisory locks during migrate/seed.
+   * On Neon/Vercel, DATABASE_URL is often the pooled endpoint where session locks are unsafe.
+   */
+  DATABASE_URL_UNPOOLED: z.url().optional(),
   UPLOAD_DIR: z.string().default(process.env.VERCEL ? '/tmp/uploads' : './data/uploads'),
   /** HMAC key of table QR codes; the Go API's default keeps printed codes valid. */
   QR_SECRET: z.string().default(DEFAULT_QR_SECRET),
@@ -51,15 +56,30 @@ export const envSchema = z.object({
    */
   SSE_MAX_STREAM_SECONDS: z.coerce.number().int().min(0).default(process.env.VERCEL ? 240 : 0),
 
+  /**
+   * Payment provider adapter (docs/PAYMENTS.md). `venue` (default): guests pay at the venue, nothing is
+   * charged online, refunds and booking deposits are off. A bank adapter adds its own env vars.
+   */
+  PAYMENTS_PROVIDER: z.string().trim().toLowerCase().default('venue'),
+
   /** Apply pending database migrations when the app starts. */
   DB_MIGRATE_ON_START: z.stringbool().default(true),
   /** Seed demo-state.json automatically on startup only when the users table is empty. */
   SEED_DEMO_ON_EMPTY_DB: z.stringbool().default(false),
 
-  /** Import cafes and restaurants from open data (OSM + Overture) at start and on schedule. */
+  /**
+   * Import cafes and restaurants from open data (OSM + Overture) in the background at
+   * start and on the nightly schedule. Off on Vercel (cold starts); prod uses the
+   * GitHub Actions `open-places` workflow instead.
+   */
   OPEN_PLACES_IMPORT: z.stringbool().default(!process.env.VERCEL),
-  /** City slugs to import, comma separated (balti,chisinau). */
-  OPEN_PLACES_CITIES: z.string().default('balti'),
+  /**
+   * City slugs to import, comma separated. Empty / `all` / `*` = every city in the
+   * `cities` table (BACKEND_TASKS №58). Independent of `cities.available`.
+   */
+  OPEN_PLACES_CITIES: z.string().default(''),
+  /** Pause between cities during import so Overpass / Overture stay within fair use. */
+  OPEN_PLACES_CITY_GAP_MS: z.coerce.number().int().min(0).default(5_000),
   /** Re-import when the last successful import is older than this. */
   OPEN_PLACES_REFRESH_DAYS: z.coerce.number().int().min(1).default(7),
   OVERPASS_URLS: z
@@ -94,6 +114,28 @@ export const envSchema = z.object({
         .map((id) => id.trim())
         .filter(Boolean),
     ),
+  /**
+   * Sign in with Apple: the client IDs whose identity tokens the API accepts, comma-separated,
+   * the site's Services ID first (the button uses it), then app bundle IDs. Empty = Apple sign-in is off.
+   */
+  APPLE_CLIENT_IDS: z
+    .string()
+    .default('')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  /**
+   * Telegram Login Widget: the bot's token (from BotFather; checks the widget's signature) and
+   * its username without @ (the widget shows it). Both unset = Telegram sign-in is off.
+   */
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_BOT_USERNAME: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim().replace(/^@/, '')),
   /**
    * Outbound email (integrations/messaging). outbox: nothing is delivered, messages are only
    * stored in outbound_messages and shown to admins at GET /api/v1/admin/outbox (development);
@@ -142,6 +184,8 @@ export const envSchema = z.object({
 
   /** Google's signing keys; only tests change it. */
   GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
+  /** Apple's signing keys; only tests change it. */
+  APPLE_JWKS_URL: z.url().default('https://appleid.apple.com/auth/keys'),
 })
   .superRefine((env, ctx) => {
     if (env.MAIL_TRANSPORT === 'smtp' && !env.SMTP_URL) {
