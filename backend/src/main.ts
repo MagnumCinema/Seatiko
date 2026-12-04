@@ -55,12 +55,10 @@ function getApp(): Promise<NestExpressApplication> {
     const boot = createApp();
     cachedApp = (
       APP_INIT_TIMEOUT_MS > 0
-        ? Promise.race([
-            boot,
-            new Promise<never>((_, reject) => {
-              setTimeout(() => reject(new Error(`app_init_timeout after ${APP_INIT_TIMEOUT_MS}ms`)), APP_INIT_TIMEOUT_MS);
-            }),
-          ])
+        ? new Promise<NestExpressApplication>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`app_init_timeout after ${APP_INIT_TIMEOUT_MS}ms`)), APP_INIT_TIMEOUT_MS);
+            boot.then(resolve, reject).finally(() => clearTimeout(timer));
+          })
         : boot
     ).catch((err) => {
       cachedApp = undefined;

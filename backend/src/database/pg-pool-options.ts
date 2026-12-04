@@ -29,8 +29,9 @@ export function pgPoolOptions(connectionString: string, vercel = Boolean(process
     maxLifetimeSeconds: 60,
     keepAlive: true,
     keepAliveInitialDelayMillis: 10_000,
-    // Stuck queries (dead socket that still looks open) abort instead of hanging to the platform limit.
-    options: '-c statement_timeout=15000',
+    // Stuck queries (dead socket that still looks open) abort client-side; avoid startup `options`
+    // (e.g. statement_timeout) which Neon’s pooled PgBouncer endpoint can reject.
+    query_timeout: 15_000,
   };
 }
 

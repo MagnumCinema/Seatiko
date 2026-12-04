@@ -1,7 +1,7 @@
 import { attachPoolErrorHandler, pgPoolOptions } from './pg-pool-options.js';
 
 describe('pgPoolOptions', () => {
-  it('keeps a larger pool off Vercel without statement_timeout', () => {
+  it('keeps a larger pool off Vercel without query_timeout', () => {
     expect(pgPoolOptions('postgres://u:p@localhost/db', false)).toEqual({
       connectionString: 'postgres://u:p@localhost/db',
       max: 10,
@@ -18,8 +18,9 @@ describe('pgPoolOptions', () => {
       allowExitOnIdle: true,
       maxLifetimeSeconds: 60,
       keepAlive: true,
-      options: '-c statement_timeout=15000',
+      query_timeout: 15_000,
     });
+    expect(opts).not.toHaveProperty('options');
   });
 });
 
