@@ -40,10 +40,11 @@ describe('booking rules', () => {
     expect(validBookingRules({ ...base, minPartySize: 6, maxPartySize: 4 })).toBe(false);
   });
 
-  it('no-show limit: 0 is a real zero; action is off / confirm / block', () => {
-    expect(validBookingRules({ ...base, noShowLimit: 0, noShowLimitAction: 'confirm' })).toBe(true);
+  it('no-show limit is 1–20; action is off / confirm / block (0 rejected — use off)', () => {
+    expect(validBookingRules({ ...base, noShowLimit: 1, noShowLimitAction: 'confirm' })).toBe(true);
     expect(validBookingRules({ ...base, noShowLimit: 3, noShowLimitAction: 'block' })).toBe(true);
     expect(validBookingRules({ ...base, noShowLimit: 3, noShowLimitAction: 'off' })).toBe(true);
+    expect(validBookingRules({ ...base, noShowLimit: 0, noShowLimitAction: 'confirm' })).toBe(false);
     expect(validBookingRules({ ...base, noShowLimit: -1 })).toBe(false);
     expect(validBookingRules({ ...base, noShowLimit: 21 })).toBe(false);
     expect(validBookingRules({ ...base, noShowLimitAction: 'deposit' })).toBe(false);

@@ -95,7 +95,7 @@ export const venues = pgTable(
     freeCancelBeforeMin: integer(),
     /**
      * After this many no-shows in 180 days the venue applies no_show_limit_action (BACKEND_TASKS №41).
-     * null = default 3; 0 is a real zero (restriction from the first booking).
+     * null = default 3; valid stored range 1–20 (use action off to disable).
      */
     noShowLimit: integer(),
     /**

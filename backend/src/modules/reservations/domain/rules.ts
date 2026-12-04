@@ -73,6 +73,16 @@ export function pendingReasonFor(opts: { largeParty: boolean; frequentNoShows: b
 }
 
 /**
+ * Phone / walk-in bookings taken by venue staff (same gate as off-grid times): the no-show
+ * policy does not run on the staff account that creates them (BACKEND_TASKS №41 review).
+ */
+export function staffTookBooking(source: string | undefined, isStaffActor: boolean): boolean {
+  if (!isStaffActor) return false;
+  const s = bookingSource(source);
+  return s === 'PHONE' || s === 'WALK_IN';
+}
+
+/**
  * The window a booking holds its tables: [reserved_for, max(reserved_for, arrival) + duration + buffer);
  * the venue's turnover buffer keeps the table for clearing after the guests leave (BACKEND_TASKS №40).
  */

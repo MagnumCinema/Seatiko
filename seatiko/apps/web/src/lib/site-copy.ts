@@ -1248,8 +1248,7 @@ const copy = {
         },
         noshow: {
           limitLabel: "После скольких неявок",
-          limitHint: "Считаем неявки гостя за 180 дней. 0 — ограничение сразу, даже без неявок.",
-          limitZero: "с первой брони",
+          limitHint: "Считаем неявки гостя за 180 дней. От 1 до 20; чтобы выключить правило, выберите «Без ограничений».",
           actionLabel: "Что делать",
           actionHint: "Выберите: без ограничений, ждать вашего подтверждения или не принимать бронь.",
           actions: {
@@ -4279,8 +4278,7 @@ const copy = {
         },
         noshow: {
           limitLabel: "After how many no-shows",
-          limitHint: "We count the guest's no-shows over 180 days. 0 means the rule applies from the first booking.",
-          limitZero: "from the first booking",
+          limitHint: "We count the guest's no-shows over 180 days. From 1 to 20; choose “No restriction” to turn the rule off.",
           actionLabel: "What to do",
           actionHint: "Choose: no restriction, wait for your confirmation, or refuse the booking.",
           actions: {
@@ -7305,8 +7303,7 @@ const copy = {
         },
         noshow: {
           limitLabel: "După câte neprezentări",
-          limitHint: "Numărăm neprezentările oaspetelui pe 180 de zile. 0 — regula se aplică de la prima rezervare.",
-          limitZero: "de la prima rezervare",
+          limitHint: "Numărăm neprezentările oaspetelui pe 180 de zile. De la 1 la 20; alegeți „Fără restricții” ca să opriți regula.",
           actionLabel: "Ce facem",
           actionHint: "Alegeți: fără restricții, așteptăm confirmarea dvs. sau refuzăm rezervarea.",
           actions: {

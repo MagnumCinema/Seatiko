@@ -71,7 +71,7 @@ export function presentVenue(v: VenueRecord) {
     max_party_size: partyLimits(v).max,
     turnover_buffer_min: turnoverBuffer(v),
     free_cancel_before_min: freeCancelBefore(v),
-    // BACKEND_TASKS №41: values in force (0 for the limit is a real zero; action never omitted).
+    // BACKEND_TASKS №41: values in force (limit 1–20; action never omitted).
     no_show_limit: noShowLimit(v),
     no_show_limit_action: noShowLimitAction(v),
     ...omitEmpty({ hours_text: v.hoursText, features: v.features }),

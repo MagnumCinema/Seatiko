@@ -105,7 +105,7 @@ export type ApplicationBookingRules = Partial<{
   maxPartySize: number | null;
   turnoverBufferMin: number | null;
   freeCancelBeforeMin: number | null;
-  /** null = default 3; 0 is a real zero. */
+  /** null = default 3; 1–20. */
   noShowLimit: number | null;
   /** null = default confirm; off | confirm | block. */
   noShowLimitAction: string | null;

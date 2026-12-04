@@ -75,7 +75,7 @@ export type Venue = {
   max_late_arrival_min?: number;
   allow_preorder?: boolean;
   preorder_lead_min?: number;
-  /** After this many no-shows in 180 days (BACKEND_TASKS №41); 0 is a real zero. */
+  /** After this many no-shows in 180 days (BACKEND_TASKS №41); 1–20. */
   no_show_limit?: number;
   /** off | confirm | block — what happens at the no-show limit. */
   no_show_limit_action?: "off" | "confirm" | "block";

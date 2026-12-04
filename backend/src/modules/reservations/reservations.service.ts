@@ -28,6 +28,7 @@ import {
   needsConfirmation,
   noShowAt,
   pendingReasonFor,
+  staffTookBooking,
   tstzrange,
 } from './domain/rules.js';
 import { PlatformAuditService } from '../platform-audit/platform-audit.js';
@@ -84,11 +85,12 @@ export class ReservationsService {
     if (reason) throw badRequest('invalid_time', { reason });
   }
 
-  /** Phone and walk-in bookings may start off the step, but only when staff of the venue take them. */
-  private async offGridAllowed(userId: string, venueId: string, source?: string): Promise<boolean> {
-    const s = bookingSource(source);
-    if (s !== 'PHONE' && s !== 'WALK_IN') return false;
-    return Boolean(await this.access.staffActor(userId, venueId));
+  /**
+   * Phone and walk-in bookings taken by venue staff: off-grid start times are allowed, and the
+   * no-show policy does not run on the staff account (BACKEND_TASKS №41).
+   */
+  private async staffVenueBooking(userId: string, venueId: string, source?: string): Promise<boolean> {
+    return staffTookBooking(source, Boolean(await this.access.staffActor(userId, venueId)));
   }
 
   private durationOf(r: ReservationRow, venue: VenueRecord | undefined): number {
@@ -134,13 +136,19 @@ export class ReservationsService {
     this.checkParty(venue, input.guests);
     const duration = bookingDuration(venue, input.durationMin);
     if (duration === undefined) throw badRequest('invalid_duration');
-    this.checkTime(venue, input.reservedFor, duration, !(await this.offGridAllowed(userId, venue.id, input.source)));
+    const byStaff = await this.staffVenueBooking(userId, venue.id, input.source);
+    this.checkTime(venue, input.reservedFor, duration, !byStaff);
     const now = this.clock.now();
     const id = randomUUID();
-    const { noShows } = await this.accounts.reliabilityCounts(userId);
-    const noShowEffect = frequentNoShowEffect(venue, noShows);
-    if (noShowEffect === 'block') {
-      throw conflict('frequent_no_shows', { no_shows: noShows, limit: noShowLimit(venue) });
+    // Staff PHONE / WALK_IN bookings skip the guest no-show policy (it would hit the staff account).
+    let noShows = 0;
+    let noShowEffect: 'none' | 'confirm' | 'block' = 'none';
+    if (!byStaff) {
+      noShows = (await this.accounts.reliabilityCounts(userId)).noShows;
+      noShowEffect = frequentNoShowEffect(venue, noShows);
+      if (noShowEffect === 'block') {
+        throw conflict('frequent_no_shows', { no_shows: noShows, limit: noShowLimit(venue) });
+      }
     }
     // Large parties and frequent no-shows (venue settings) wait for the venue to confirm.
     const largeParty = needsConfirmation(venue, input.guests);

@@ -4,10 +4,10 @@ export type NoShowLimitAction = "off" | "confirm" | "block";
 
 export const DEFAULT_NO_SHOW_LIMIT = 3;
 export const DEFAULT_NO_SHOW_LIMIT_ACTION: NoShowLimitAction = "confirm";
-export const NO_SHOW_LIMIT_BOUNDS = { min: 0, max: 20 } as const;
+export const NO_SHOW_LIMIT_BOUNDS = { min: 1, max: 20 } as const;
 
 export function resolveNoShowLimit(value: number | null | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : DEFAULT_NO_SHOW_LIMIT;
+  return typeof value === "number" && Number.isFinite(value) && value >= 1 ? value : DEFAULT_NO_SHOW_LIMIT;
 }
 
 export function resolveNoShowLimitAction(value: string | null | undefined): NoShowLimitAction {

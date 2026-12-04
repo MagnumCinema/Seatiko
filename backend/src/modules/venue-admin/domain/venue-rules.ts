@@ -21,7 +21,7 @@ export type RuleValues = {
   maxPartySize: number | null;
   turnoverBufferMin: number | null;
   freeCancelBeforeMin: number | null;
-  /** null = default 3; 0 is a real zero. */
+  /** null = default 3; 1–20 (off disables the rule). */
   noShowLimit: number | null;
   /** null = default confirm; off | confirm | block. */
   noShowLimitAction: string | null;
@@ -57,7 +57,7 @@ export function validBookingRules(v: RuleValues): boolean {
     [v.freeCancelBeforeMin, 0, 2880],
   ];
   if (optional.some(([value, min, max]) => value !== null && (!Number.isInteger(value) || !within(value, min, max)))) return false;
-  if (v.noShowLimit !== null && (!Number.isInteger(v.noShowLimit) || !within(v.noShowLimit, 0, 20))) return false;
+  if (v.noShowLimit !== null && (!Number.isInteger(v.noShowLimit) || !within(v.noShowLimit, 1, 20))) return false;
   if (v.noShowLimitAction !== null && v.noShowLimitAction !== 'off' && v.noShowLimitAction !== 'confirm' && v.noShowLimitAction !== 'block') {
     return false;
   }

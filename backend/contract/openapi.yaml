@@ -8530,9 +8530,9 @@ components:
         no_show_limit:
           type: integer
           nullable: true
-          minimum: 0
+          minimum: 1
           maximum: 20
-          description: After this many no-shows in 180 days the action applies; null = 3, 0 is a real zero (№41).
+          description: After this many no-shows in 180 days the action applies; null = 3; range 1–20 (use action off to disable) (№41).
         no_show_limit_action:
           type: string
           nullable: true
@@ -9815,7 +9815,7 @@ components:
           description: The value in force. A guest cancelling later than this before the booking cancels late (cancelled_late); null = 120 (№41).
         no_show_limit:
           type: integer
-          description: The value in force. After this many no-shows in 180 days the action applies; 0 is a real zero (№41).
+          description: The value in force. After this many no-shows in 180 days the action applies; range 1–20 (№41).
         no_show_limit_action:
           type: string
           enum: [off, confirm, block]

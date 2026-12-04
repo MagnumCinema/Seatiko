@@ -43,7 +43,7 @@ export type RulesInput = Partial<{
   max_party_size: number | null;
   turnover_buffer_min: number | null;
   free_cancel_before_min: number | null;
-  /** null = default 3; 0 is a real zero. */
+  /** null = default 3; 1–20. */
   no_show_limit: number | null;
   /** null = default confirm. */
   no_show_limit_action: 'off' | 'confirm' | 'block' | null;

@@ -19,9 +19,12 @@ export const turnoverBuffer = (v: { turnoverBufferMin?: number | null }) => v.tu
 /** A guest cancelling later than this many minutes before the booking cancels late (BACKEND_TASKS №41). */
 export const freeCancelBefore = (v: { freeCancelBeforeMin?: number | null }) => v.freeCancelBeforeMin ?? DEFAULT_FREE_CANCEL_BEFORE_MIN;
 
-/** After this many no-shows in 180 days the venue's no-show action applies; null = 3, 0 is a real zero. */
+/** After this many no-shows in 180 days the venue's no-show action applies; null = 3 (valid range 1–20). */
 export const DEFAULT_NO_SHOW_LIMIT = 3;
-export const noShowLimit = (v: { noShowLimit?: number | null }) => v.noShowLimit ?? DEFAULT_NO_SHOW_LIMIT;
+export const noShowLimit = (v: { noShowLimit?: number | null }) => {
+  const n = v.noShowLimit;
+  return n === null || n === undefined || n < 1 ? DEFAULT_NO_SHOW_LIMIT : n;
+};
 
 /** What happens when the guest reaches the no-show limit; null / unknown = confirm. */
 export type NoShowLimitAction = 'off' | 'confirm' | 'block';

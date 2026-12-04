@@ -720,9 +720,7 @@ export function BookingRulesForm({ venueId, published = true, hoursText = "" }: 
                                 <span aria-hidden="true">+</span>
                               </button>
                             </div>
-                            <span className="rt-equiv" aria-hidden={noShowLimit === 0 ? undefined : true}>
-                              {noShowLimit === 0 ? copy.noshow.limitZero : null}
-                            </span>
+                            <span className="rt-equiv" aria-hidden="true" />
                           </div>
                         </div>
                       </div>
