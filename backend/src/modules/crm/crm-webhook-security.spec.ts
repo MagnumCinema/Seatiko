@@ -130,7 +130,7 @@ describe('CRM webhook: login email and rejected edits', () => {
   });
 
   it('sends the Seatiko email back to the CRM on the next sync', async () => {
-    const links = new Map([['u1', { twentyId: 'twenty-u1', hash: 'sent-before' }]]);
+    const links = new Map([['u1', { twentyId: 'twenty-u1', hash: '' }]]);
     const empty = async () => [];
     const repo = {
       updateUserFromCrm: async () => 'ok' as const,
@@ -139,7 +139,9 @@ describe('CRM webhook: login email and rejected edits', () => {
       },
       users: async () => [{ id: 'u1', email: 'real@example.md', firstName: 'Ada', lastName: 'L', phone: '', role: 'guest', locale: 'ro', createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(), deletedAt: null }],
       links: async (kind: string) => new Map(kind === 'person' ? links : []),
-      saveLinks: async () => {},
+      saveLinks: async (kind: string, rows: Array<{ seatikoId: string; twentyId: string; hash: string }>) => {
+        if (kind === 'person') for (const r of rows) links.set(r.seatikoId, { twentyId: r.twentyId, hash: r.hash });
+      },
       dropLinks: async () => {},
       applications: empty, activities: empty, cities: empty, reservations: empty, staff: empty, shifts: empty,
       eventInquiries: empty, changeRequests: empty, supportRequests: empty, openPlaces: empty,
@@ -156,6 +158,12 @@ describe('CRM webhook: login email and rejected edits', () => {
     const service = new CrmService(repo as unknown as CrmRepository, { now: () => NOW } as Clock, {} as never, {} as never, config as never);
     Object.assign(service, { client });
     vi.spyOn(service, 'trigger').mockImplementation(() => undefined);
+
+    // The first sync stores the real hash, so an unchanged person is not sent again.
+    await service.reconcile();
+    delete sent.people;
+    await service.reconcile();
+    expect(sent.people).toBeUndefined();
 
     const raw = Buffer.from(JSON.stringify({ eventName: 'person.updated', data: { id: 'twenty-u1', seatikoUserId: 'u1', emails: { primaryEmail: 'attacker@evil.example' } } }));
     const ts = String(NOW.getTime());
