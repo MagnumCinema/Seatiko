@@ -16,6 +16,7 @@ import type { ActivityChange } from '../../database/schema/index.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { presentOrder } from '../orders/order.presenter.js';
 import { OrdersRepository } from '../orders/orders.repository.js';
+import { ReviewsService } from '../reviews/reviews.service.js';
 import {
   ACTIVE_BOOKING_LOOKBACK_MS,
   bookingDuration,
@@ -57,6 +58,7 @@ export class ReservationsService {
     private readonly journal: VenueActivityService,
     private readonly clock: Clock,
     private readonly audit: PlatformAuditService,
+    private readonly reviews: ReviewsService,
   ) {}
 
   /** A journal entry about a booking (BACKEND_TASKS №33), in the caller's transaction. */
@@ -540,15 +542,23 @@ export class ReservationsService {
     return marked;
   }
 
-  /** The guest's bookings, newest first, with venue names, table numbers and preorders. */
+  /** The guest's bookings, newest first, with venue names, table numbers, preorders and own reviews. */
   async list(userId: string) {
     const rows = await this.repo.byUser(userId);
     const ids = rows.map((r) => r.id);
-    const [held, preorders] = await Promise.all([this.repo.heldTables(ids), this.orders.activePreorders(ids)]);
+    const [held, preorders, reviews] = await Promise.all([
+      this.repo.heldTables(ids),
+      this.orders.activePreorders(ids),
+      this.reviews.forReservations(ids),
+    ]);
     const now = this.clock.now();
     return rows.map((r) => {
       const po = preorders.find((o) => o.reservationId === r.id);
-      return presentReservation(r, held, { venueName: r.venueName, preorder: po ? presentOrder(po, now) : undefined });
+      return presentReservation(r, held, {
+        venueName: r.venueName,
+        preorder: po ? presentOrder(po, now) : undefined,
+        review: reviews.get(r.id),
+      });
     });
   }
 

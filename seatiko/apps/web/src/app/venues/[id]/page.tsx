@@ -896,14 +896,15 @@ export default function VenuePage() {
             <div className="venue-reviews">
               {visibleReviews.map((review, index) => {
                 const when = reviewTimeLabel(review, locale);
+                const author = review.author?.trim() || "·";
                 return (
-                  <article key={`${review.author}-${index}`}>
+                  <article key={`${review.id ?? author}-${index}`}>
                     <header>
                       <span className="venue-review-avatar" aria-hidden>
-                        {review.author.trim().charAt(0).toUpperCase() || "·"}
+                        {author.charAt(0).toUpperCase()}
                       </span>
                       <div>
-                        <strong>{review.author}</strong>
+                        <strong>{author}</strong>
                         {when ? <small>{when}</small> : null}
                       </div>
                       <Stars value={review.rating} />

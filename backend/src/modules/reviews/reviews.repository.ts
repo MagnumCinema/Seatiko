@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import type { Database } from '../../database/database.module.js';
 import { reservations, users, venueReviews, venues } from '../../database/schema/index.js';
 
@@ -31,6 +31,12 @@ export class ReviewsRepository {
   async byReservation(reservationId: string): Promise<ReviewRow | undefined> {
     const [row] = await this.db.select().from(venueReviews).where(eq(venueReviews.reservationId, reservationId));
     return row;
+  }
+
+  /** Guest booking list: the review of each reservation, if any (one row per booking). */
+  async byReservationIds(ids: string[]): Promise<ReviewRow[]> {
+    if (!ids.length) return [];
+    return this.db.select().from(venueReviews).where(inArray(venueReviews.reservationId, ids));
   }
 
   async insert(row: typeof venueReviews.$inferInsert): Promise<ReviewRow> {

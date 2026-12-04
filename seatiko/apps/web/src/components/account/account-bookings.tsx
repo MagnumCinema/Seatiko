@@ -23,6 +23,7 @@ import {
   canCancel,
   canConfirmArrival,
   canEdit,
+  canLeaveReview,
   splitBookings,
   tableNumbers,
   type BookingTone,
@@ -30,6 +31,7 @@ import {
 } from "@/lib/account-bookings";
 import { venueBookingHref } from "@/lib/booking-link";
 import { EditBookingDialog, TicketDialog } from "@/components/account/account-booking-dialogs";
+import { BookingReviewCard, ReviewDialog } from "@/components/account/account-review-dialog";
 import {
   CalendarIcon,
   CheckIcon,
@@ -38,6 +40,7 @@ import {
   MessageIcon,
   PencilIcon,
   PhoneIcon,
+  StarIcon,
   TicketIcon,
   TrashIcon,
   UserIcon,
@@ -65,6 +68,7 @@ export function AccountBookings({ reservations, setReservations, inquiries, venu
   );
   const [ticket, setTicket] = useState<GuestReservation | null>(null);
   const [editing, setEditing] = useState<GuestReservation | null>(null);
+  const [reviewing, setReviewing] = useState<GuestReservation | null>(null);
   const [cancelling, setCancelling] = useState<GuestReservation | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -367,8 +371,14 @@ export function AccountBookings({ reservations, setReservations, inquiries, venu
                   ) : null}
                 </ul>
                 {res.cancel_reason ? <p className="acc-note">{res.cancel_reason}</p> : null}
+                {res.review ? <BookingReviewCard review={res.review} /> : null}
                 <div className="acc-actions">
-                  <ButtonLink href={venueBookingHref(res.venue_id)} variant="primary" size="md">
+                  {canLeaveReview(res) ? (
+                    <Button variant="primary" size="md" leftIcon={<StarIcon />} onClick={() => setReviewing(res)}>
+                      {copy.leaveReview}
+                    </Button>
+                  ) : null}
+                  <ButtonLink href={venueBookingHref(res.venue_id)} variant={canLeaveReview(res) ? "secondary" : "primary"} size="md">
                     {copy.rebook}
                   </ButtonLink>
                   <Button
@@ -398,6 +408,18 @@ export function AccountBookings({ reservations, setReservations, inquiries, venu
           setReservations((prev) => prev.map((r) => (r.id === updated.id ? { ...r, ...updated } : r)));
           setEditing(null);
           toast.show({ message: copy.editSaved, tone: "success" });
+        }}
+      />
+      <ReviewDialog
+        res={reviewing}
+        venueName={reviewing ? venueName(reviewing) : ""}
+        onClose={() => setReviewing(null)}
+        onSaved={(review) => {
+          if (!reviewing) return;
+          const id = reviewing.id;
+          setReservations((prev) => prev.map((r) => (r.id === id ? { ...r, review } : r)));
+          setReviewing(null);
+          toast.show({ message: copy.reviewSent, tone: "success" });
         }}
       />
       <ConfirmDialog

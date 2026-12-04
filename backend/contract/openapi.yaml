@@ -477,6 +477,99 @@ paths:
                     type: boolean
         default:
           $ref: '#/components/responses/APIError'
+  /api/v1/venues/{id}/reviews:
+    get:
+      operationId: ListVenueReviews
+      summary: List Venue Reviews
+      description: Published Seatiko reviews of the venue, newest first (BACKEND_TASKS №61).
+      tags:
+        - Map and venues
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: lang
+          in: query
+          schema:
+            type: string
+            enum: [ru, en, ro]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            description: published_at of the last item from the previous page.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reviews:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VenueReview'
+                  next_cursor:
+                    type: string
+        default:
+          $ref: '#/components/responses/APIError'
+    post:
+      operationId: CreateVenueReview
+      summary: Create Venue Review
+      description: >-
+        One review per completed visit (reservation CHECKED_IN or COMPLETED). Guest auth required
+        (BACKEND_TASKS №61).
+      tags:
+        - Map and venues
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reservation_id, rating, lang]
+              properties:
+                reservation_id:
+                  type: string
+                rating:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                text:
+                  type: string
+                  maxLength: 2000
+                lang:
+                  type: string
+                  enum: [ru, en, ro]
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  review:
+                    $ref: '#/components/schemas/VenueReview'
+        default:
+          $ref: '#/components/responses/APIError'
   /api/v1/venues/{id}/tables:
     get:
       operationId: ListTables
@@ -9138,6 +9231,9 @@ components:
             type: integer
         preorder:
           $ref: '#/components/schemas/Order'
+        review:
+          $ref: '#/components/schemas/VenueReview'
+          description: The guest's own review of this visit, when one exists (account history).
     RestaurantReservation:
       type: object
       properties:
@@ -9798,16 +9894,30 @@ components:
     VenueReview:
       type: object
       properties:
+        id:
+          type: string
+        venue_id:
+          type: string
         author:
           type: string
         rating:
           type: number
         text:
           type: string
+        lang:
+          type: string
+          enum: [ru, en, ro]
         relative_time:
           type: string
+          description: Legacy Google relative string; prefer published_at.
+        published_at:
+          type: string
+          format: date-time
+        verified_visit:
+          type: boolean
         source:
           type: string
+          description: seatiko | google
         profile_url:
           type: string
     AdultVerification:

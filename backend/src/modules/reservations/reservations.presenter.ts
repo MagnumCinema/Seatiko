@@ -8,10 +8,26 @@ const EMPTY = { ru: '', en: '', ro: '' };
  * The Reservation JSON of the Go API: held tables (`table_ids`, `table_number`,
  * `table_numbers`), the venue name and the active preorder when known.
  */
+export type GuestReviewJson = {
+  id: string;
+  venue_id: string;
+  rating: number;
+  text: string;
+  lang: string;
+  published_at: string;
+  verified_visit: true;
+  source: 'seatiko';
+};
+
 export function presentReservation(
   r: ReservationRow,
   held: HeldTable[],
-  extra: { venueName?: { ru: string; en: string; ro: string } | null; preorder?: OrderJson } = {},
+  extra: {
+    venueName?: { ru: string; en: string; ro: string } | null;
+    preorder?: OrderJson;
+    /** The guest's review of this visit, when one exists (account history). */
+    review?: GuestReviewJson;
+  } = {},
 ) {
   const mine = held.filter((h) => h.reservationId === r.id);
   const primary = mine.find((h) => h.tableId === r.tableId);
@@ -36,6 +52,7 @@ export function presentReservation(
     created_at: formatDbTime(r.createdAt),
     updated_at: formatDbTime(r.updatedAt),
     ...(extra.preorder ? { preorder: extra.preorder } : {}),
+    ...(extra.review ? { review: extra.review } : {}),
     // Go's omitempty keeps an empty struct.
     venue_name: extra.venueName ?? EMPTY,
     ...(primary?.number ? { table_number: primary.number } : {}),
