@@ -11,6 +11,12 @@ describe('health and docs', () => {
     expect(res.body).toEqual({ service: 'seatiko-api', status: 'ok' });
   });
 
+  it('GET /healthz?detail=1 says whether uploaded images can be processed here', async () => {
+    const res = await api('GET', '/healthz?detail=1');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ service: 'seatiko-api', status: 'ok', images: 'ok' });
+  });
+
   it('serves the OpenAPI contract and Swagger UI', async () => {
     const yaml = await api('GET', '/api/openapi.yaml');
     expect(yaml.status).toBe(200);
