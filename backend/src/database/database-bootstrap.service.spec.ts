@@ -11,7 +11,7 @@ import {
 } from './database-bootstrap.service.js';
 import type { Database } from './database.module.js';
 
-type QueryHandler = (q: string, params: unknown[]) => Promise<unknown> | unknown;
+type QueryHandler = (q: string, params: unknown[]) => Promise<{ rows: unknown[] } | void> | { rows: unknown[] } | void;
 
 function fakeDb(handle?: QueryHandler) {
   const steps: string[] = [];
