@@ -756,16 +756,18 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     } catch {
       return { ok: false, reason: 'decode Twenty webhook' };
     }
-    const applied = await this.applyEvent(event);
-    this.state.last_webhook_at = iso(this.clock.now());
-    // A person edited the record in the CRM: the next sync sends Seatiko's values again — protected fields
-    // come back, allowed edits arrive normalised. Our own writes echo back and are left alone.
+    // A person edited the record in the CRM: the next sync sends Seatiko's values again — protected and
+    // rejected fields come back, allowed edits arrive normalised. Our own writes echo back and are left alone.
     const data = event.data && Object.keys(event.data).length ? event.data : event.record;
-    if (!isEcho(data) && typeof data?.id === 'string') {
-      await this.repo.invalidateLink(data.id);
-      this.trigger();
+    try {
+      return { ok: true, applied: await this.applyEvent(event) };
+    } finally {
+      this.state.last_webhook_at = iso(this.clock.now());
+      if (!isEcho(data) && typeof data?.id === 'string') {
+        await this.repo.invalidateLink(data.id);
+        this.trigger();
+      }
     }
-    return { ok: true, applied };
   }
 
   private async applyEvent(event: { event?: string; eventName?: string; data?: TwentyRecord; record?: TwentyRecord; updatedFields?: string[] }): Promise<boolean> {
@@ -782,10 +784,9 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
       const nm = data.name as TwentyRecord | undefined;
       const result = await this.repo.updateUserFromCrm(
         userId,
-        { firstName: text(nm, 'firstName'), lastName: text(nm, 'lastName'), email: text(data.emails as TwentyRecord, 'primaryEmail'), phone: phoneFromTwenty(data.phones as TwentyRecord), locale: text(data, 'seatikoLocale') },
+        { firstName: text(nm, 'firstName'), lastName: text(nm, 'lastName'), phone: phoneFromTwenty(data.phones as TwentyRecord), locale: text(data, 'seatikoLocale') },
         now,
       );
-      if (result === 'email_taken') throw new Error('email_taken');
       return result === 'ok';
     }
 

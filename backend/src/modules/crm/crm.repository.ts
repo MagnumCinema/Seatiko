@@ -210,20 +210,18 @@ export class CrmRepository {
       .orderBy(asc(reservations.createdAt));
   }
 
-  /** Contact fields from the CRM; a deleted account never gets its data back. */
-  async updateUserFromCrm(id: string, p: { firstName: string; lastName: string; email: string; phone: string; locale: string }, at: string): Promise<'ok' | 'missing' | 'email_taken'> {
+  /**
+   * Contact fields from the CRM; a deleted account never gets its data back. Never the email: it is
+   * the sign-in address, and whoever reads it can reset the password.
+   */
+  async updateUserFromCrm(id: string, p: { firstName: string; lastName: string; phone: string; locale: string }, at: string): Promise<'ok' | 'missing'> {
     const [u] = await this.db.select().from(users).where(eq(users.id, id));
     if (!u || u.deletedAt) return 'missing';
-    if (p.email) {
-      const [taken] = await this.db.select({ id: users.id }).from(users).where(and(sql`lower(${users.email}) = lower(${p.email})`, ne(users.id, id)));
-      if (taken) return 'email_taken';
-    }
     const firstName = p.firstName || u.firstName;
     const lastName = p.lastName || u.lastName;
     await this.db
       .update(users)
       .set({
-        ...(p.email ? { email: p.email } : {}),
         firstName,
         lastName,
         ...(p.phone ? { phone: p.phone } : {}),
