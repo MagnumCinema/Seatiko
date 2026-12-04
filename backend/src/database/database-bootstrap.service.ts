@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { Env } from '../config/env.schema.js';
-import type { PoolClient } from 'pg';
+import type { PoolClient, QueryResult } from 'pg';
 import type { Database } from './database.module.js';
 import migrationsSnapshot from './migrations-snapshot.json';
 import { CITIES } from './reference/cities.js';
@@ -29,6 +29,10 @@ function materializeBundledMigrations(files: Record<string, string>): string {
   return dir;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
  * Session advisory lock held while migrating. Serverless cold starts (several instances
  * booting at once) would otherwise run the same migration concurrently and fail on
@@ -39,16 +43,93 @@ export const MIGRATION_LOCK_KEY = 7_311_942_051;
 /** Held while the demo data is seeded, so two cold starts on an empty database cannot both seed. */
 export const SEED_LOCK_KEY = 7_311_942_052;
 
-/** Runs `fn` while one pooled connection holds the session advisory lock `key`; other instances wait. */
-export async function withAdvisoryLock<T>(db: Database, key: number, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+/** Thrown when try-lock polling exhausts without acquiring the advisory lock. */
+export const MIGRATION_LOCK_BUSY = 'migration_lock_busy';
+
+/** Poll interval while waiting for pg_try_advisory_lock (kept under the Vercel 25s init cap). */
+export const LOCK_POLL_INTERVAL_MS = 250;
+
+/** Max time to poll for an advisory lock before failing with MIGRATION_LOCK_BUSY. */
+export const LOCK_WAIT_MS = 15_000;
+
+export type AdvisoryLockOptions = {
+  waitMs?: number;
+  pollMs?: number;
+  busyMessage?: string;
+};
+
+type JournalFile = { entries: Array<{ when: number }> };
+
+/** Newest `when` in the migrations journal (drizzle's folderMillis high-water mark). */
+export function newestJournalMillis(migrationsFolder: string): number | undefined {
+  const journalPath = join(migrationsFolder, 'meta', '_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as JournalFile;
+  if (!journal.entries?.length) return undefined;
+  return Math.max(...journal.entries.map((entry) => entry.when));
+}
+
+function isUndefinedRelation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code: string }).code === '42P01';
+}
+
+/**
+ * Same pending rule as drizzle's migrator: a journal entry applies when there is no
+ * last row, or its folderMillis (`when`) is greater than the newest applied `created_at`.
+ * Missing migrations table/schema ⇒ treat as pending (empty DB).
+ */
+export async function hasPendingMigrations(client: PoolClient, migrationsFolder: string): Promise<boolean> {
+  const newest = newestJournalMillis(migrationsFolder);
+  if (newest === undefined) return false;
+  let result: QueryResult<{ created_at: string }>;
+  try {
+    result = await client.query<{ created_at: string }>(
+      'select created_at from drizzle.__drizzle_migrations order by created_at desc limit 1',
+    );
+  } catch (error) {
+    if (isUndefinedRelation(error)) return true;
+    throw error;
+  }
+  const last = result.rows[0];
+  if (!last) return true;
+  return Number(last.created_at) < newest;
+}
+
+/**
+ * Runs `fn` while one pooled connection holds the session advisory lock `key`.
+ * Uses pg_try_advisory_lock with a short poll so a held lock cannot sit under
+ * query_timeout / the Vercel init cap the way blocking pg_advisory_lock does.
+ */
+export async function withAdvisoryLock<T>(
+  db: Database,
+  key: number,
+  fn: (client: PoolClient) => Promise<T>,
+  options: AdvisoryLockOptions = {},
+): Promise<T> {
+  const waitMs = options.waitMs ?? LOCK_WAIT_MS;
+  const pollMs = options.pollMs ?? LOCK_POLL_INTERVAL_MS;
+  const busyMessage = options.busyMessage ?? MIGRATION_LOCK_BUSY;
   const client = await db.$client.connect();
   let failure: Error | undefined;
+  let acquired = false;
   try {
-    await client.query('select pg_advisory_lock($1)', [key]);
+    const deadline = Date.now() + waitMs;
+    for (;;) {
+      const result = await client.query<{ locked: boolean }>('select pg_try_advisory_lock($1) as locked', [key]);
+      if (result.rows[0]?.locked) {
+        acquired = true;
+        break;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(busyMessage);
+      }
+      await sleep(pollMs);
+    }
     try {
       return await fn(client);
     } finally {
-      await client.query('select pg_advisory_unlock($1)', [key]);
+      if (acquired) {
+        await client.query('select pg_advisory_unlock($1)', [key]);
+      }
     }
   } catch (error) {
     failure = error instanceof Error ? error : new Error(String(error));
@@ -59,9 +140,36 @@ export async function withAdvisoryLock<T>(db: Database, key: number, fn: (client
   }
 }
 
-/** Runs the migrations on one pooled connection that holds MIGRATION_LOCK_KEY meanwhile. */
-export async function migrateWithLock(db: Database, migrationsFolder: string, run: typeof migrate = migrate): Promise<void> {
-  await withAdvisoryLock(db, MIGRATION_LOCK_KEY, (client) => run(drizzle({ client, casing: 'snake_case' }), { migrationsFolder }));
+/**
+ * Runs migrations only when the journal is ahead of the DB. Up-to-date cold starts
+ * skip the lock entirely; when pending, try-lock (with re-check) then migrate.
+ */
+export async function migrateWithLock(
+  db: Database,
+  migrationsFolder: string,
+  run: typeof migrate = migrate,
+  options: AdvisoryLockOptions = {},
+): Promise<void> {
+  const probe = await db.$client.connect();
+  let probeFailure: Error | undefined;
+  try {
+    if (!(await hasPendingMigrations(probe, migrationsFolder))) return;
+  } catch (error) {
+    probeFailure = error instanceof Error ? error : new Error(String(error));
+    throw error;
+  } finally {
+    probe.release(probeFailure);
+  }
+
+  await withAdvisoryLock(
+    db,
+    MIGRATION_LOCK_KEY,
+    async (client) => {
+      if (!(await hasPendingMigrations(client, migrationsFolder))) return;
+      await run(drizzle({ client, casing: 'snake_case' }), { migrationsFolder });
+    },
+    options,
+  );
 }
 
 /**
