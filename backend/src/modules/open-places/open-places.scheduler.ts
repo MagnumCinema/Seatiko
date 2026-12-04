@@ -1,15 +1,16 @@
-import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import type { Env } from '../../config/env.schema.js';
 import { OpenPlacesService } from './open-places.service.js';
 
 /**
- * Imports at start when the data is missing or old, then checks every night.
- * Runs in the background: the API serves requests while it works.
+ * Nightly refresh of open-data places. Never runs a heavy import at boot
+ * (Vercel cold starts must stay light); use `npm run places:import` or wait
+ * for the cron when data is missing.
  */
 @Injectable()
-export class OpenPlacesScheduler implements OnApplicationBootstrap {
+export class OpenPlacesScheduler {
   private readonly logger = new Logger(OpenPlacesScheduler.name);
   private running = false;
 
@@ -17,10 +18,6 @@ export class OpenPlacesScheduler implements OnApplicationBootstrap {
     private readonly places: OpenPlacesService,
     private readonly config: ConfigService<Env, true>,
   ) {}
-
-  onApplicationBootstrap(): void {
-    void this.refreshIfStale('start');
-  }
 
   @Cron('0 30 4 * * *', { name: 'open-places-refresh', timeZone: 'Europe/Chisinau' })
   nightly(): Promise<void> {
@@ -32,7 +29,8 @@ export class OpenPlacesScheduler implements OnApplicationBootstrap {
     this.running = true;
     try {
       if (!(await this.places.isStale())) return;
-      this.logger.log(`importing open places (${trigger}): ${this.places.cities().join(', ')}`);
+      const slugs = await this.places.cities();
+      this.logger.log(`importing open places (${trigger}): ${slugs.join(', ')}`);
       const result = await this.places.runImport();
       this.logger.log(`open places import ${result.status}: ${result.places} places`);
     } catch (error) {
