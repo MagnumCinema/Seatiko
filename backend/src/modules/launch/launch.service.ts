@@ -118,17 +118,21 @@ export class LaunchService {
       const locale = (sub.userId && locales.get(sub.userId)) || 'ru';
       const unsubUrl = this.unsubUrl(sub.unsubToken);
       const mail = cityLaunchMail({ locale, name: city.name, siteUrl: this.siteUrl, unsubUrl });
+      let ok = false;
       try {
-        await this.mailer.send({
+        const receipt = await this.mailer.send({
           to: sub.email,
           kind: 'city_launch',
           subject: mail.subject,
           text: mail.text,
           ...(sub.userId ? { userId: sub.userId } : {}),
         });
+        ok = receipt.status !== 'FAILED';
+        if (!ok) this.logger.warn(`city_launch mail to ${sub.email} returned FAILED`);
       } catch (error) {
         this.logger.warn(`city_launch mail to ${sub.email} failed: ${String(error)}`);
       }
+      if (!ok) continue;
       await this.repo.markNotified(sub.id, at);
       sent += 1;
     }

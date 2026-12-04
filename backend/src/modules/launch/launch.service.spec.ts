@@ -112,4 +112,20 @@ describe('LaunchService.setAvailable', () => {
     const t = setup();
     await expect(t.service.setAvailable('nope', true)).rejects.toMatchObject({ code: 'city_not_found' } satisfies Partial<DomainError>);
   });
+
+  it('leaves subscribers pending when Mailer returns FAILED so a later PATCH can retry', async () => {
+    const t = setup();
+    t.pending.push(sub(), sub({ id: 'sub-2', email: 'bob@example.md', unsubToken: 'tok-bob-unsub-token-yy' }));
+    t.send
+      .mockResolvedValueOnce({ id: 'm-fail', status: 'FAILED', transport: 'smtp' })
+      .mockResolvedValueOnce({ id: 'm-ok', status: 'SENT', transport: 'smtp' });
+
+    const out = await t.service.setAvailable('city-chisinau', true);
+
+    expect(out).toMatchObject({ flipped: true, notified: 1 });
+    expect(t.repo.markNotified).toHaveBeenCalledTimes(1);
+    expect(t.repo.markNotified).toHaveBeenCalledWith('sub-2', '2026-12-04T12:00:00.000Z');
+    expect(t.pending.find((s) => s.id === 'sub-1')?.notifiedAt).toBeNull();
+    expect(t.pending.find((s) => s.id === 'sub-2')?.notifiedAt).toBe('2026-12-04T12:00:00.000Z');
+  });
 });
