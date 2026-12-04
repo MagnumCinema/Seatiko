@@ -46,7 +46,7 @@ import {
 } from "@/lib/api";
 import { pluralize } from "@/lib/cabinet-helpers";
 import { googleMapCoordinates, googleMapSearch } from "@/lib/google-map";
-import { describeHours, hoursLabelsFor, parseHoursText } from "@/lib/venue-hours";
+import { describeHours, hoursLabelsFor, parseHoursText, weekToOpeningHours } from "@/lib/venue-hours";
 import { getSiteCopy } from "@/lib/site-copy";
 import {
   applyPatch,
@@ -60,6 +60,7 @@ import {
   formatMoldovaPhone,
   NAME_MAX,
   normalizeMoldovaPhone,
+  normalizeTelegram,
   normalizeWebsite,
   parseDecimal,
   patchBetween,
@@ -91,10 +92,12 @@ const FIELD_ELEMENT: Record<FieldKey, string> = {
   phone: "venue-phone",
   email: "venue-email",
   website: "venue-website",
+  event_phone: "venue-event-phone",
+  event_telegram: "venue-event-telegram",
   average_check: "venue-check",
   photos: "venue-photos",
 };
-const FIELD_ORDER: FieldKey[] = ["name", "description", "cuisine", "hours", "address", "point", "phone", "email", "website", "average_check", "photos"];
+const FIELD_ORDER: FieldKey[] = ["name", "description", "cuisine", "hours", "address", "point", "phone", "email", "website", "event_phone", "event_telegram", "average_check", "photos"];
 
 /** Wall-clock time for "saved at" (only read in event handlers). */
 const timestamp = () => Date.now();
@@ -142,6 +145,8 @@ function useValueText(copy: SiteCopy, cities: City[], locale: LocaleCode) {
           return values.price_level ? priceLabel(copy, values.price_level) : t.notSet;
         case "average_check":
           return values.average_check ? `${values.average_check} MDL` : t.notSet;
+        case "event_telegram":
+          return values.event_telegram ? `@${values.event_telegram}` : t.notSet;
         default:
           return or(values[change.field]);
       }
@@ -364,6 +369,10 @@ export function CabinetProfilePanel({
         return problem === "invalid" ? t.emailInvalid : t.required;
       case "website":
         return t.websiteInvalid;
+      case "event_phone":
+        return t.eventPhoneInvalid;
+      case "event_telegram":
+        return t.eventTelegramInvalid;
       case "average_check":
         return t.averageInvalid;
       case "photos":
@@ -727,7 +736,9 @@ export function CabinetProfilePanel({
   ].filter(Boolean);
   const previewWeek = parseHoursText(draftValues.hours_text);
   const previewHours = previewWeek ? describeHours(previewWeek, hoursLabelsFor(textLocale)) : draftValues.hours_text;
-  const cover = application.photo_urls?.[0];
+  const cover =
+    (application.cover_url && application.photo_urls?.includes(application.cover_url) && application.cover_url) ||
+    application.photo_urls?.[0];
 
   const preview = (
     <section className="vp-preview" aria-label={t.previewTitle}>
@@ -918,7 +929,16 @@ export function CabinetProfilePanel({
               <HoursEditor
                 key={formKey}
                 value={draft.hours_text}
-                onChange={(hours_text) => update({ hours_text }, ["hours"])}
+                onChange={(hours_text) => {
+                  const week = parseHoursText(hours_text);
+                  update(
+                    {
+                      hours_text,
+                      opening_hours: week ? weekToOpeningHours(week, draft.opening_hours?.exceptions ?? []) : null,
+                    },
+                    ["hours"],
+                  );
+                }}
                 readOnly={readOnly}
                 error={errorText("hours")}
                 t={t}
@@ -1123,6 +1143,56 @@ export function CabinetProfilePanel({
                 />
               )}
               {errors.website ? <FieldError id="venue-website-error">{errorText("website")}</FieldError> : !readOnly && hint("venue-website-hint", t.websiteHint)}
+            </div>
+            <div className="field">
+              <label htmlFor="venue-event-phone">
+                {t.eventPhoneLabel} {!readOnly && <span className="field-optional">{cabinet.optional}</span>}
+              </label>
+              <input
+                id="venue-event-phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                readOnly={readOnly}
+                placeholder={readOnly ? t.notSet : "+373 69 123 456"}
+                value={draft.event_phone}
+                onChange={(event) => update({ event_phone: event.target.value }, ["event_phone"])}
+                onBlur={() => !readOnly && checkOnBlur("event_phone")}
+                aria-invalid={errors.event_phone ? true : undefined}
+                aria-describedby={readOnly ? undefined : errors.event_phone ? "venue-event-phone-error" : "venue-event-phone-hint"}
+              />
+              {errors.event_phone ? (
+                <FieldError id="venue-event-phone-error">{errorText("event_phone")}</FieldError>
+              ) : (
+                !readOnly && hint("venue-event-phone-hint", t.eventPhoneHint)
+              )}
+            </div>
+            <div className="field">
+              <label htmlFor="venue-event-telegram">
+                {t.eventTelegramLabel} {!readOnly && <span className="field-optional">{cabinet.optional}</span>}
+              </label>
+              <input
+                id="venue-event-telegram"
+                inputMode="text"
+                autoComplete="username"
+                readOnly={readOnly}
+                placeholder={readOnly ? t.notSet : "@seatiko_events"}
+                value={draft.event_telegram}
+                onChange={(event) => update({ event_telegram: event.target.value }, ["event_telegram"])}
+                onBlur={() => {
+                  if (readOnly) return;
+                  const login = normalizeTelegram(draft.event_telegram);
+                  if (login !== draft.event_telegram) update({ event_telegram: login });
+                  checkOnBlur("event_telegram");
+                }}
+                aria-invalid={errors.event_telegram ? true : undefined}
+                aria-describedby={readOnly ? undefined : errors.event_telegram ? "venue-event-telegram-error" : "venue-event-telegram-hint"}
+              />
+              {errors.event_telegram ? (
+                <FieldError id="venue-event-telegram-error">{errorText("event_telegram")}</FieldError>
+              ) : (
+                !readOnly && hint("venue-event-telegram-hint", t.eventTelegramHint)
+              )}
             </div>
             <div className="field">
               <label htmlFor="venue-price">{t.priceLabel}</label>

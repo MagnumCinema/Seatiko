@@ -1,4 +1,5 @@
-import type { ApplicationUpdate, LocaleCode, LocalizedString, VenueApplication } from "@/lib/api";
+import type { ApplicationUpdate, LocaleCode, LocalizedString, OpeningHoursSpec, VenueApplication } from "@/lib/api";
+import { formatHoursText, weekFromApplication, weekToOpeningHours } from "@/lib/venue-hours";
 
 /**
  * Venue profile of the owner cabinet ("Профиль заведения"): the editable values,
@@ -29,6 +30,10 @@ export type ProfileValues = {
   email: string;
   website: string;
   hours_text: string;
+  /** Structured hours when the editor has a week; null = free-text only / not set. */
+  opening_hours: OpeningHoursSpec | null;
+  event_phone: string;
+  event_telegram: string;
   lat: number;
   lng: number;
   price_level: number;
@@ -43,7 +48,7 @@ export type ProfileDraft = Omit<ProfileValues, "lat" | "lng" | "price_level" | "
   average_check: string;
 };
 
-export type ProfileField = Exclude<keyof ProfileValues, "lat" | "lng"> | "point";
+export type ProfileField = Exclude<keyof ProfileValues, "lat" | "lng" | "opening_hours"> | "point";
 
 /** One changed field (a localized field changes per language). */
 export type ProfileChange = { field: ProfileField; locale?: LocaleCode };
@@ -61,9 +66,24 @@ const trimText = (value: LocalizedString): LocalizedString => ({
 
 export const hasText = (value: LocalizedString) => TEXT_LOCALES.some((locale) => value[locale].trim() !== "");
 
+const sameHours = (a: OpeningHoursSpec | null, b: OpeningHoursSpec | null) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Keep structured hours in sync with the weekly line the form still shows. */
+function withHours(hoursText: string, openingHours: OpeningHoursSpec | null): Pick<ProfileValues, "hours_text" | "opening_hours"> {
+  // Prefer a parseable line (what the hours editor writes) so a stale week from storage cannot win.
+  const week = weekFromApplication(hoursText, null) ?? weekFromApplication("", openingHours);
+  if (week) {
+    const spec = weekToOpeningHours(week, openingHours?.exceptions ?? []);
+    return { hours_text: formatHoursText(week), opening_hours: spec };
+  }
+  return { hours_text: hoursText.trim(), opening_hours: openingHours };
+}
+
 /** Trims, formats the phone and the website and rounds the point, so saved and typed values compare equal. */
 export function canonicalValues(values: ProfileValues): ProfileValues {
   const round = (value: number) => (Number.isFinite(value) ? Number(value.toFixed(6)) : 0);
+  const hours = withHours(values.hours_text ?? "", values.opening_hours ?? null);
   return {
     name: trimText(values.name),
     description: trimText(values.description),
@@ -74,7 +94,9 @@ export function canonicalValues(values: ProfileValues): ProfileValues {
     phone: formatMoldovaPhone(values.phone ?? ""),
     email: (values.email ?? "").trim(),
     website: normalizeWebsite(values.website ?? "") ?? (values.website ?? "").trim(),
-    hours_text: (values.hours_text ?? "").trim(),
+    ...hours,
+    event_phone: formatEventPhone(values.event_phone ?? ""),
+    event_telegram: normalizeTelegram(values.event_telegram ?? ""),
     lat: round(values.lat || 0),
     lng: round(values.lng || 0),
     price_level: values.price_level || 0,
@@ -94,6 +116,9 @@ export function valuesFromApplication(app: VenueApplication): ProfileValues {
     email: app.email ?? "",
     website: app.website ?? "",
     hours_text: app.hours_text ?? "",
+    opening_hours: app.opening_hours ?? null,
+    event_phone: app.event_phone ?? "",
+    event_telegram: app.event_telegram ?? "",
     lat: app.lat,
     lng: app.lng,
     price_level: app.price_level,
@@ -153,7 +178,16 @@ export function applyPatch(values: ProfileValues, patch: ApplicationUpdate): Pro
   if (patch.lng !== undefined) next.lng = patch.lng;
   if (patch.price_level !== undefined) next.price_level = patch.price_level;
   if (patch.average_check !== undefined) next.average_check = patch.average_check;
-  if (patch.hours_text !== undefined) next.hours_text = patch.hours_text;
+  if (patch.opening_hours) {
+    const week = weekFromApplication("", patch.opening_hours);
+    next.opening_hours = patch.opening_hours;
+    if (week) next.hours_text = formatHoursText(week);
+  } else if (patch.hours_text !== undefined) {
+    next.hours_text = patch.hours_text;
+    next.opening_hours = null;
+  }
+  if (patch.event_phone !== undefined) next.event_phone = patch.event_phone;
+  if (patch.event_telegram !== undefined) next.event_telegram = patch.event_telegram;
   return canonicalValues(next);
 }
 
@@ -166,6 +200,8 @@ const SCALAR_FIELDS = [
   "phone",
   "email",
   "website",
+  "event_phone",
+  "event_telegram",
   "price_level",
   "average_check",
 ] as const;
@@ -185,6 +221,12 @@ export function diffValues(before: ProfileValues, after: ProfileValues): Profile
       if (before.city_id !== after.city_id) changes.push({ field });
       localized("address");
       if (before.lat !== after.lat || before.lng !== after.lng) changes.push({ field: "point" });
+      continue;
+    }
+    if (field === "hours_text") {
+      if (!sameHours(before.opening_hours, after.opening_hours) || before.hours_text !== after.hours_text) {
+        changes.push({ field: "hours_text" });
+      }
       continue;
     }
     const same = field === "cuisine" ? sameList(before.cuisine, after.cuisine) : before[field] === after[field];
@@ -210,12 +252,17 @@ export function patchBetween(before: ProfileValues, after: ProfileValues): Appli
       case "cuisine":
         patch.cuisine = [...after.cuisine];
         break;
+      case "hours_text":
+        if (after.opening_hours) patch.opening_hours = after.opening_hours;
+        else patch.hours_text = after.hours_text;
+        break;
       case "city_id":
       case "venue_type":
       case "phone":
       case "email":
       case "website":
-      case "hours_text":
+      case "event_phone":
+      case "event_telegram":
         patch[change.field] = after[change.field];
         break;
       case "price_level":
@@ -234,13 +281,15 @@ export function patchFields(patch: ApplicationUpdate): ProfileField[] {
     ["description", Boolean(patch.description)],
     ["venue_type", patch.venue_type !== undefined],
     ["cuisine", Boolean(patch.cuisine)],
-    ["hours_text", patch.hours_text !== undefined],
+    ["hours_text", patch.hours_text !== undefined || patch.opening_hours !== undefined],
     ["city_id", Boolean(patch.city_id)],
     ["address", Boolean(patch.address)],
     ["point", patch.lat !== undefined || patch.lng !== undefined],
     ["phone", patch.phone !== undefined],
     ["email", patch.email !== undefined],
     ["website", patch.website !== undefined],
+    ["event_phone", patch.event_phone !== undefined],
+    ["event_telegram", patch.event_telegram !== undefined],
     ["price_level", patch.price_level !== undefined],
     ["average_check", patch.average_check !== undefined],
   ];
@@ -306,6 +355,30 @@ export function normalizeWebsite(input: string): string | null {
 const EMAIL_RE = /^[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+\.[^\s@<>()[\],;:".]{2,}$/;
 export const validEmail = (email: string) => EMAIL_RE.test(email.trim());
 
+/** Banquet phone: same loose rule as the API (digits with optional + / spaces / dashes). */
+export function validEventPhone(phone: string): boolean {
+  const raw = phone.trim();
+  if (!raw) return true;
+  const digits = raw.match(/\d/g)?.length ?? 0;
+  return /^[+\d\s()-]{6,32}$/.test(raw) && digits >= 6 && digits <= 20;
+}
+
+/** Soft trim for banquet phone display (keeps what the owner typed when valid). */
+export function formatEventPhone(phone: string): string {
+  return phone.trim().replace(/\s+/g, " ");
+}
+
+/** "@seatiko" / "t.me/seatiko" → "seatiko" (BACKEND_TASKS №62). */
+export function normalizeTelegram(raw: string): string {
+  return raw.trim().replace(/^(https?:\/\/)?(t\.me|telegram\.me)\//i, "").replace(/^@/, "");
+}
+
+export function validTelegram(login: string): boolean {
+  const value = normalizeTelegram(login);
+  if (!value) return true;
+  return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(value);
+}
+
 export function pointInMoldova(lat: number, lng: number): boolean {
   return (
     lat >= MOLDOVA_BOUNDS.south && lat <= MOLDOVA_BOUNDS.north && lng >= MOLDOVA_BOUNDS.west && lng <= MOLDOVA_BOUNDS.east
@@ -324,6 +397,8 @@ export type FieldKey =
   | "phone"
   | "email"
   | "website"
+  | "event_phone"
+  | "event_telegram"
   | "average_check"
   | "photos";
 
@@ -336,6 +411,8 @@ export function formatErrors(draft: ProfileDraft): FieldErrors {
   if (draft.phone.trim() && !normalizeMoldovaPhone(draft.phone)) errors.phone = "invalid";
   if (draft.email.trim() && !validEmail(draft.email)) errors.email = "invalid";
   if (draft.website.trim() && normalizeWebsite(draft.website) === null) errors.website = "invalid";
+  if (draft.event_phone.trim() && !validEventPhone(draft.event_phone)) errors.event_phone = "invalid";
+  if (draft.event_telegram.trim() && !validTelegram(draft.event_telegram)) errors.event_telegram = "invalid";
   const check = draft.average_check.trim();
   if (check && (!/^\d+$/.test(check) || Number(check) > AVERAGE_CHECK_MAX)) errors.average_check = "invalid";
   if (TEXT_LOCALES.some((locale) => draft.description[locale].length > DESCRIPTION_MAX)) errors.description = "too_long";
@@ -393,6 +470,8 @@ export const FIELD_READINESS: Record<FieldKey, ReadinessKey> = {
   phone: "contacts",
   email: "contacts",
   website: "contacts",
+  event_phone: "contacts",
+  event_telegram: "contacts",
   average_check: "contacts",
   hours: "hours",
   photos: "photos",
@@ -430,6 +509,22 @@ function isDraftShape(value: unknown): value is ProfileDraft {
     Array.isArray(draft.cuisine) &&
     typeof draft.phone === "string"
   );
+}
+
+/** Fill fields added after older localStorage copies were written. */
+function normalizeDraft(draft: ProfileDraft, app: VenueApplication): ProfileDraft {
+  const base = draftFromApplication(app);
+  return {
+    ...base,
+    ...draft,
+    name: { ...base.name, ...draft.name },
+    description: { ...base.description, ...draft.description },
+    address: { ...base.address, ...draft.address },
+    cuisine: Array.isArray(draft.cuisine) ? [...draft.cuisine] : base.cuisine,
+    opening_hours: draft.opening_hours ?? base.opening_hours,
+    event_phone: typeof draft.event_phone === "string" ? draft.event_phone : base.event_phone,
+    event_telegram: typeof draft.event_telegram === "string" ? draft.event_telegram : base.event_telegram,
+  };
 }
 
 type LegacyDraft = Partial<Record<
@@ -505,6 +600,7 @@ export function readStoredEdits(app: VenueApplication, locale: LocaleCode): Stor
       store.setItem(STORE_PREFIX + app.id, JSON.stringify(edits));
     }
     if (!edits) return null;
+    edits = { ...edits, draft: normalizeDraft(edits.draft, app) };
     const editable = app.status === "DRAFT" || app.status === "REJECTED";
     const fits = edits.mode === "draft" ? editable : app.status === "PUBLISHED";
     if (!fits || !isDraftDirty(app, edits.draft)) {

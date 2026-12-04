@@ -15,12 +15,15 @@ import {
   hasStoredEdits,
   isDraftDirty,
   normalizeMoldovaPhone,
+  normalizeTelegram,
   normalizeWebsite,
   patchBetween,
   pointInMoldova,
   readiness,
   readStoredEdits,
   validEmail,
+  validEventPhone,
+  validTelegram,
   valuesFromApplication,
   valuesFromDraft,
   writeStoredEdits,
@@ -157,7 +160,18 @@ describe("values, diff and patch", () => {
     ]);
     expect(patchBetween(before, after)).toEqual({
       cuisine: ["pizza", "italian"],
-      hours_text: "Пн выходной, Вт–Вс 10:00–23:00",
+      opening_hours: {
+        week: [
+          null,
+          { open: "10:00", close: "23:00" },
+          { open: "10:00", close: "23:00" },
+          { open: "10:00", close: "23:00" },
+          { open: "10:00", close: "23:00" },
+          { open: "10:00", close: "23:00" },
+          { open: "10:00", close: "23:00" },
+        ],
+        exceptions: [],
+      },
       address: { ru: "ул. Пушкина 1", en: "Strada Independenței 15A", ro: "Strada Independenței 15A" },
       lat: 47.7701,
       lng: 27.928449,
@@ -173,6 +187,33 @@ describe("values, diff and patch", () => {
     expect(next.phone).toBe("+373 22 777 888");
     expect(next.website).toBe("https://laplacinte.md");
     expect(diffValues(saved, applyPatch(saved, { phone: "+373 69 987 654" }))).toEqual([]);
+  });
+
+  it("sends banquet contacts and structured hours", () => {
+    const saved = app();
+    const draft = draftFromApplication(saved);
+    draft.event_phone = "+373 69 000 111";
+    draft.event_telegram = "@seatiko_events";
+    draft.opening_hours = {
+      week: Array.from({ length: 7 }, () => ({ open: "11:00", close: "23:00" })),
+      exceptions: [],
+    };
+    draft.hours_text = "Пн–Вс 11:00–23:00";
+    const patch = patchBetween(valuesFromApplication(saved), valuesFromDraft(draft));
+    expect(patch.event_phone).toBe("+373 69 000 111");
+    expect(patch.event_telegram).toBe("seatiko_events");
+    expect(patch.opening_hours?.week.every((day) => day?.open === "11:00" && day.close === "23:00")).toBe(true);
+    expect(patch.hours_text).toBeUndefined();
+  });
+});
+
+describe("banquet contacts", () => {
+  it("accepts loose phone numbers and Telegram logins like the API", () => {
+    expect(validEventPhone("+373 69 123 456")).toBe(true);
+    expect(validEventPhone("call me")).toBe(false);
+    expect(validTelegram("@seatiko_events")).toBe(true);
+    expect(validTelegram("ab")).toBe(false);
+    expect(normalizeTelegram("https://t.me/seatiko_events")).toBe("seatiko_events");
   });
 });
 

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { LocaleCode, LocalizedString, MapCoordinates } from "@/lib/api";
+import { SelectMenu } from "@/components/ui/select-menu";
 import {
   bookingRange,
   closesNextDay,
@@ -24,6 +25,13 @@ import {
 import { getSiteCopy } from "@/lib/site-copy";
 import { useDialogFocus } from "@/lib/use-dialog-focus";
 import { guestFallbackLocale, TEXT_LOCALES, type ProfileChange, type ProfileValues } from "@/lib/venue-profile";
+
+/** Quarter-hour clock options for the hours editor (never a native time input). */
+const TIME_OPTIONS = Array.from({ length: 24 * 4 }, (_, index) => {
+  const minutes = index * 15;
+  const value = formatClock(minutes);
+  return { value, label: value };
+});
 
 /* Field editors of the cabinet venue profile: localized texts, cuisine chips, weekly hours, change lists. */
 export const SUPPORT_EMAIL = "partners@seatiko.md";
@@ -335,15 +343,21 @@ export function CuisinePicker({
 /* —— Opening hours —— */
 
 function TimeInput({ value, label, onChange }: { value: number; label: string; onChange: (minutes: number) => void }) {
+  const clock = formatClock(value);
+  const options = TIME_OPTIONS.some((option) => option.value === clock)
+    ? TIME_OPTIONS
+    : [{ value: clock, label: clock }, ...TIME_OPTIONS];
   return (
-    <input
-      type="time"
-      step={900}
+    <SelectMenu
+      value={clock}
+      ariaLabel={label}
+      size="compact"
+      fullWidth={false}
       className="vp-time"
-      aria-label={label}
-      value={formatClock(value)}
-      onChange={(event) => {
-        const minutes = parseClock(event.target.value);
+      buttonClassName="vp-time-btn"
+      options={options}
+      onChange={(next) => {
+        const minutes = parseClock(next);
         if (minutes !== null) onChange(minutes);
       }}
     />

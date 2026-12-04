@@ -1,17 +1,18 @@
 /**
  * Opening hours of a venue, in one place for the owner cabinet and the guest pages.
  *
- * The API stores them as one text line (`hours_text`). The cabinet's profile editor
- * writes a canonical day-by-day line, e.g. "Пн выходной, Вт–Чт 10:00–23:00,
- * Пт 10:00–01:00, Сб–Вс 10:00–23:00"; owners and imports may also have typed
- * "Mon–Sun 12:00–01:00", "Lun–Dum …", "круглосуточно" and so on.
+ * The API prefers structured `opening_hours` (BACKEND_TASKS №32) and still keeps a
+ * canonical `hours_text` line for older clients, e.g. "Пн выходной, Вт–Чт 10:00–23:00,
+ * Пт 10:00–01:00, Сб–Вс 10:00–23:00". The cabinet editor writes the structured form;
+ * owners and imports may also have typed free text ("Mon–Sun 12:00–01:00", "круглосуточно").
  *
  * - `parseHoursText` / `formatHoursText` / `describeHours`: the weekly model (profile editor, guest labels).
+ * - `weekToOpeningHours` / `openingHoursToWeek`: bridge to the API's OpeningHoursSpec.
  * - `venueHoursOn`: bookable hours on one date (guest booking window), null on a day off.
  * - `venueOpeningHours`: the typical day = the line's first range, which is what the
  *   API's /availability still uses for every day.
  */
-import type { LocaleCode, Venue } from "@/lib/api";
+import type { LocaleCode, OpeningHoursSpec, Venue } from "@/lib/api";
 import { parseOpeningHours, type OpeningHours } from "@/lib/booking-slots";
 import { getSiteCopy } from "@/lib/site-copy";
 
@@ -359,6 +360,37 @@ export function bookingRange(text: string): string | null {
 
 export function defaultWeek(): WeekHours {
   return Array.from({ length: DAY_COUNT }, () => ({ ...DEFAULT_DAY }));
+}
+
+/** Minutes → "HH:MM" for the API (00:00–23:59; midnight close stays 00:00). */
+function apiClock(minutes: number): string {
+  return formatClock(((minutes % (24 * 60)) + 24 * 60) % (24 * 60));
+}
+
+/** Weekly model → API `opening_hours` (preserves dated exceptions when given). */
+export function weekToOpeningHours(week: WeekHours, exceptions: OpeningHoursSpec["exceptions"] = []): OpeningHoursSpec {
+  return {
+    week: week.map((day) => (day.closed ? null : { open: apiClock(day.open), close: apiClock(day.close) })),
+    exceptions: [...exceptions],
+  };
+}
+
+/** API `opening_hours` → weekly model; null when the week is missing or empty. */
+export function openingHoursToWeek(spec: OpeningHoursSpec | null | undefined): WeekHours | null {
+  if (!spec?.week || spec.week.length !== DAY_COUNT) return null;
+  const week: WeekHours = spec.week.map((day) => {
+    if (!day) return { closed: true };
+    const open = parseClock(day.open);
+    const close = parseClock(day.close);
+    if (open === null || close === null) return { closed: true };
+    return { closed: false, open, close };
+  });
+  return week.some((day) => !day.closed) ? week : null;
+}
+
+/** Prefer structured hours, else the text line the cabinet already understands. */
+export function weekFromApplication(hoursText: string, openingHours?: OpeningHoursSpec | null): WeekHours | null {
+  return openingHoursToWeek(openingHours) ?? parseHoursText(hoursText);
 }
 
 /* —— Guest side: bookable hours per date —— */

@@ -175,6 +175,8 @@ export type HistoryField =
   | "phone"
   | "email"
   | "website"
+  | "event_phone"
+  | "event_telegram"
   | "city"
   | "location"
   | "price_level"
@@ -193,6 +195,8 @@ export const FIELD_ORDER: HistoryField[] = [
   "phone",
   "email",
   "website",
+  "event_phone",
+  "event_telegram",
   "hours",
   "price_level",
   "average_check",
@@ -201,6 +205,7 @@ export const FIELD_ORDER: HistoryField[] = [
 
 const FIELD_ALIASES: Record<string, HistoryField> = {
   hours_text: "hours",
+  opening_hours: "hours",
   city_id: "city",
   latitude: "location",
   longitude: "location",

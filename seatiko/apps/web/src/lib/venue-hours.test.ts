@@ -10,12 +10,14 @@ import {
   hoursOnWeekday,
   hoursVaryByDay,
   isRoundTheClock,
+  openingHoursToWeek,
   parseClock,
   parseHoursText,
   venueHoursLabel,
   venueHoursOn,
   venueOpeningHours,
   weekdayIndex,
+  weekToOpeningHours,
   type DayHours,
   type WeekHours,
 } from "./venue-hours";
@@ -141,6 +143,32 @@ describe("formatHoursText", () => {
     expect(bookingRange(line)).toBe("12:00–01:00");
     expect(parseOpeningHours(line)).toEqual({ openMin: 720, closeMin: 25 * 60 });
     expect(parseOpeningHours(formatHoursText(all({ closed: false, open: 0, close: 0 })))).toEqual({ openMin: 0, closeMin: 1440 });
+  });
+});
+
+describe("weekToOpeningHours / openingHoursToWeek", () => {
+  it("round-trips days off and after-midnight closing", () => {
+    const sample = week(closed, open("10:00", "23:00"), open("10:00", "23:00"), open("10:00", "23:00"), open("10:00", "01:00"), open("10:00", "23:00"), open("10:00", "23:00"));
+    const spec = weekToOpeningHours(sample, [{ date: "2026-12-25", closed: true, note: "Holiday" }]);
+    expect(spec).toEqual({
+      week: [
+        null,
+        { open: "10:00", close: "23:00" },
+        { open: "10:00", close: "23:00" },
+        { open: "10:00", close: "23:00" },
+        { open: "10:00", close: "01:00" },
+        { open: "10:00", close: "23:00" },
+        { open: "10:00", close: "23:00" },
+      ],
+      exceptions: [{ date: "2026-12-25", closed: true, note: "Holiday" }],
+    });
+    expect(openingHoursToWeek(spec)).toEqual(sample);
+  });
+
+  it("stores round-the-clock as equal open and close", () => {
+    expect(weekToOpeningHours(all({ closed: false, open: 0, close: 0 })).week).toEqual(
+      Array.from({ length: 7 }, () => ({ open: "00:00", close: "00:00" })),
+    );
   });
 });
 
