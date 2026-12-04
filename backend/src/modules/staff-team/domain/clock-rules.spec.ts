@@ -55,11 +55,12 @@ describe('late / early / auto-close', () => {
     expect(isEarlyLeave(shift, at(18))).toBe(false);
   });
 
-  it('auto-closes at end + grace', () => {
+  it('becomes due at end + grace (recorded close stays at planned end)', () => {
     const due = autoCloseAt(shift)!;
     expect(due).toEqual(at(18, CLOCK_AUTO_CLOSE_GRACE_MINUTES));
     expect(isAutoCloseDue(shift, at(18, CLOCK_AUTO_CLOSE_GRACE_MINUTES - 1))).toBe(false);
     expect(isAutoCloseDue(shift, at(18, CLOCK_AUTO_CLOSE_GRACE_MINUTES))).toBe(true);
+    expect(shiftBounds(day, shift.startTime, shift.endTime)!.end).toEqual(at(18));
   });
 });
 

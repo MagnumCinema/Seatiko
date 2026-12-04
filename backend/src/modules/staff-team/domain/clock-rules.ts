@@ -50,7 +50,7 @@ export function isEarlyLeave(shift: PlannedShift, at: Date): boolean {
   return !!bounds && at.getTime() < bounds.end.getTime();
 }
 
-/** Open session should be auto-closed at planned end + grace. */
+/** Instant when an open session becomes due for auto-close (planned end + grace). */
 export function autoCloseAt(shift: PlannedShift): Date | undefined {
   const bounds = shiftBounds(shift.date, shift.startTime, shift.endTime);
   if (!bounds) return undefined;

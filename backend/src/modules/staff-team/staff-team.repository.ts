@@ -319,13 +319,19 @@ export class StaffTeamRepository {
       .orderBy(asc(staffMembers.onShiftSince));
   }
 
-  /** Open clock sessions with their planned shift (for the auto-close job). */
-  openClocksWithShift(): Promise<Array<{ event: ClockEventRow; shift: ShiftRow }>> {
+  /** Open clock sessions with their planned shift (job + lazy close on Vercel). */
+  openClocksWithShift(scope?: { staffId?: string; venueId?: string }): Promise<Array<{ event: ClockEventRow; shift: ShiftRow }>> {
     return this.db
       .select({ event: staffClockEvents, shift: workShifts })
       .from(staffClockEvents)
       .innerJoin(workShifts, eq(workShifts.id, staffClockEvents.shiftId))
-      .where(isNull(staffClockEvents.clockedOutAt));
+      .where(
+        and(
+          isNull(staffClockEvents.clockedOutAt),
+          scope?.staffId ? eq(staffClockEvents.staffId, scope.staffId) : undefined,
+          scope?.venueId ? eq(staffClockEvents.venueId, scope.venueId) : undefined,
+        ),
+      );
   }
 
   /** Closes an open session and clears the member's on-shift flag in one transaction. */

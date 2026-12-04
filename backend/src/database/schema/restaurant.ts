@@ -303,7 +303,7 @@ export const staffClockEvents = pgTable(
     late: boolean().notNull().default(false),
     /** Clocked out before the planned end (false when auto-closed after the end). */
     earlyLeave: boolean().notNull().default(false),
-    /** System closed a forgotten clock-out at planned end + grace. */
+    /** System closed a forgotten clock-out after grace; clocked_out_at is the planned end. */
     autoClosed: boolean().notNull().default(false),
     createdAt: ts('created_at').notNull().defaultNow(),
   },

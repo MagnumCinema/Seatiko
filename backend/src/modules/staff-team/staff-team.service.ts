@@ -19,7 +19,6 @@ import { inviteMail, mailLocale } from './domain/invite-mail.js';
 import { hashInviteToken, INVITE_RESEND_COOLDOWN_SECONDS, INVITE_TTL_DAYS, looksLikeInviteToken, newInviteToken, qrKey, qrToken, readQrToken } from './domain/join-tokens.js';
 import {
   actualMinutes,
-  CLOCK_AUTO_CLOSE_GRACE_MINUTES,
   clockInDecision,
   isAutoCloseDue,
   isEarlyLeave,
@@ -543,6 +542,7 @@ export class StaffTeamService {
 
   async team(ownerId: string, id: string) {
     const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage', 'venue.shifts_manage');
+    await this.autoCloseForgotten({ venueId });
     const order = new Map((await this.roles.ensure(venueId)).map((r) => [r.key, r.position]));
     const pos = (key: string) => order.get(key) ?? Number.MAX_SAFE_INTEGER;
     return (await this.repo.team(venueId))
@@ -626,6 +626,7 @@ export class StaffTeamService {
   /** Who is on shift now at the venue (from clock events, not a manual flag). */
   async onShiftNow(ownerId: string, id: string) {
     const venueId = await this.access.requireCapability(ownerId, id, 'venue.staff_manage', 'venue.shifts_manage');
+    await this.autoCloseForgotten({ venueId });
     return (await this.repo.onShiftMembers(venueId)).map(({ m, displayName }) => presentMember(m, displayName));
   }
 
@@ -649,6 +650,7 @@ export class StaffTeamService {
   async clockIn(userId: string, venueOrAppId: string) {
     const venueId = await this.access.resolveVenueId(venueOrAppId);
     const member = await this.requireActiveClockMember(userId, venueId);
+    await this.autoCloseForgotten({ staffId: member.id });
     if (await this.repo.openClock(member.id)) throw conflict('already_clocked_in');
     const today = this.venueToday();
     const days = [addDays(today, -1), today, addDays(today, 1)];
@@ -683,6 +685,7 @@ export class StaffTeamService {
   async clockOut(userId: string, venueOrAppId: string) {
     const venueId = await this.access.resolveVenueId(venueOrAppId);
     const member = await this.requireActiveClockMember(userId, venueId);
+    await this.autoCloseForgotten({ staffId: member.id });
     const open = await this.repo.openClock(member.id);
     if (!open || open.venueId !== venueId) throw conflict('not_clocked_in');
     const shift = await this.repo.shift(open.shiftId);
@@ -700,6 +703,7 @@ export class StaffTeamService {
   async myClock(userId: string, venueOrAppId: string) {
     const venueId = await this.access.resolveVenueId(venueOrAppId);
     const member = await this.requireActiveClockMember(userId, venueId);
+    await this.autoCloseForgotten({ venueId });
     const open = await this.repo.openClock(member.id);
     if (open) {
       const shift = await this.repo.shift(open.shiftId);
@@ -721,15 +725,19 @@ export class StaffTeamService {
     };
   }
 
-  /** Job: forgotten clock-outs close at planned end + grace (flagged auto_closed). */
-  async autoCloseForgotten(): Promise<number> {
+  /**
+   * Forgotten clock-outs close once planned end + grace has passed (flagged auto_closed).
+   * Recorded end is the planned shift end (not end + grace). Used by the Docker interval job
+   * and lazily on Vercel (scoped to a staff member or venue) before clock / team reads.
+   */
+  async autoCloseForgotten(scope?: { staffId?: string; venueId?: string }): Promise<number> {
     const now = this.clock.now();
     let closed = 0;
-    for (const { event, shift } of await this.repo.openClocksWithShift()) {
+    for (const { event, shift } of await this.repo.openClocksWithShift(scope)) {
       const planned = { id: shift.id, date: shift.date, startTime: shift.startTime, endTime: shift.endTime };
       if (!isAutoCloseDue(planned, now)) continue;
       const bounds = shiftBounds(shift.date, shift.startTime, shift.endTime);
-      const at = bounds ? new Date(bounds.end.getTime() + CLOCK_AUTO_CLOSE_GRACE_MINUTES * 60_000) : now;
+      const at = bounds?.end ?? now;
       await this.repo.closeClockSession(event.id, event.staffId, {
         clockedOutAt: at.toISOString(),
         earlyLeave: false,
