@@ -1,23 +1,13 @@
 "use client";
 
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
-import { fetchAuthProviders, type AuthProviders } from "@/lib/api";
+import { loadAuthProviders } from "@/lib/auth-providers";
 import { useLocale } from "@/components/locale-provider";
 import { GoogleAuthError, signInWithGooglePopup } from "@/lib/google-oauth";
 
 // Sign in with Google from the site's own button: a click opens Google's account chooser
 // (lib/google-oauth) and hands back an ID token and its nonce, which the caller sends to
 // the API. Shows nothing while the server has no GOOGLE_CLIENT_IDS.
-
-let providersPromise: Promise<AuthProviders> | null = null;
-
-function providers(): Promise<AuthProviders> {
-  providersPromise ??= fetchAuthProviders().catch((error) => {
-    providersPromise = null;
-    throw error;
-  });
-  return providersPromise;
-}
 
 type Props = {
   /** Receives Google's ID token and the nonce it must carry; the caller signs in or connects. */
@@ -46,7 +36,7 @@ export function GoogleSignInButton({ onCredential, onUnavailable, onError, redir
 
   useEffect(() => {
     let alive = true;
-    providers()
+    loadAuthProviders()
       .then(({ google }) => {
         if (!alive) return;
         if (google.enabled && google.client_id) setClientId(google.client_id);

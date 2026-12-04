@@ -207,7 +207,10 @@ function keepFloor(venueId: string, floor: Partial<VenueFloor>): VenueFloor {
 
 export type User = {
   id: string;
+  /** "" for an account created with Telegram (or Apple without an email) until one is added. */
   email: string;
+  /** false while the account has no email (Telegram, Apple without an email). */
+  has_email?: boolean;
   phone?: string;
   first_name: string;
   last_name: string;
@@ -234,9 +237,16 @@ export type User = {
  * Sign-in options of the server (GET /auth/providers). `demo_login`: the demo accounts exist
  * on this server (absent on an older API: keep showing them).
  */
-export type AuthProviders = { google: { enabled: boolean; client_id: string }; demo_login?: boolean };
+export type AuthProviders = {
+  google: { enabled: boolean; client_id: string };
+  /** Sign in with Apple: client_id is the Services ID (APPLE_CLIENT_IDS on the server). */
+  apple?: { enabled: boolean; client_id: string };
+  /** Telegram Login Widget: the bot (TELEGRAM_BOT_TOKEN / TELEGRAM_BOT_USERNAME on the server). */
+  telegram?: { enabled: boolean; bot_username: string; bot_id: string };
+  demo_login?: boolean;
+};
 /** A Google account connected to the user (GET /me/identities). */
-export type ConnectedIdentity = { provider: "google"; email: string; created_at: string };
+export type ConnectedIdentity = { provider: "google" | "apple" | "telegram"; email: string; created_at: string };
 
 /** Who confirmed the guest is 18+, where and when (shown read-only in the account). */
 export type AdultVerification = {
@@ -1067,6 +1077,35 @@ export async function verifyEmail(token: string): Promise<{ status: "verified"; 
  * Sign in or sign up with the ID token from the Google button. 409 link_required: an
  * account with this email exists — sign in with its password, then connect Google.
  */
+/** Sign in with Apple: identity token (+ the name Apple gives only on the first sign-in). */
+export async function appleSignIn(input: {
+  credential: string;
+  nonce?: string;
+  first_name?: string;
+  last_name?: string;
+  role?: UserRole;
+  locale?: string;
+  terms_accepted?: boolean;
+  terms_version?: string;
+}): Promise<AuthResponse & { created: boolean }> {
+  const data = await apiFetch<AuthResponse & { created: boolean }>("/api/v1/auth/apple", { method: "POST", body: input, auth: false });
+  setToken(data.token);
+  return data;
+}
+
+/** Telegram Login Widget: the signed fields exactly as Telegram returned them. */
+export async function telegramSignIn(input: {
+  auth_data: Record<string, string | number>;
+  role?: UserRole;
+  locale?: string;
+  terms_accepted?: boolean;
+  terms_version?: string;
+}): Promise<AuthResponse & { created: boolean }> {
+  const data = await apiFetch<AuthResponse & { created: boolean }>("/api/v1/auth/telegram", { method: "POST", body: input, auth: false });
+  setToken(data.token);
+  return data;
+}
+
 export async function googleSignIn(input: {
   credential: string;
   /** The nonce of this sign-in's request to Google; the token must carry it. */

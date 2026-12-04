@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { sendEmailVerification, type User } from "@/lib/api";
@@ -27,6 +28,20 @@ export function CabinetEmailVerify({ user }: { user: User }) {
       setBusy(false);
     }
   }
+
+  // Signed up with Telegram (or Apple without an email): an address comes first.
+  if (user.has_email === false)
+    return (
+      <div className="owner-notice owner-verify" role="status">
+        <span aria-hidden="true">@</span>
+        <p>
+          <strong>{t("cabinet.verify.no_email_title")}</strong> {t("cabinet.verify.no_email_body")}
+        </p>
+        <Link href="/account" className="owner-verify-btn">
+          {t("cabinet.verify.add_email")}
+        </Link>
+      </div>
+    );
 
   return (
     <div className="owner-notice owner-verify" role="status" aria-live="polite">

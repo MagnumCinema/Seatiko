@@ -35,6 +35,11 @@ export class SmtpMailer extends Mailer {
       error: 'sending',
       createdAt: this.clock.now().toISOString(),
     });
+    // .invalid never resolves (RFC 2606): erased accounts and accounts whose provider shared no email.
+    if (/\.invalid$/i.test(mail.to.trim())) {
+      await this.outbox.finish(id, { status: 'FAILED', error: 'undeliverable_address' });
+      return { id, status: 'FAILED', transport: this.transport };
+    }
     try {
       // The outbox id makes a redelivery carry the same Message-ID (servers drop the duplicate).
       await this.mailer.send({ to: mail.to, subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}), idempotencyKey: id });

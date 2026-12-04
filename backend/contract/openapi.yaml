@@ -904,7 +904,8 @@ paths:
         - Accounts
       description: Which sign-in buttons to show. google.client_id is the web OAuth client ID for Google Identity
         Services (and the server client ID for Android Credential Manager); google.enabled is false when the server has
-        no GOOGLE_CLIENT_IDS.
+        no GOOGLE_CLIENT_IDS. apple.client_id is the Services ID for Sign in with Apple JS (APPLE_CLIENT_IDS);
+        telegram.bot_username is the bot for the Telegram Login Widget (TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME).
       responses:
         '200':
           description: OK
@@ -920,6 +921,24 @@ paths:
                         type: boolean
                       client_id:
                         type: string
+                  apple:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      client_id:
+                        type: string
+                  telegram:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      bot_username:
+                        type: string
+                      bot_id:
+                        type: string
+                        description: The numeric part of the bot token before the colon (public); Telegram.Login.auth
+                          takes it.
                   demo_login:
                     type: boolean
                     description: Show the demo sign-in buttons. DEMO_LOGIN=true/false, or auto - when the seed's demo
@@ -1092,6 +1111,126 @@ paths:
                   type: string
                   description: The nonce the client put in this sign-in's request to Google; when sent, the token must
                     carry it.
+                role:
+                  type: string
+                  enum:
+                    - guest
+                    - restaurant
+                  description: Only used when the account is created.
+                locale:
+                  type: string
+                terms_accepted:
+                  type: boolean
+                  description: Recorded as terms_accepted_at when the account is created.
+                terms_version:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  token:
+                    type: string
+                  created:
+                    type: boolean
+                    description: true when this sign-in created the account.
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/auth/apple:
+    post:
+      operationId: AppleSignIn
+      summary: Apple Sign In
+      tags:
+        - Accounts
+      description: Signs in (or signs up) with a Sign in with Apple identity token (iss https://appleid.apple.com, aud one
+        of APPLE_CLIENT_IDS, not expired, nonce when sent). An Apple account is found by its id (sub), never by email. A
+        first sign-in creates an account without a password; a verified Apple email (private relay included) goes on it,
+        otherwise the account has no email (has_email false) until the person adds one. Errors invalid_apple_token (401),
+        link_required (409, an account with this email exists - sign in with its password), apple_signin_disabled /
+        apple_unavailable (503).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - credential
+              properties:
+                credential:
+                  type: string
+                  description: The identity token (authorization.id_token from Sign in with Apple JS).
+                nonce:
+                  type: string
+                  description: The nonce the site passed to AppleID.auth.init; when sent, the token must carry it.
+                first_name:
+                  type: string
+                  description: From Apple's user object, which Apple hands the site only on the first sign-in. Used only
+                    when the account is created.
+                last_name:
+                  type: string
+                role:
+                  type: string
+                  enum:
+                    - guest
+                    - restaurant
+                  description: Only used when the account is created.
+                locale:
+                  type: string
+                terms_accepted:
+                  type: boolean
+                  description: Recorded as terms_accepted_at when the account is created.
+                terms_version:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  token:
+                    type: string
+                  created:
+                    type: boolean
+                    description: true when this sign-in created the account.
+        default:
+          $ref: '#/components/responses/APIError'
+  /api/v1/auth/telegram:
+    post:
+      operationId: TelegramSignIn
+      summary: Telegram Sign In
+      tags:
+        - Accounts
+      description: Signs in (or signs up) with the Telegram Login Widget. hash must be the HMAC-SHA256 (key SHA256 of the
+        bot token) of the sorted data-check-string of every other field, and auth_date at most 24 hours old. A Telegram
+        account is found by its user id. Telegram shares no email - a new account has none (has_email false) until the
+        person adds one. Errors invalid_telegram_auth / telegram_auth_expired (401), telegram_signin_disabled (503).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - auth_data
+              properties:
+                auth_data:
+                  type: object
+                  description: The widget's user object exactly as received (id, first_name, last_name, username,
+                    photo_url, auth_date, hash); every field is signed.
+                  additionalProperties:
+                    oneOf:
+                      - type: string
+                      - type: number
                 role:
                   type: string
                   enum:
@@ -9616,7 +9755,11 @@ components:
           type: string
         email:
           type: string
-          format: email
+          description: Empty for an account created with Telegram (or Apple without an email) until the person
+            adds one (PATCH /me/email).
+        has_email:
+          type: boolean
+          description: false while the account has no email (Telegram, Apple without an email).
         phone:
           type: string
         first_name:

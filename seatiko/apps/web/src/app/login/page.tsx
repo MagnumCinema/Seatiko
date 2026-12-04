@@ -7,6 +7,7 @@ import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import {
   ApiError,
+  appleSignIn,
   fetchAuthProviders,
   fetchMe,
   getToken,
@@ -15,11 +16,15 @@ import {
   logout,
   redirectPathForRole,
   register,
+  telegramSignIn,
   type User,
 } from "@/lib/api";
 import { useLocale } from "@/components/locale-provider";
 import { GoogleSignInButton } from "@/components/google-sign-in-button";
-import { apiErrorKey, apiErrorParams, googleErrorKey } from "@/lib/api-error-message";
+import { AppleLogo, AppleSignInButton, TelegramLogo, TelegramSignInButton, useSocialProviders } from "@/components/social-sign-in";
+import { apiErrorKey, apiErrorParams, appleErrorKey, googleErrorKey, socialApiErrorKey, telegramErrorKey } from "@/lib/api-error-message";
+import type { AppleResult } from "@/lib/apple-signin";
+import type { TelegramAuthData } from "@/lib/telegram-login";
 import { getSiteCopy } from "@/lib/site-copy";
 import { usePageTitle } from "@/lib/use-document-title";
 import "./login.css";
@@ -295,22 +300,6 @@ function GoogleIcon() {
   );
 }
 
-function AppleIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.37c.62-.75 1.04-1.8 0.93-2.85-.9.04-1.99.6-2.63 1.35-.57.65-1.06 1.71-.93 2.73 1 .08 2.01-.48 2.63-1.23z" />
-    </svg>
-  );
-}
-
-function TelegramIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 00-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.52 2.77-1.18 3.35-1.39 3.73-1.39.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z" />
-    </svg>
-  );
-}
-
 function ChevronIcon() {
   return (
     <svg
@@ -418,6 +407,8 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const { locale, t } = useLocale();
   const [googleOff, setGoogleOff] = useState(false);
+  // Apple / Telegram buttons work once the server has them on; until then they say "soon".
+  const social = useSocialProviders();
   const copy = getSiteCopy(locale).login;
 
   const [isRegisteringGuest, setIsRegisteringGuest] = useState(false);
@@ -526,6 +517,34 @@ function LoginForm() {
       router.replace(next ?? redirectPathForRole(res.user.role));
     } catch (err) {
       setError(t(apiErrorKey(err)));
+      setBusy(false);
+    }
+  }
+
+  /** Apple's identity token → Seatiko session; the name comes only on the first sign-in. */
+  async function onApple(result: AppleResult) {
+    setBusy(true);
+    setError(null);
+    setSocialNotice(null);
+    try {
+      const res = await appleSignIn({ credential: result.credential, nonce: result.nonce, first_name: result.firstName, last_name: result.lastName, locale, role: "guest" });
+      router.replace(next ?? redirectPathForRole(res.user.role));
+    } catch (err) {
+      setError(t(socialApiErrorKey("apple", err)));
+      setBusy(false);
+    }
+  }
+
+  /** Telegram's signed fields → Seatiko session (Telegram shares no email). */
+  async function onTelegram(authData: TelegramAuthData) {
+    setBusy(true);
+    setError(null);
+    setSocialNotice(null);
+    try {
+      const res = await telegramSignIn({ auth_data: authData, locale, role: "guest" });
+      router.replace(next ?? redirectPathForRole(res.user.role));
+    } catch (err) {
+      setError(t(socialApiErrorKey("telegram", err)));
       setBusy(false);
     }
   }
@@ -664,21 +683,39 @@ function LoginForm() {
       </div>
 
       {/* Sign in with Google (opens Google's account chooser), then the providers still to come */}
-      {(!isRegisteringGuest || !googleOff) && (
+      {(!isRegisteringGuest || !googleOff || social.apple || social.telegram) && (
         <>
           {isRegisteringGuest ? (
             <div className="auth-social-row auth-social-row-one">
-              <GoogleSignInButton
-                redirect={{ role: "guest" }}
-                onCredential={(credential, nonce) => void onGoogle(credential, nonce)}
-                onUnavailable={() => setGoogleOff(true)}
-                onError={(code) => setError(t(googleErrorKey(code)))}
-              >
-                <button type="button" className="btn btn--secondary btn--md btn--block auth-social-btn google auth-social-btn-wide">
-                  <GoogleIcon />
-                  <span>Google</span>
-                </button>
-              </GoogleSignInButton>
+              {!googleOff && (
+                <GoogleSignInButton
+                  redirect={{ role: "guest" }}
+                  onCredential={(credential, nonce) => void onGoogle(credential, nonce)}
+                  onUnavailable={() => setGoogleOff(true)}
+                  onError={(code) => setError(t(googleErrorKey(code)))}
+                >
+                  <button type="button" className="btn btn--secondary btn--md btn--block auth-social-btn google auth-social-btn-wide">
+                    <GoogleIcon />
+                    <span>Google</span>
+                  </button>
+                </GoogleSignInButton>
+              )}
+              {social.apple && (
+                <AppleSignInButton clientId={social.apple.clientId} onResult={(r) => void onApple(r)} onError={(code) => setError(t(appleErrorKey(code)))}>
+                  <button type="button" className="btn btn--secondary btn--md btn--block auth-social-btn apple auth-social-btn-wide">
+                    <AppleLogo />
+                    <span>Apple</span>
+                  </button>
+                </AppleSignInButton>
+              )}
+              {social.telegram && (
+                <TelegramSignInButton botId={social.telegram.botId} onResult={(d) => void onTelegram(d)} onError={() => setError(t(telegramErrorKey()))}>
+                  <button type="button" className="btn btn--secondary btn--md btn--block auth-social-btn telegram auth-social-btn-wide">
+                    <TelegramLogo />
+                    <span>Telegram</span>
+                  </button>
+                </TelegramSignInButton>
+              )}
             </div>
           ) : (
           <div className="auth-social-row">
@@ -706,26 +743,44 @@ function LoginForm() {
                 </button>
               </GoogleSignInButton>
             )}
-            <button
-              type="button"
-              className="btn btn--secondary btn--md auth-social-btn apple"
-              onClick={() => handleSocialClick("Apple")}
-              aria-label={copy.authApple}
-              title={copy.authApple}
-            >
-              <AppleIcon />
-              <span>Apple</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary btn--md auth-social-btn telegram"
-              onClick={() => handleSocialClick("Telegram")}
-              aria-label={copy.authTelegram}
-              title={copy.authTelegram}
-            >
-              <TelegramIcon />
-              <span>Telegram</span>
-            </button>
+            {social.apple ? (
+              <AppleSignInButton clientId={social.apple.clientId} onResult={(r) => void onApple(r)} onError={(code) => setError(t(appleErrorKey(code)))}>
+                <button type="button" className="btn btn--secondary btn--md auth-social-btn apple" aria-label={copy.authApple} title={copy.authApple}>
+                  <AppleLogo />
+                  <span>Apple</span>
+                </button>
+              </AppleSignInButton>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--secondary btn--md auth-social-btn apple"
+                onClick={() => handleSocialClick("Apple")}
+                aria-label={copy.authApple}
+                title={copy.authApple}
+              >
+                <AppleLogo />
+                <span>Apple</span>
+              </button>
+            )}
+            {social.telegram ? (
+              <TelegramSignInButton botId={social.telegram.botId} onResult={(d) => void onTelegram(d)} onError={() => setError(t(telegramErrorKey()))}>
+                <button type="button" className="btn btn--secondary btn--md auth-social-btn telegram" aria-label={copy.authTelegram} title={copy.authTelegram}>
+                  <TelegramLogo />
+                  <span>Telegram</span>
+                </button>
+              </TelegramSignInButton>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--secondary btn--md auth-social-btn telegram"
+                onClick={() => handleSocialClick("Telegram")}
+                aria-label={copy.authTelegram}
+                title={copy.authTelegram}
+              >
+                <TelegramLogo />
+                <span>Telegram</span>
+              </button>
+            )}
           </div>
           )}
 

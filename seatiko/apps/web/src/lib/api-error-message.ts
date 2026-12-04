@@ -33,6 +33,13 @@ const CODE_KEYS: Record<string, MessageKey> = {
   google_signin_disabled: "error.google_unavailable",
   google_linked_elsewhere: "error.google_linked_elsewhere",
   google_already_connected: "error.google_already_connected",
+  invalid_apple_token: "error.apple_unavailable",
+  apple_unavailable: "error.apple_unavailable",
+  apple_signin_disabled: "error.apple_unavailable",
+  invalid_telegram_auth: "error.telegram_unavailable",
+  telegram_signin_disabled: "error.telegram_unavailable",
+  telegram_auth_expired: "error.telegram_expired",
+  email_missing: "error.email_missing",
   wrong_password: "error.wrong_password",
   password_required: "error.password_required",
   password_required_first: "error.password_required_first",
@@ -60,6 +67,25 @@ export function googleErrorKey(code: string): MessageKey {
   if (code === "popup_blocked") return "error.google_popup_blocked";
   if (code === "access_denied") return "error.google_access_denied";
   return "error.google_unavailable";
+}
+
+/** Message key for a failure of Apple's window (lib/apple-signin), not of the API. */
+export function appleErrorKey(code: string): MessageKey {
+  return code === "popup_blocked" ? "error.apple_popup_blocked" : "error.apple_unavailable";
+}
+
+/** Message key for a failure of Telegram's window (lib/telegram-login), not of the API. */
+export function telegramErrorKey(): MessageKey {
+  return "error.telegram_unavailable";
+}
+
+/**
+ * Message key for a failed Apple / Telegram sign-in at the API: an existing account with the
+ * Apple email is told to sign in with its password (no "connect Google" advice).
+ */
+export function socialApiErrorKey(provider: "apple" | "telegram", error: unknown): MessageKey {
+  if (provider === "apple" && error instanceof ApiError && error.code === "link_required") return "error.apple_link_required";
+  return apiErrorKey(error);
 }
 
 /** Message key for an API failure; never shows raw server codes to guests. */

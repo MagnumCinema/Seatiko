@@ -109,6 +109,28 @@ export const envSchema = z.object({
         .filter(Boolean),
     ),
   /**
+   * Sign in with Apple: the client IDs whose identity tokens the API accepts, comma-separated,
+   * the site's Services ID first (the button uses it), then app bundle IDs. Empty = Apple sign-in is off.
+   */
+  APPLE_CLIENT_IDS: z
+    .string()
+    .default('')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  /**
+   * Telegram Login Widget: the bot's token (from BotFather; checks the widget's signature) and
+   * its username without @ (the widget shows it). Both unset = Telegram sign-in is off.
+   */
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_BOT_USERNAME: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim().replace(/^@/, '')),
+  /**
    * Outbound email (integrations/messaging). outbox: nothing is delivered, messages are only
    * stored in outbound_messages and shown to admins at GET /api/v1/admin/outbox (development);
    * smtp: delivered through SMTP_URL.
@@ -156,6 +178,8 @@ export const envSchema = z.object({
 
   /** Google's signing keys; only tests change it. */
   GOOGLE_JWKS_URL: z.url().default('https://www.googleapis.com/oauth2/v3/certs'),
+  /** Apple's signing keys; only tests change it. */
+  APPLE_JWKS_URL: z.url().default('https://appleid.apple.com/auth/keys'),
 })
   .superRefine((env, ctx) => {
     if (env.MAIL_TRANSPORT === 'smtp' && !env.SMTP_URL) {

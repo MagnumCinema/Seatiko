@@ -21,7 +21,7 @@
 | 9 | Локали EN/RO для Google-only мест на карте | карта / Places | Сделано |
 | 10 | Discover AI: NL-запрос → prefs / ranked venues | `/discover` AI-стаб | Сделано |
 | 11 | Live count «Найдено: N» для discover/map filters | `/discover` filters bar | Сделано |
-| 12 | OAuth / Social Logins (Google готово; Apple, Telegram открыто) | `/login` соцсети; повторное ревью [#44](https://github.com/MagnumCinema/Seatiko/pull/44) | В работе |
+| 12 | OAuth / Social Logins (Google, Apple, Telegram) | `/login` соцсети; повторное ревью [#44](https://github.com/MagnumCinema/Seatiko/pull/44) | Сделано (04.12) |
 | 13 | Password Reset / Сброс пароля | `/login` забыли пароль; повторное ревью [#44](https://github.com/MagnumCinema/Seatiko/pull/44), [#50](https://github.com/MagnumCinema/Seatiko/pull/50) | Сделано |
 | 14 | Seed демо-владельца ресторана (`RoleRestaurant`) | `/login`, `/cabinet` | Сделано |
 | 15 | Онбординг персонала (Email-инвайты и QR-код подключения смены) | `/staff/join`, `/staff`, `/cabinet` | Сделано |
@@ -172,17 +172,22 @@
 
 `GET /map/places` с параметрами `/discover` (`cuisine`, `type`, `budget`, `occasion`, `practical`, `lat`/`lng`) возвращает `filters: {total, matched, relax?}`; список мест не меняется. Фильтры — те же, что `filterAndRankPlaces` на вебе (`internal/discover/prefs.go`). Веб: «Найдено: N из M» на карте, при нуле — кнопка «Уберите „…“ — будет N».
 
-### 12. OAuth / Social Logins (Google, Apple, Telegram) — **В работе**
+### 12. OAuth / Social Logins (Google, Apple, Telegram) — **Сделано** (04.12)
 
-**Контекст.** На странице входа `/login` (и в `/register`, `AuthForm`) добавлены кнопки входа через Google, Apple и Telegram. Google уже подключён к реальному OAuth-флоу (`POST /api/v1/auth/google`), для Apple и Telegram отображается уведомление «Скоро».
+**Контекст.** На странице входа `/login` (и в `/register`, `AuthForm`) кнопки входа через Google, Apple и Telegram. Каждая работает, когда провайдер включён на сервере (`GET /api/v1/auth/providers`); иначе на `/login` остаётся уведомление «Скоро», а в `/register` и `AuthForm` кнопки нет.
 
-**Нужно на бэке:**
+**Сделано на бэке:**
 
 - [x] Таблица связок OAuth (`user_identities`: `provider`, `provider_subject`, `email`, `user_id`, `created_at`).
 - [x] Endpoint `POST /api/v1/auth/google` (проверка ID-токена Google через JWKS, вход/регистрация с выдачей JWT).
-- [ ] Поддержка провайдеров Apple (`apple_identity_token`) и Telegram (`telegram_auth_data` с проверкой подписи `bot_token`) в аналогичных эндпоинтах или `POST /api/v1/auth/oauth`.
+- [x] `POST /api/v1/auth/apple` `{ credential, nonce?, first_name?, last_name?, role?, locale? }` (`integrations/apple`): identity token Sign in with Apple по ключам Apple (JWKS): `iss` = `https://appleid.apple.com`, `aud` ∈ `APPLE_CLIENT_IDS`, `exp`, `nonce`, если фронт его прислал. Аккаунт ищется по `sub`. Почта Apple (в том числе private relay) идёт в новый аккаунт, только если Apple её подтвердил; занята другим аккаунтом → `409 link_required` (как у Google). Имя приходит с фронта только при первом входе. Ошибки: `401 invalid_apple_token`, `503 apple_signin_disabled` / `apple_unavailable`.
+- [x] `POST /api/v1/auth/telegram` `{ auth_data, role?, locale? }` (`integrations/telegram`): `hash` = HMAC-SHA256 отсортированной data-check-string с ключом SHA256(`TELEGRAM_BOT_TOKEN`), сравнение за постоянное время; `auth_date` не старше 24 часов (и не больше 5 минут из будущего). Аккаунт ищется по Telegram `id`. Ошибки: `401 invalid_telegram_auth` / `telegram_auth_expired`, `503 telegram_signin_disabled`.
+- [x] Общие правила для всех трёх: связка только по `provider_subject`, по email аккаунты никогда не связываются; новый аккаунт без пароля (guest или restaurant).
+- [x] Аккаунт без email (Telegram; Apple без подтверждённой почты): в `users.email` уникальная заглушка `<provider>-<hash>@no-email.invalid` (`no-email.ts`). Наружу `email: ""`, `has_email: false`. Письма на `.invalid` SMTP не отправляет. Сброс пароля и подтверждение (`400 email_missing`) — только после того, как человек укажет адрес (`PATCH /me/email`). Регистрироваться на домен заглушки или переходить на него нельзя (`400 invalid_email`).
+- [x] `GET /auth/providers`: `apple: { enabled, client_id }`, `telegram: { enabled, bot_username, bot_id }`. Переменные необязательные: `APPLE_CLIENT_IDS`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`; без них провайдер выключен.
+- [x] Тесты: `apple-id-token.verifier.spec.ts` (верный токен, подделанная подпись и подменённый `sub`, `alg: none`, просрочен, чужой `aud`, чужой `iss`, `nonce`, нет почты, ключи недоступны), `telegram-login.verifier.spec.ts` (верная подпись, подмена любого поля, лишнее и удалённое поле, подменённый и битый `hash`, чужой бот, старше 24 часов, из будущего), `accounts.social.spec.ts` (вход и регистрация, заглушка email, `link_required`, блокировка), контракт `account.contract-spec.ts`.
 
-**Сейчас на фронте:** кнопка Google работает end-to-end (при заданном `GOOGLE_CLIENT_IDS`), для Apple и Telegram остаётся аккуратное уведомление «Скоро».
+**Сделано на фронте:** `/login`, `/register`, `AuthForm` — свои кнопки Apple (Sign in with Apple JS, popup) и Telegram (`Telegram.Login.auth` скрипта виджета, со своим стилем). Скрипты провайдеров грузятся, только когда провайдер включён. В `/account` у аккаунта без email — «Не указан» и «Добавить email»; в кабинете владельца без email — просьба указать адрес вместо «Отправить ещё раз».
 
 ### 13. Password Reset / Сброс пароля — **Сделано**
 

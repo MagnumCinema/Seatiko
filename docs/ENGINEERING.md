@@ -404,6 +404,8 @@ API=http://localhost/api/v1
 | `POST` | `/discover/ai` | keyword/AI-поиск (mobile / legacy; web wizard не вызывает) |
 | `POST` | `/auth/register` | регистрация гостя/владельца |
 | `POST` | `/auth/login` | получение JWT |
+| `GET` | `/auth/providers` | какие кнопки входа показывать (Google, Apple, Telegram, демо) |
+| `POST` | `/auth/google` · `/auth/apple` · `/auth/telegram` | вход или регистрация через Google / Apple / Telegram (BACKEND_TASKS №12) |
 | `GET` | `/integrations/twenty/status` | состояние CRM sync |
 | `POST` | `/integrations/twenty/webhook` | подписанный webhook Twenty |
 

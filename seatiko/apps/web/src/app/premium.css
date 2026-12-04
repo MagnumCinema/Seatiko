@@ -9911,8 +9911,21 @@ html[data-theme="light"] .rating-count {
   display: grid;
 }
 
-.google-auth-wrap[data-state="loading"] {
+.google-auth-wrap[data-state="loading"],
+.social-auth-wrap[data-state="loading"] {
   opacity: 0.7;
+}
+
+/* Site-styled Apple / Telegram buttons (open the provider's own window) */
+.social-auth-wrap {
+  display: grid;
+  min-width: 0;
+}
+
+/* Wide provider buttons one under another (auth dialog, owner sign-up) */
+.auth-social-stack {
+  display: grid;
+  gap: 8px;
 }
 
 
