@@ -6,7 +6,9 @@ import { Pool } from 'pg';
 import {
   MIGRATION_LOCK_BUSY,
   MIGRATION_LOCK_KEY,
+  SEED_LOCK_KEY,
   migrateWithLock,
+  seedIfEmptyWithLock,
   withAdvisoryLock,
 } from './database-bootstrap.service.js';
 import type { Database } from './database.module.js';
@@ -152,18 +154,76 @@ describe('migrateWithLock', () => {
   });
 });
 
+describe('seedIfEmptyWithLock', () => {
+  const trySeedLock = `select pg_try_advisory_lock($1) as locked [${SEED_LOCK_KEY}]`;
+  const unlockSeed = `select pg_advisory_unlock($1) [${SEED_LOCK_KEY}]`;
+
+  it('not empty -> no lock', async () => {
+    const { db, steps, released } = fakeDb();
+    const outcome = await seedIfEmptyWithLock(db, {
+      isEmpty: async () => false,
+      seed: async () => {
+        throw new Error('seed should not run');
+      },
+    });
+    expect(outcome).toBe('not-empty');
+    expect(steps).toEqual([]);
+    expect(steps.some((s) => s.includes('pg_try_advisory_lock'))).toBe(false);
+    expect(released).toEqual([]);
+  });
+
+  it('seed lock busy -> boot continues', async () => {
+    const { db, steps, released } = fakeDb((q) => {
+      if (q.includes('pg_try_advisory_lock')) return { rows: [{ locked: false }] };
+      return { rows: [] };
+    });
+    let seeded = false;
+    const outcome = await seedIfEmptyWithLock(db, {
+      waitMs: 30,
+      pollMs: 10,
+      isEmpty: async () => true,
+      seed: async () => {
+        seeded = true;
+      },
+    });
+    expect(outcome).toBe('busy');
+    expect(seeded).toBe(false);
+    expect(steps.some((s) => s.includes('pg_try_advisory_lock'))).toBe(true);
+    expect(steps.some((s) => s.includes('pg_advisory_unlock'))).toBe(false);
+    expect(released.some((e) => e instanceof Error && e.message === MIGRATION_LOCK_BUSY)).toBe(true);
+  });
+
+  it('empty DB acquires the seed lock, re-checks, seeds, then unlocks', async () => {
+    const { db, steps, released } = fakeDb((q) => {
+      if (q.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] };
+      return { rows: [] };
+    });
+    let emptyChecks = 0;
+    const outcome = await seedIfEmptyWithLock(db, {
+      isEmpty: async () => {
+        emptyChecks += 1;
+        return true;
+      },
+      seed: async () => void steps.push('seed'),
+    });
+    expect(outcome).toBe('seeded');
+    expect(emptyChecks).toBe(2);
+    expect(steps).toEqual([trySeedLock, 'seed', unlockSeed]);
+    expect(released).toEqual([undefined]);
+  });
+});
+
 describe('withAdvisoryLock (seed path)', () => {
   it('acquires SEED_LOCK_KEY via try-lock and unlocks afterwards', async () => {
     const { db, steps, released } = fakeDb((q) => {
       if (q.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] };
       return { rows: [] };
     });
-    const seedKey = 7_311_942_052;
-    await withAdvisoryLock(db, seedKey, async () => void steps.push('seed'));
+    await withAdvisoryLock(db, SEED_LOCK_KEY, async () => void steps.push('seed'));
     expect(steps).toEqual([
-      `select pg_try_advisory_lock($1) as locked [${seedKey}]`,
+      `select pg_try_advisory_lock($1) as locked [${SEED_LOCK_KEY}]`,
       'seed',
-      `select pg_advisory_unlock($1) [${seedKey}]`,
+      `select pg_advisory_unlock($1) [${SEED_LOCK_KEY}]`,
     ]);
     expect(released).toEqual([undefined]);
   });

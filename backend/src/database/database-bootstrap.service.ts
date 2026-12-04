@@ -210,6 +210,40 @@ export async function migrateWithLock(
   );
 }
 
+export type SeedIfEmptyOptions = AdvisoryLockOptions & {
+  isEmpty: () => Promise<boolean>;
+  seed: () => Promise<void>;
+};
+
+export type SeedIfEmptyOutcome = 'not-empty' | 'seeded' | 'busy';
+
+/**
+ * Demo seed is optional: probe emptiness without a lock first (so a non-empty prod DB
+ * never opens a direct connection or waits on SEED_LOCK_KEY). Only when empty take the
+ * lock, re-check, and seed. A busy lock (including a leaked advisory lock) returns
+ * `'busy'` instead of throwing so the app can keep serving.
+ */
+export async function seedIfEmptyWithLock(db: Database, options: SeedIfEmptyOptions): Promise<SeedIfEmptyOutcome> {
+  if (!(await options.isEmpty())) return 'not-empty';
+  try {
+    await withAdvisoryLock(
+      db,
+      SEED_LOCK_KEY,
+      async () => {
+        if (!(await options.isEmpty())) return;
+        await options.seed();
+      },
+      options,
+    );
+    return 'seeded';
+  } catch (error) {
+    if (error instanceof Error && error.message === (options.busyMessage ?? MIGRATION_LOCK_BUSY)) {
+      return 'busy';
+    }
+    throw error;
+  }
+}
+
 /**
  * Brings the database up to date before the app serves traffic: pending migrations,
  * then the reference cities. Demo data is loaded automatically only when explicitly
@@ -257,14 +291,26 @@ export class DatabaseBootstrap implements OnModuleInit {
     this.logger.log('database ready');
   }
 
-  /** Under SEED_LOCK_KEY: the emptiness check and the seed (which truncates) cannot interleave with another instance. */
+  /**
+   * Probe emptiness on the pool (no lock). Only an empty DB takes SEED_LOCK_KEY,
+   * re-checks, and seeds. A busy seed lock is logged and ignored so boot continues.
+   */
   private async seedDemoIfEmpty(lockUrl?: string): Promise<void> {
-    await withAdvisoryLock(this.db, SEED_LOCK_KEY, () => this.seedDemoLocked(), { lockUrl });
+    const isEmpty = async () => {
+      const [existingUser] = await this.db.select({ id: users.id }).from(users).limit(1);
+      return !existingUser;
+    };
+    const outcome = await seedIfEmptyWithLock(this.db, {
+      lockUrl,
+      isEmpty,
+      seed: () => this.seedDemoData(),
+    });
+    if (outcome === 'busy') {
+      this.logger.warn('demo seed skipped: seed advisory lock busy; continuing without demo data');
+    }
   }
 
-  private async seedDemoLocked(): Promise<void> {
-    const [existingUser] = await this.db.select({ id: users.id }).from(users).limit(1);
-    if (existingUser) return;
+  private async seedDemoData(): Promise<void> {
     const demoPath = resolveExistingPath([
       join(__dirname, 'seed/demo-state.json'),
       join(process.cwd(), 'dist/database/seed/demo-state.json'),
