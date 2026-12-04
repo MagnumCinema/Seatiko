@@ -1999,6 +1999,19 @@ export async function declineVenueStaffJoin(venueId: string, staffId: string): P
   await apiFetch<{ ok: boolean }>(`/api/v1/restaurant/venues/${venueId}/staff/${staffId}/decline`, { method: "POST" });
 }
 
+/** Rotating shift QR for the cabinet screen (BACKEND_TASKS №15): refresh before `refresh_at`. */
+export type StaffQrInvite = {
+  venue_id: string;
+  token: string;
+  url: string;
+  refresh_at: string;
+  expires_at: string;
+};
+
+export async function fetchVenueStaffQrInvite(venueId: string): Promise<StaffQrInvite> {
+  return apiFetch<StaffQrInvite>(`/api/v1/restaurant/venues/${venueId}/staff/qr-invite`);
+}
+
 // —— The invited person's side (/staff/join, BACKEND_TASKS №15) ——
 
 /** What an invitation link is for; 404 invite_not_found, 409 invite_used / invite_declined / invite_expired. */

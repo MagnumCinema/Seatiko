@@ -111,7 +111,56 @@ html[data-theme="light"] .cs-panel {
 }
 .cs-summary span { white-space: nowrap; }
 
+.cs-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-self: end;
+  align-items: center;
+}
+.cs-head-actions .btn { white-space: nowrap; }
+
 .cs-empty { min-height: 220px; }
+
+/* ---------- Shift QR modal ---------- */
+
+.cs-shift-qr-card { max-width: 420px; }
+.cs-shift-qr-body {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  min-height: 260px;
+}
+.cs-shift-qr-frame {
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid color-mix(in srgb, var(--site-border) 70%, transparent);
+}
+.cs-shift-qr-frame svg { display: block; }
+.cs-shift-qr-expires {
+  margin: 0;
+  color: var(--site-muted);
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cs-shift-qr-status {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  min-height: 220px;
+  text-align: center;
+}
+.cs-shift-qr-status p {
+  margin: 0;
+  color: var(--site-muted);
+  font-size: .86rem;
+  line-height: 1.45;
+}
 
 /* ---------- Invite form ---------- */
 
@@ -565,8 +614,8 @@ html[data-theme="light"] .cs-table-wrap { border-color: #e2e8e2; }
 @media (max-width: 760px) {
   .cs-card { padding: 16px; }
   .cs-team-head { grid-template-columns: minmax(0, 1fr); }
-  .cs-team-head .btn { justify-self: start;
-}
+  .cs-head-actions { justify-self: start; }
+  .cs-team-head .btn { justify-self: start; }
   .cs-invite-grid { grid-template-columns: minmax(0, 1fr); }
   .cs-toolbar { grid-template-columns: minmax(0, 1fr); }
   .cs-toolbar .cs-chips { flex-wrap: wrap; }
@@ -580,8 +629,7 @@ html[data-theme="light"] .cs-table-wrap { border-color: #e2e8e2; }
   }
   .cs-avatar { width: 40px; height: 40px; }
   .cs-report-bar { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .cs-export { margin-left: 0; justify-self: start;
-}
+  .cs-export { margin-left: 0; justify-self: start; }
   .cs-chart { --cs-plot-h: 160px; }
   .cs-chart-x .is-minor { visibility: hidden; }
   .cs-meters li {
