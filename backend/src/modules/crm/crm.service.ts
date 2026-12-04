@@ -5,16 +5,16 @@ import { OnEvent } from '@nestjs/event-emitter';
 import type { Env } from '../../config/env.schema.js';
 import { Clock, formatDbTime, formatTime, venueLocalParts } from '../../core/time/time.js';
 import { BATCH_SIZE, recordId, stringField, TwentyClient, type TwentyRecord } from '../../integrations/twenty/twenty.client.js';
-import { applyPatch, validPatch } from '../applications/domain/application-rules.js';
-import type { ApplicationPatch } from '../../database/schema/restaurant.js';
+import { applyPatch } from '../applications/domain/application-rules.js';
 import { type ApplicationRow, CrmRepository } from './crm.repository.js';
-import { onboardingTasks, TASK_PREFIX } from './domain/onboarding-tasks.js';
-import { emailValue, isDemoApplication, isDemoGuest, isDemoUser, editLocalized, localizedValue, phoneFromTwenty, phoneValue } from './domain/projection.js';
+import { emailValue, isDemoApplication, isDemoGuest, isDemoUser, localizedValue, phoneValue } from './domain/projection.js';
 import { staffTime, shiftHours } from './domain/staff-time.js';
 import { roleTitle, workplaces } from './domain/workplace.js';
 import { verifyWebhook } from './domain/webhook-signature.js';
 import { changeText } from './domain/change-text.js';
 import { type CompanyFigures, companyFigures, EMPTY_FIGURES, monthPayload, monthPeriods } from './domain/report-figures.js';
+import { CrmInbound, isEcho } from './crm-inbound.js';
+import { syncOnboardingTasks } from './crm-tasks.js';
 import { VenueReportsService } from '../venue-overview/venue-overview.js';
 import { PayrollService } from '../payroll/payroll.service.js';
 import { addDays } from '../staff-team/domain/shift-rules.js';
@@ -84,11 +84,6 @@ export class CrmSyncError extends Error {
   }
 }
 
-/** A change our own API key made (Twenty marks its source API): not a person's edit. */
-function isEcho(data: TwentyRecord | undefined): boolean {
-  const source = ['updatedBy', 'createdBy'].map((k) => (data?.[k] as TwentyRecord | undefined)?.source).find((v) => typeof v === 'string') as string | undefined;
-  return source?.toUpperCase() === 'API';
-}
 const userUpdatedAt = (u: { updatedAt: string; createdAt: string }) => formatDbTime(u.updatedAt || u.createdAt);
 
 /**
@@ -101,6 +96,7 @@ const userUpdatedAt = (u: { updatedAt: string; createdAt: string }) => formatDbT
 export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(CrmService.name);
   private readonly client?: TwentyClient;
+  private readonly inbound: CrmInbound;
   private readonly webhookSecret: string;
   private readonly intervalMs: number;
   private schemaReady = false;
@@ -122,6 +118,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly payroll: PayrollService,
     config: ConfigService<Env, true>,
   ) {
+    this.inbound = new CrmInbound(repo, clock, () => this.running, () => this.trigger());
     const key = config.get('TWENTY_API_KEY', { infer: true }) ?? '';
     const base = config.get('TWENTY_BASE_URL', { infer: true }) ?? '';
     if (key && base) this.client = new TwentyClient(base, key);
@@ -545,7 +542,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
 
     // 10. Onboarding tasks (a few records; listed at most once a minute).
     if (this.clock.now().getTime() - this.tasksAt >= 60_000) {
-      await this.syncTasks(client, realApps, companyIds, activities);
+      await syncOnboardingTasks(client, realApps, companyIds, activities, this.clock.now());
       this.tasksAt = this.clock.now().getTime();
     }
     this.state.failed_records = this.runFailures.length;
@@ -698,51 +695,6 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     };
   }
 
-  /** Owns only tasks with our automation key; people's notes, assignees and manual completions stay. */
-  private async syncTasks(client: TwentyClient, apps: ApplicationRow[], companyIds: Map<string, string>, activities: Array<{ applicationId: string; action: string; createdAt: string }>) {
-    const existing = new Map<string, TwentyRecord>();
-    for (const t of await client.listAll('tasks')) {
-      const key = stringField(t, 'seatikoTaskKey');
-      if (!key.startsWith(TASK_PREFIX) || !stringField(t, 'seatikoApplicationId')) continue;
-      if (existing.has(key)) throw new Error(`Twenty conflict: multiple tasks have Seatiko key "${key}"`);
-      existing.set(key, t);
-    }
-    const now = this.clock.now();
-    const desired = new Map(
-      apps
-        .filter((a) => companyIds.has(a.id))
-        .flatMap((a) => onboardingTasks(a, activities.filter((e) => e.applicationId === a.id), now))
-        .map((t) => [t.key, t]),
-    );
-    const targets = desired.size ? await client.listAll('taskTargets') : [];
-    for (const key of [...desired.keys()].sort()) {
-      const task = desired.get(key)!;
-      const rec = existing.get(key);
-      let id = recordId(rec);
-      if (!rec) {
-        id = await client.create('tasks', {
-          title: task.title,
-          bodyV2: { markdown: task.description },
-          dueAt: formatTime(task.dueAt),
-          status: 'TODO',
-          seatikoTaskKey: task.key,
-          seatikoApplicationId: task.applicationId,
-          seatikoAutoResolved: false,
-        });
-      } else if (rec.seatikoAutoResolved === true) {
-        await client.update('tasks', id, { seatikoAutoResolved: false, ...(stringField(rec, 'status') === 'DONE' ? { status: 'TODO' } : {}) });
-      }
-      const companyId = companyIds.get(task.applicationId)!;
-      if (!targets.some((t) => stringField(t, 'taskId') === id && stringField(t, 'targetCompanyId') === companyId)) {
-        await client.create('taskTargets', { taskId: id, targetCompanyId: companyId });
-      }
-    }
-    for (const [key, t] of existing) {
-      if (desired.has(key) || stringField(t, 'status') === 'DONE') continue;
-      await client.update('tasks', recordId(t), { status: 'DONE', seatikoAutoResolved: true });
-    }
-  }
-
   /**
    * A signed Twenty webhook: contact edits, descriptive restaurant fields and banquet status come
    * back to Seatiko; changes made by our own API calls are ignored.
@@ -768,7 +720,7 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     };
     let applied: boolean;
     try {
-      applied = await this.applyEvent(event);
+      applied = await this.inbound.apply(event);
     } catch (error) {
       // The reason the edit was refused matters more than a second failure here: keep it.
       await restore().catch((second: unknown) => this.logger.warn(`Twenty CRM: link of ${String(data?.id)} not invalidated: ${String(second)}`));
@@ -778,105 +730,5 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
     return { ok: true, applied };
   }
 
-  /**
-   * An edit counts only from the record the sync created for that Seatiko id: whoever retypes the id
-   * field on another record cannot edit someone else.
-   */
-  private async isLinked(kind: CrmKind, seatikoId: string, record: TwentyRecord): Promise<boolean> {
-    // Taken before the lookup: the sync may finish while the lookup is still on its way back.
-    const running = this.running;
-    let link = await this.repo.link(kind, seatikoId);
-    // Twenty can report an edit of a record the running sync has just created and not yet linked:
-    // wait for that sync to save its links before judging.
-    if (!link && running) {
-      await running.catch(() => undefined);
-      link = await this.repo.link(kind, seatikoId);
-    }
-    return Boolean(link) && link!.twentyId === record.id;
-  }
 
-  private async applyEvent(event: { event?: string; eventName?: string; data?: TwentyRecord; record?: TwentyRecord; updatedFields?: string[] }): Promise<boolean> {
-    let data = event.data && Object.keys(event.data).length ? event.data : (event.record ?? {});
-    const name = event.event || event.eventName || '';
-    if (isEcho(data)) return false;
-    const text = (r: TwentyRecord | undefined, k: string) => (typeof r?.[k] === 'string' ? (r[k] as string) : '');
-    const num = (k: string) => (typeof data[k] === 'number' ? (data[k] as number) : undefined);
-    const now = this.clock.now().toISOString();
-
-    if (name === 'person.updated') {
-      const userId = text(data, 'seatikoUserId');
-      if (!userId || !(await this.isLinked('person', userId, data))) return false;
-      const nm = data.name as TwentyRecord | undefined;
-      const result = await this.repo.updateUserFromCrm(
-        userId,
-        { firstName: text(nm, 'firstName'), lastName: text(nm, 'lastName'), phone: phoneFromTwenty(data.phones as TwentyRecord), locale: text(data, 'seatikoLocale') },
-        now,
-      );
-      return result === 'ok';
-    }
-
-    if (name === 'company.updated') {
-      const appId = text(data, 'seatikoId');
-      if (!appId || !(await this.isLinked('company', appId, data))) return false;
-      if (event.updatedFields) {
-        // Whole records arrive: import only changed editable fields, so a kanban drag cannot rewrite translations.
-        const editable = ['name', 'restaurantDescription', 'cuisine', 'openingHours', 'restaurantPhones', 'restaurantEmails', 'domainName', 'cityId', 'latitude', 'longitude', 'priceLevel', 'averageCheckMdl', 'address'];
-        data = Object.fromEntries(event.updatedFields.filter((f) => editable.includes(f) && f in data).map((f) => [f, data[f]]));
-        if (!Object.keys(data).length) {
-          this.trigger(); // restore protected lifecycle fields
-          return false;
-        }
-      }
-      const app = await this.repo.application(appId);
-      if (!app) return false;
-      const patch: ApplicationPatch = {};
-      if (text(data, 'name').trim()) patch.name = editLocalized(app.name, text(data, 'name').trim());
-      if (text(data, 'restaurantDescription')) patch.description = editLocalized(app.description, text(data, 'restaurantDescription'));
-      if (text(data, 'cuisine')) patch.cuisine = text(data, 'cuisine').split(',').map((s) => s.trim());
-      if (text(data, 'openingHours')) patch.hours_text = text(data, 'openingHours');
-      if (phoneFromTwenty(data.restaurantPhones as TwentyRecord)) patch.phone = phoneFromTwenty(data.restaurantPhones as TwentyRecord);
-      if (text(data.restaurantEmails as TwentyRecord, 'primaryEmail')) patch.email = text(data.restaurantEmails as TwentyRecord, 'primaryEmail');
-      if (text(data.domainName as TwentyRecord, 'primaryLinkUrl')) patch.website = text(data.domainName as TwentyRecord, 'primaryLinkUrl');
-      if (text(data, 'cityId')) patch.city_id = text(data, 'cityId');
-      if (num('latitude') !== undefined) patch.lat = num('latitude');
-      if (num('longitude') !== undefined) patch.lng = num('longitude');
-      if (num('priceLevel') !== undefined) patch.price_level = Math.trunc(num('priceLevel')!);
-      if (num('averageCheckMdl') !== undefined) patch.average_check = Math.trunc(num('averageCheckMdl')!);
-      if (text(data.address as TwentyRecord, 'addressStreet1')) patch.address = editLocalized(app.address, text(data.address as TwentyRecord, 'addressStreet1'));
-      const cityIds = new Set((await this.repo.cities()).map((c) => c.id));
-      if (!validPatch(patch, app, (c) => cityIds.has(c))) throw new Error('invalid_fields');
-      const { next, changed, changes } = applyPatch(app, patch);
-      if (changed.length) await this.repo.updateApplicationFromCrm(appId, next, changed, changes, now);
-      this.trigger();
-      return true;
-    }
-
-    if (name === 'supportRequest.updated') {
-      const id = text(data, 'seatikoSupportId');
-      const status = text(data, 'supportStatus');
-      if (!id || !status || !(await this.isLinked('supportRequest', id, data))) return false;
-      if (!['NEW', 'IN_PROGRESS', 'RESOLVED'].includes(status)) throw new Error('invalid_status');
-      const result = await this.repo.setSupportStatusFromCrm(id, status, now);
-      if (result === 'ok') this.trigger();
-      return result === 'ok';
-    }
-
-    if (name === 'eventRequest.updated') {
-      const id = text(data, 'seatikoInquiryId');
-      const status = text(data, 'requestStatus');
-      if (!id || !status || !(await this.isLinked('eventRequest', id, data))) return false;
-      if (!['PENDING', 'CONTACTED', 'CONFIRMED'].includes(status)) throw new Error('invalid_status');
-      const result = await this.repo.setInquiryStatusFromCrm(id, status, now);
-      if (result === 'ok') this.trigger();
-      return result === 'ok';
-    }
-
-    // Shifts are planned on the site, bookings change through the CRM app's buttons (the booking
-    // service, TWENTY_PLAN T3): put back whatever was edited in the CRM.
-    if (name === 'staffShift.updated' || name === 'reservation.updated') {
-      this.trigger();
-      return false;
-    }
-    return false;
-  }
 }
