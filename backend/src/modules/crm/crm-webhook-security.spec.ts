@@ -13,7 +13,10 @@ function sign(raw: Buffer, ts: string) {
 }
 
 function setup() {
+  // Every record in these events is the one the sync created, unless a test says otherwise.
+  const linked: Record<string, string> = { 'user-victim': 'twenty-person-1', app1: 'twenty-company-1', 'inq-1': 'twenty-event-1', 'inq-2': 'twenty-event-2' };
   const repo = {
+    link: vi.fn(async (_kind: string, id: string) => (linked[id] ? { twentyId: linked[id], syncedAt: '' } : undefined)),
     updateUserFromCrm: vi.fn(async () => 'ok' as const),
     invalidateLink: vi.fn(async () => {}),
     application: vi.fn(async () => ({ id: 'app1', cityId: 'city-balti' })),
@@ -63,6 +66,14 @@ describe('CRM webhook: login email and rejected edits', () => {
       },
       NOW.toISOString(),
     );
+  });
+
+  it('ignores an edit from a record that is not the one linked to that id, and restores it', async () => {
+    const { repo, post } = setup();
+    const result = await post({ eventName: 'person.updated', data: { id: 'twenty-other', seatikoUserId: 'user-victim', name: { firstName: 'Mallory' } } });
+    expect(result).toEqual({ ok: true, applied: false });
+    expect(repo.updateUserFromCrm).not.toHaveBeenCalled();
+    expect(repo.invalidateLink).toHaveBeenCalledWith('twenty-other');
   });
 
   it('still invalidates the CRM link and triggers sync when applyEvent rejects invalid_fields', async () => {
@@ -134,6 +145,7 @@ describe('CRM webhook: login email and rejected edits', () => {
     const empty = async () => [];
     const repo = {
       updateUserFromCrm: async () => 'ok' as const,
+      link: async (_kind: string, id: string) => links.get(id),
       invalidateLink: async (id: string) => {
         for (const l of links.values()) if (l.twentyId === id) l.hash = '';
       },

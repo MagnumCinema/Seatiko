@@ -27,13 +27,41 @@ async function sign(secret: string, timestamp: string, body: string): Promise<st
   return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${timestamp}:${body}`)));
 }
 
+/** Sends a signed decision to Seatiko, which accepts it only from a member who is a Seatiko admin. */
+async function callSeatiko(action: string, id: string, reason: string, memberId: string): Promise<ActionResponse> {
+  const apiUrl = process.env.SEATIKO_API_URL ?? '';
+  const secret = process.env.SEATIKO_ACTIONS_SECRET ?? '';
+  if (!apiUrl || !secret) return { ok: false, error: 'not_configured' };
+  const member = await new RestApiClient().get<Envelope>(`/rest/workspaceMembers/${memberId}`);
+  const body = JSON.stringify({ action, id, reason, actor_email: String(member.data?.workspaceMember?.userEmail ?? '') });
+  const timestamp = String(Date.now());
+  let res: Response;
+  try {
+    res = await fetch(`${apiUrl.replace(/\/+$/, '')}/api/v1/integrations/twenty/actions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Seatiko-Timestamp': timestamp, 'X-Seatiko-Signature': await sign(secret, timestamp, body) },
+      body,
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return { ok: false, error: 'unreachable' };
+  }
+  if (res.ok) return { ok: true };
+  const answer = (await res.json().catch(() => ({}))) as { error?: string };
+  return { ok: false, error: answer.error ?? `http_${res.status}` };
+}
+
 /** The team's answer to a support request, from their Gmail (T4); the request moves to "В работе". */
-async function replyToSupport(recordId: string, answer: string): Promise<ActionResponse> {
+async function replyToSupport(recordId: string, answer: string, memberId: string): Promise<ActionResponse> {
   if (answer.trim().length < 2) return { ok: false, error: 'reason_required' };
   const rest = new RestApiClient();
   const { data } = await rest.get<Envelope>(`/rest/supportRequests/${recordId}`);
-  const request = data?.supportRequest as { contactEmail?: { primaryEmail?: string }; message?: string; submittedAt?: string; personId?: string | null; supportStatus?: string } | undefined;
+  const request = data?.supportRequest as { seatikoSupportId?: string; contactEmail?: { primaryEmail?: string }; message?: string; submittedAt?: string; personId?: string | null; supportStatus?: string } | undefined;
   if (!request) return { ok: false, error: 'not_found' };
+  if (!request.seatikoSupportId) return { ok: false, error: 'no_seatiko_id' };
+  // Asked first: nothing is emailed unless Seatiko says this member may answer.
+  const allowed = await callSeatiko('support.reply', request.seatikoSupportId, '', memberId);
+  if (!allowed.ok) return allowed;
   const letter = supportReply(answer, { message: request.message ?? '', submittedAt: request.submittedAt });
   const email = await sendTeamEmail({ to: request.contactEmail?.primaryEmail ?? '', ...letter, ...(request.personId ? { target: { objectNameSingular: 'person', recordId: request.personId } } : {}) });
   if (email !== 'sent') return { ok: false, error: `email_${email}` };
@@ -53,38 +81,18 @@ async function letterToOwner(action: OwnerLetter, source: string, record: Record
 
 const handler = async (event: RoutePayload, context: LogicFunctionExecutionContext): Promise<ActionResponse> => {
   const { action = '', recordId = '', reason = '' } = (event.body ?? {}) as Body;
-  if (action === 'support.reply') return context.workspaceMemberId ? replyToSupport(recordId, reason) : { ok: false, error: 'member_required' };
+  if (action === 'support.reply') return context.workspaceMemberId ? replyToSupport(recordId, reason, context.workspaceMemberId) : { ok: false, error: 'member_required' };
   const source = SOURCE[action.split('.')[0]];
   if (!source || !recordId) return { ok: false, error: 'invalid_action' };
   if (!context.workspaceMemberId) return { ok: false, error: 'member_required' };
-  const apiUrl = process.env.SEATIKO_API_URL ?? '';
-  const secret = process.env.SEATIKO_ACTIONS_SECRET ?? '';
-  if (!apiUrl || !secret) return { ok: false, error: 'not_configured' };
-
-  // Both reads run as the member who clicked, so they see only what their role allows.
-  const rest = new RestApiClient();
-  const member = await rest.get<Envelope>(`/rest/workspaceMembers/${context.workspaceMemberId}`);
-  const record = await rest.get<Envelope>(`/rest/${source.plural}/${recordId}`);
-  const email = String(member.data?.workspaceMember?.userEmail ?? '');
+  // The record is read as the member who clicked, so they see only what their role allows.
+  const record = await new RestApiClient().get<Envelope>(`/rest/${source.plural}/${recordId}`);
   const seatikoId = String(record.data?.[source.singular]?.[source.key] ?? '');
   if (!seatikoId) return { ok: false, error: 'no_seatiko_id' };
 
-  const body = JSON.stringify({ action, id: seatikoId, reason: reason.trim(), actor_email: email });
-  const timestamp = String(Date.now());
-  let res: Response;
-  try {
-    res = await fetch(`${apiUrl.replace(/\/+$/, '')}/api/v1/integrations/twenty/actions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Seatiko-Timestamp': timestamp, 'X-Seatiko-Signature': await sign(secret, timestamp, body) },
-      body,
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch {
-    return { ok: false, error: 'unreachable' };
-  }
-  if (res.ok) return { ok: true, ...(LETTERS.has(action) ? { email: await letterToOwner(action as OwnerLetter, action.split('.')[0], record.data?.[source.singular], reason) } : {}) };
-  const answer = (await res.json().catch(() => ({}))) as { error?: string };
-  return { ok: false, error: answer.error ?? `http_${res.status}` };
+  const result = await callSeatiko(action, seatikoId, reason.trim(), context.workspaceMemberId);
+  if (!result.ok) return result;
+  return { ok: true, ...(LETTERS.has(action) ? { email: await letterToOwner(action as OwnerLetter, action.split('.')[0], record.data?.[source.singular], reason) } : {}) };
 };
 
 export default defineLogicFunction({
