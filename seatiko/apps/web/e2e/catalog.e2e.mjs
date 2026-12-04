@@ -18,7 +18,19 @@ const browser = await launch();
 /** The catalog shows 8 cards at first: open every page so any venue can be found. */
 async function showAll(page) {
   for (let i = 0; i < 10 && (await page.locator(".cat-more .btn").count()); i += 1) {
+    const before = await page.locator(".cat-card:not(.is-skeleton)").count();
     await page.locator(".cat-more .btn").click();
+    // Server cursor page (№73): wait until more cards land or the button goes away.
+    await page.waitForFunction(
+      (prev) => {
+        const cards = document.querySelectorAll(".cat-card:not(.is-skeleton)").length;
+        const more = document.querySelector(".cat-more .btn");
+        return cards > prev || !more;
+      },
+      before,
+      { timeout: 10_000 },
+    );
+    await page.waitForTimeout(150);
   }
 }
 
@@ -370,6 +382,15 @@ const ok = await runSteps([
       await sheet.locator(".chip", { hasText: /^€€€$/ }).click();
       await sheet.locator(".chip", { hasText: "По рейтингу" }).click();
       const apply = sheet.locator(".mshell-foot .btn").last();
+      // Sheet count comes from GET /venues `total` (cursor pages, №73).
+      await page.waitForFunction(
+        (sel) => {
+          const text = document.querySelector(sel)?.textContent ?? "";
+          return /\d+/.test(text) && !text.includes("…");
+        },
+        ".mshell.cat-sheet .mshell-foot .btn:last-child",
+        { timeout: 10_000 },
+      );
       const count = Number((await apply.textContent()).match(/\d+/)[0]);
       await shot(page, "phone-filter-sheet");
       await apply.click();

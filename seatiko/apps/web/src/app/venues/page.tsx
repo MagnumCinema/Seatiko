@@ -1,7 +1,7 @@
 "use client";
 
 import "@/app/catalog.css";
-import { useEffect, useMemo, useState, Suspense } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
@@ -16,10 +16,10 @@ import { CatalogVenueMap } from "@/components/venue-map";
 import { SearchIcon, SparklesIcon } from "@/components/venue-icons";
 import { getSiteCopy } from "@/lib/site-copy";
 import {
+  fetchCatalogVenues,
   fetchCities,
   fetchMapPlaces,
   fetchMe,
-  fetchVenues,
   getToken,
   pickLocale,
   priceLevelLabel,
@@ -31,10 +31,9 @@ import {
   CATALOG_CUISINE_IDS,
   CATALOG_PRICE_LEVELS,
   EMPTY_CATALOG_FILTERS,
+  catalogApiFilters,
   countCatalogFilters,
   hasCatalogFilters,
-  matchesCatalogFilters,
-  matchesVenueQuery,
   readCatalogFilters,
   toggleCatalogCuisine,
   writeCatalogFilters,
@@ -45,6 +44,9 @@ import { isCatalogVenueBookable } from "@/lib/venue-page";
 import { useVenueFavorites } from "@/lib/use-venue-favorites";
 import {
   CATALOG_PAGE_SIZE,
+  CATALOG_SORT_API,
+  catalogPageIsStale,
+  mergeCatalogPages,
   nextPageCount,
   readCatalogView,
   saveCatalogView,
@@ -203,10 +205,13 @@ function VenuesCatalogContent() {
   };
 
   const [venues, setVenues] = useState<Venue[]>([]);
-  /** Venues with online booking (from the map) until GET /venues sends `bookable` (№60). */
+  const [total, setTotal] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | undefined>();
+  /** Fallback until every card has `bookable` from GET /venues (№60). */
   const [bookableIds, setBookableIds] = useState<ReadonlySet<string> | null>(null);
   const [cities, setCities] = useState<City[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [searchQuery, setSearchQuery] = useState(readQuery);
@@ -214,16 +219,33 @@ function VenuesCatalogContent() {
   const [sortBy, setSortBy] = useState<SortOption>(readSort);
   const [viewMode, setViewMode] = useState<CatalogView>("grid");
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [shownCount, setShownCount] = useState(CATALOG_PAGE_SIZE);
   const favorites = useVenueFavorites();
   const loadFavorites = favorites.load;
-  // After a booking the free-table counts change: reload the list quietly (no skeletons).
+  const moreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadingMoreRef = useRef(false);
+  const nextCursorRef = useRef<string | undefined>(undefined);
+  /** Bumped when the first page starts so a late "load more" cannot merge into a new filter. */
+  const queryGenerationRef = useRef(0);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    nextCursorRef.current = nextCursor;
+  }, [nextCursor]);
+
+  const catalogQuery = useCallback(
+    (query: string, nextFilters: CatalogFilters, sort: SortOption, cursor?: string) => ({
+      ...catalogApiFilters(nextFilters),
+      q: query.trim() || undefined,
+      sort: CATALOG_SORT_API[sort],
+      limit: CATALOG_PAGE_SIZE,
+      cursor,
+    }),
+    [],
+  );
+
+  // After a booking the free-table counts change: reload the first page quietly.
   const quickBook = useCatalogQuickBook(() => {
-    fetchVenues("all")
-      .then(setVenues)
-      .catch(() => {
-        /* keep the last list */
-      });
+    setReloadKey((key) => key + 1);
   });
 
   // URL → state: adopt external URL changes (back/forward, links), but not our own writes,
@@ -239,13 +261,7 @@ function VenuesCatalogContent() {
     }
   }
 
-  // New search, filters or sorting start again from the first page.
   const resultsKey = catalogParams(searchQuery, filters, sortBy);
-  const [pagedKey, setPagedKey] = useState(resultsKey);
-  if (pagedKey !== resultsKey) {
-    setPagedKey(resultsKey);
-    setShownCount(CATALOG_PAGE_SIZE);
-  }
 
   // State → URL
   useEffect(() => {
@@ -285,12 +301,10 @@ function VenuesCatalogContent() {
     };
   }, [loadFavorites]);
 
-  // Venues, plus which of them take online bookings and the city names (both optional).
+  // Cities + optional bookable fallback once; catalog pages refetch on filters / reload.
   useEffect(() => {
     let alive = true;
     Promise.all([
-      fetchVenues("all"),
-      // Only the `bookable` flags are read, so the language of names does not matter.
       fetchMapPlaces("all", { includeGoogle: false, locale: "ru" })
         .then(
           (data) =>
@@ -302,27 +316,119 @@ function VenuesCatalogContent() {
         )
         .catch(() => null),
       fetchCities().catch(() => [] as City[]),
-    ])
-      .then(([data, bookable, cityList]) => {
-        if (!alive) return;
-        setVenues(data);
-        setBookableIds(bookable);
-        setCities(cityList);
-        setLoadError(false);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setVenues([]);
-        setLoadError(true);
-      })
-      .finally(() => {
-        if (!alive) return;
-        setLoading(false);
-      });
+    ]).then(([bookable, cityList]) => {
+      if (!alive) return;
+      setBookableIds(bookable);
+      setCities(cityList);
+    });
     return () => {
       alive = false;
     };
-  }, [reloadKey]);
+  }, []);
+
+  // First page (and quiet reloads): filters / sort / q go to GET /venues with cursor pages.
+  useEffect(() => {
+    // Invalidate any in-flight "load more" for the previous query immediately.
+    queryGenerationRef.current += 1;
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    loadingMoreRef.current = false;
+
+    let alive = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setLoading(true);
+      setLoadError(false);
+      setNextCursor(undefined);
+      setLoadingMore(false);
+      void fetchCatalogVenues({
+        ...catalogQuery(searchQuery, filters, sortBy),
+        signal: controller.signal,
+      })
+        .then((page) => {
+          if (!alive) return;
+          setVenues(page.venues);
+          setTotal(page.total);
+          setNextCursor(page.next_cursor);
+          setLoadError(false);
+        })
+        .catch((error: unknown) => {
+          if (!alive || (error instanceof DOMException && error.name === "AbortError")) return;
+          setVenues([]);
+          setTotal(0);
+          setNextCursor(undefined);
+          setLoadError(true);
+        })
+        .finally(() => {
+          if (alive) setLoading(false);
+        });
+    }, SEARCH_URL_DEBOUNCE_MS);
+    return () => {
+      alive = false;
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [catalogQuery, filters, reloadKey, searchQuery, sortBy]);
+
+  const loadMore = useCallback(async () => {
+    const cursor = nextCursorRef.current;
+    if (!cursor || loadingMoreRef.current) return;
+    const generation = queryGenerationRef.current;
+    const controller = new AbortController();
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = controller;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const page = await fetchCatalogVenues({
+        ...catalogQuery(searchQuery, filters, sortBy, cursor),
+        signal: controller.signal,
+      });
+      if (catalogPageIsStale(generation, queryGenerationRef.current)) return;
+      setVenues((prev) => mergeCatalogPages(prev, page.venues));
+      setTotal(page.total);
+      setNextCursor(page.next_cursor);
+    } catch (error: unknown) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      /* keep the list already shown; the button stays for a retry */
+    } finally {
+      if (loadMoreAbortRef.current === controller) loadMoreAbortRef.current = null;
+      if (!catalogPageIsStale(generation, queryGenerationRef.current)) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [catalogQuery, filters, searchQuery, sortBy]);
+
+  // Map view needs every matching pin: keep paging until the cursor ends.
+  useEffect(() => {
+    if (viewMode !== "map" || loading || !nextCursor || loadingMore) return;
+    void loadMore();
+  }, [viewMode, loading, nextCursor, loadingMore, loadMore]);
+
+  // Infinite scroll near "Show more" (grid / list). Arm after a beat so the first
+  // paint does not load page 2 while the sentinel is still on screen.
+  useEffect(() => {
+    if (viewMode === "map" || !nextCursor) return;
+    const node = moreSentinelRef.current;
+    if (!node) return;
+    let armed = false;
+    const arm = window.setTimeout(() => {
+      armed = true;
+    }, 900);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!armed) return;
+        if (entries.some((entry) => entry.isIntersecting)) void loadMore();
+      },
+      { rootMargin: "160px 0px" },
+    );
+    observer.observe(node);
+    return () => {
+      window.clearTimeout(arm);
+      observer.disconnect();
+    };
+  }, [viewMode, nextCursor, venues.length, loadMore]);
 
   const retryLoad = () => {
     setLoading(true);
@@ -335,14 +441,17 @@ function VenuesCatalogContent() {
     return city ? pickLocale(city.name, locale) : null;
   };
 
-  // Cities that have venues in the catalog (the city picker offers only those).
+  // Cities with partner venues (available) plus any city still selected in the URL.
   const venueCities = useMemo(() => {
-    const ids = Array.from(new Set(venues.map((venue) => venue.city_id)));
-    return ids.map((id) => {
+    const ids = new Set(
+      cities.filter((city) => city.available || city.id === filters.city).map((city) => city.id),
+    );
+    for (const venue of venues) ids.add(venue.city_id);
+    return Array.from(ids).map((id) => {
       const city = cities.find((item) => item.id === id);
       return { id, name: city ? pickLocale(city.name, locale) : id };
     });
-  }, [venues, cities, locale]);
+  }, [cities, filters.city, venues, locale]);
 
   // Picked city → its name; all cities: the only one there is, else the country.
   const catalogPlace =
@@ -361,38 +470,25 @@ function VenuesCatalogContent() {
     );
   };
 
-  const resultsFor = (next: CatalogFilters, sort: SortOption): Venue[] => {
-    const bookable = (venue: Venue) => isCatalogVenueBookable(venue, bookableIds);
-    const freeTables = (venue: Venue) => (bookable(venue) ? venue.free_tables : -1);
-    const filtered = venues.filter(
-      (venue) => matchesCatalogFilters(venue, next, bookable) && matchesVenueQuery(venue, searchQuery),
-    );
-    return [...filtered].sort((a, b) => {
-      if (sort === "rating") return b.rating - a.rating;
-      if (sort === "check_asc") return a.average_check - b.average_check;
-      if (sort === "check_desc") return b.average_check - a.average_check;
-      if (sort === "tables") return freeTables(b) - freeTables(a);
-      // recommended: prioritize available tables + high rating
-      const scoreA = a.rating * 10 + (freeTables(a) > 0 ? 5 : 0);
-      const scoreB = b.rating * 10 + (freeTables(b) > 0 ? 5 : 0);
-      return scoreB - scoreA;
-    });
-  };
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- resultsFor reads exactly these
-  const filteredVenues = useMemo(() => resultsFor(filters, sortBy), [venues, bookableIds, searchQuery, filters, sortBy]);
-  const visibleVenues = filteredVenues.slice(0, shownCount);
-  const moreCount = nextPageCount(visibleVenues.length, filteredVenues.length);
-  const resultIds = useMemo(() => new Set(filteredVenues.map((venue) => venue.id)), [filteredVenues]);
+  const moreCount = nextCursor
+    ? nextPageCount(venues.length, total) || Math.min(CATALOG_PAGE_SIZE, Math.max(0, total - venues.length)) || CATALOG_PAGE_SIZE
+    : 0;
+  const resultIds = useMemo(() => new Set(venues.map((venue) => venue.id)), [venues]);
   const favoriteIds = useMemo(() => new Set(favorites.ids), [favorites.ids]);
-  // The map opens on every venue of the picked city, so filtering does not jump it around.
-  const mapArea = useMemo(
-    () =>
-      venues
-        .filter((venue) => filters.city === CATALOG_ALL_CITIES || venue.city_id === filters.city)
-        .map((venue) => ({ lat: venue.lat, lng: venue.lng })),
-    [venues, filters.city],
-  );
+  // Fit the map on the picked city (or loaded pins) so filters do not jump the camera.
+  const mapArea = useMemo(() => {
+    if (filters.city !== CATALOG_ALL_CITIES) {
+      const city = cities.find((item) => item.id === filters.city);
+      if (city?.bounds) {
+        return [
+          { lat: city.bounds.south, lng: city.bounds.west },
+          { lat: city.bounds.north, lng: city.bounds.east },
+        ];
+      }
+      if (city?.center) return [city.center];
+    }
+    return venues.map((venue) => ({ lat: venue.lat, lng: venue.lng }));
+  }, [cities, filters.city, venues]);
 
   const clearFilters = () => {
     setSearchQuery("");
@@ -423,6 +519,16 @@ function VenuesCatalogContent() {
     list: copy.viewList,
     map: copy.viewMap,
   };
+
+  const countSheetDraft = useCallback(
+    async (draft: SheetDraft<SortOption>) => {
+      const page = await fetchCatalogVenues(
+        catalogQuery(searchQuery, { ...filters, city: draft.city, price: draft.price as CatalogPrice }, draft.sort),
+      );
+      return page.total;
+    },
+    [catalogQuery, filters, searchQuery],
+  );
 
   const toggle = (key: "open" | "free" | "topRated") => setFilters((f) => ({ ...f, [key]: !f[key] }));
 
@@ -464,14 +570,13 @@ function VenuesCatalogContent() {
     </ScrollerFade>
   );
 
-  const total = filteredVenues.length;
   const countLine = loading
     ? copy.loadingCount
     : loadError
       ? ""
-      : viewMode === "map" || total <= visibleVenues.length
+      : viewMode === "map" || !nextCursor || total <= venues.length
         ? `${copy.found} ${total} ${pluralForm(locale, total, copy.restaurants)}`
-        : fill(copy.shownOf, { shown: visibleVenues.length, total });
+        : fill(copy.shownOf, { shown: venues.length, total });
 
   const renderResults = () => {
     if (loading) {
@@ -537,7 +642,7 @@ function VenuesCatalogContent() {
     return (
       <>
         <div className={`cat-grid${viewMode === "list" ? " is-list" : ""}`}>
-          {visibleVenues.map((venue) => (
+          {venues.map((venue) => (
             <CatalogCard
               key={venue.id}
               venue={venue}
@@ -552,9 +657,10 @@ function VenuesCatalogContent() {
         </div>
         {moreCount > 0 ? (
           <div className="cat-more">
-            <Button variant="secondary" onClick={() => setShownCount((count) => count + moreCount)}>
+            <Button variant="secondary" disabled={loadingMore} onClick={() => void loadMore()}>
               {fill(copy.showMore, { count: moreCount })}
             </Button>
+            <div ref={moreSentinelRef} className="cat-more-sentinel" aria-hidden="true" />
           </div>
         ) : null}
       </>
@@ -678,9 +784,7 @@ function VenuesCatalogContent() {
         cities={cityOptions}
         prices={priceOptions}
         sorts={sortOptions}
-        countFor={(draft: SheetDraft<SortOption>) =>
-          resultsFor({ ...filters, city: draft.city, price: draft.price as CatalogPrice }, draft.sort).length
-        }
+        countFor={countSheetDraft}
         onApply={(draft) => {
           setFilters((f) => ({ ...f, city: draft.city, price: draft.price as CatalogPrice }));
           setSortBy(draft.sort);

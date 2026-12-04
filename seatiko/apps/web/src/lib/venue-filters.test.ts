@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Venue } from "./api";
 import {
   EMPTY_CATALOG_FILTERS,
+  catalogApiFilters,
   countCatalogFilters,
   TOP_RATED_MIN,
   hasCatalogFilters,
@@ -152,5 +153,26 @@ describe("catalog filters: open now, price, city", () => {
     const filters = { ...EMPTY_CATALOG_FILTERS, open: true, cuisines: ["wine", "pizza"] as const, price: 1 as const };
     expect(countCatalogFilters(filters)).toBe(4);
     expect(countCatalogFilters(filters, ["price", "city"])).toBe(1);
+  });
+
+  it("maps filters to GET /venues query fields", () => {
+    expect(
+      catalogApiFilters({
+        ...EMPTY_CATALOG_FILTERS,
+        open: true,
+        free: true,
+        topRated: true,
+        cuisines: ["moldovan", "grill"],
+        price: 2,
+        city: "city-balti",
+      }),
+    ).toEqual({
+      cityId: "city-balti",
+      free: true,
+      openNow: true,
+      minRating: TOP_RATED_MIN,
+      cuisine: ["moldovan", "grill"],
+      priceLevel: 2,
+    });
   });
 });

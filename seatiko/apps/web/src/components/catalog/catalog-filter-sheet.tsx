@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
 
@@ -16,8 +16,8 @@ type CatalogFilterSheetProps<Sort extends string> = {
   cities: Option<string>[];
   prices: Option<number>[];
   sorts: Option<Sort>[];
-  /** How many venues the draft would show (for "Show N"). */
-  countFor: (draft: SheetDraft<Sort>) => number;
+  /** How many venues the draft would show (for "Show N"); may hit the API. */
+  countFor: (draft: SheetDraft<Sort>) => number | Promise<number>;
   onApply: (draft: SheetDraft<Sort>) => void;
   copy: {
     title: string;
@@ -50,7 +50,25 @@ function SheetContent<Sort extends string>({
   copy,
 }: CatalogFilterSheetProps<Sort>) {
   const [draft, setDraft] = useState(initial);
-  const count = countFor(draft);
+  const [count, setCount] = useState<number | null>(null);
+  const [countKey, setCountKey] = useState(0);
+
+  // Re-count when the draft changes (GET /venues total for the sheet apply label).
+  useEffect(() => {
+    let alive = true;
+    const result = countFor(draft);
+    void Promise.resolve(result).then(
+      (value) => {
+        if (alive) setCount(value);
+      },
+      () => {
+        if (alive) setCount(null);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [countFor, draft, countKey]);
 
   function group<V extends string | number>(
     id: string,
@@ -71,7 +89,11 @@ function SheetContent<Sort extends string>({
               type="button"
               className="chip"
               aria-pressed={option.value === value}
-              onClick={() => pick(option.value)}
+              onClick={() => {
+                setCount(null);
+                pick(option.value);
+                setCountKey((key) => key + 1);
+              }}
             >
               {option.label}
             </button>
@@ -80,6 +102,8 @@ function SheetContent<Sort extends string>({
       </div>
     );
   }
+
+  const applyLabel = copy.apply.replace("{count}", count == null ? "…" : String(count));
 
   return (
     <ModalShell open onClose={onClose} size="sm" labelledBy="cat-sheet-title" className="cat-sheet">
@@ -92,16 +116,24 @@ function SheetContent<Sort extends string>({
         {group("cat-sheet-sort", copy.sort, sorts, draft.sort, (sort) => setDraft((d) => ({ ...d, sort })))}
       </ModalBody>
       <ModalFooter>
-        <Button variant="secondary" onClick={() => setDraft(defaults)}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setCount(null);
+            setDraft(defaults);
+            setCountKey((key) => key + 1);
+          }}
+        >
           {copy.reset}
         </Button>
         <Button
+          disabled={count == null}
           onClick={() => {
             onApply(draft);
             onClose();
           }}
         >
-          {copy.apply.replace("{count}", String(count))}
+          {applyLabel}
         </Button>
       </ModalFooter>
     </ModalShell>
