@@ -234,6 +234,27 @@ html[data-theme="light"] .cs-row { border-color: #e2e8e2; }
   white-space: nowrap;
 }
 html[data-theme="light"] .cs-pill { color: #8a5a0c; background: #fbf0d9; }
+.cs-pill.is-declined,
+.cs-pill.is-expired { color: #f08a7e; background: color-mix(in srgb, #f08a7e 14%, transparent); }
+html[data-theme="light"] .cs-pill.is-declined,
+html[data-theme="light"] .cs-pill.is-expired { color: #a3352a; background: #fbe3df; }
+.cs-pill.is-pending { color: #7cb8f0; background: color-mix(in srgb, #7cb8f0 15%, transparent); }
+html[data-theme="light"] .cs-pill.is-pending { color: #1e5a96; background: #e1edfa; }
+
+/* Not on the team yet (invited, declined, asks to join): the status and its answer buttons take the
+   place of today's shift and the on-shift switch. Labels never wrap; the buttons move under the
+   status when the row is narrow. */
+.cs-answer {
+  grid-area: today-start / today-start / state-end / state-end;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+.cs-answer-actions { display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.cs-answer-actions .btn { white-space: nowrap; }
 
 /* ---------- Remove dialog ---------- */
 

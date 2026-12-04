@@ -1669,9 +1669,33 @@ export type StaffMember = {
   email: string;
   /** Venue role key (see VenueRole.key). */
   role: string;
+  /** INVITED | DECLINED | PENDING_APPROVAL (asked by the shift QR) | ACTIVE | REVOKED */
   status: string;
   on_shift?: boolean;
+  phone?: string;
   created_at: string;
+  /** Invitation by email (BACKEND_TASKS №15): when it was (last) sent and until when its link works. */
+  invited_at?: string;
+  invite_expires_at?: string;
+  accepted_at?: string;
+};
+
+/** An invitation as the /staff/join page shows it (BACKEND_TASKS №15). */
+export type StaffInvite = {
+  id: string;
+  venue_id: string;
+  venue_name: LocalizedString;
+  role: string;
+  /** The owner's name of the role; "" = the preset name of `role`. */
+  role_name: string;
+  role_color?: string;
+  name?: string;
+  email: string;
+  invited_by_name: string;
+  invited_at?: string;
+  expires_at?: string;
+  /** An account with this address exists: sign in to accept (else sign up from the link). */
+  account_exists: boolean;
 };
 
 export type WorkShift = {
@@ -1896,16 +1920,99 @@ export async function fetchVenueAnalytics(
   return data.analytics;
 }
 
+/**
+ * Invites by email: the person gets a link and joins only after accepting it (an existing account
+ * is also told in the app). `locale` is the email's language for an address without an account.
+ */
 export async function inviteVenueStaff(
   venueId: string,
   email: string,
   name?: string,
   role?: string,
+  locale?: string,
 ): Promise<StaffMember> {
   const data = await apiFetch<{ staff: StaffMember }>(
     `/api/v1/restaurant/venues/${venueId}/staff/invite`,
-    { method: "POST", body: { email, name, role } },
+    { method: "POST", body: { email, name, role, locale } },
   );
+  return data.staff;
+}
+
+/** «Отправить ещё раз»: a new link (the old one stops working); also invites again after a decline. 409 too_soon. */
+export async function resendVenueStaffInvite(venueId: string, staffId: string, locale?: string): Promise<StaffMember> {
+  const data = await apiFetch<{ staff: StaffMember }>(`/api/v1/restaurant/venues/${venueId}/staff/${staffId}/resend-invite`, {
+    method: "POST",
+    body: { locale },
+  });
+  return data.staff;
+}
+
+/** Accepts someone who asked to join by the shift QR, in their current role. */
+export async function approveVenueStaffJoin(venueId: string, staffId: string, role?: string): Promise<StaffMember> {
+  const data = await apiFetch<{ staff: StaffMember }>(`/api/v1/restaurant/venues/${venueId}/staff/${staffId}/approve`, {
+    method: "POST",
+    body: role ? { role } : {},
+  });
+  return data.staff;
+}
+
+/** Drops a request to join; the person may scan the QR again. */
+export async function declineVenueStaffJoin(venueId: string, staffId: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>(`/api/v1/restaurant/venues/${venueId}/staff/${staffId}/decline`, { method: "POST" });
+}
+
+// —— The invited person's side (/staff/join, BACKEND_TASKS №15) ——
+
+/** What an invitation link is for; 404 invite_not_found, 409 invite_used / invite_declined / invite_expired. */
+export async function previewStaffInvite(token: string): Promise<StaffInvite> {
+  const data = await apiFetch<{ invite: StaffInvite }>("/api/v1/staff/invites/preview", { method: "POST", body: { token }, auth: false });
+  return data.invite;
+}
+
+/** «Принять» by the link, signed in with the invited address (403 email_mismatch). */
+export async function acceptStaffInvite(token: string): Promise<StaffMember> {
+  const data = await apiFetch<{ staff: StaffMember }>("/api/v1/staff/invites/accept", { method: "POST", body: { token } });
+  return data.staff;
+}
+
+/** «Отклонить» by the link; no sign-in needed. */
+export async function declineStaffInvite(token: string): Promise<StaffMember> {
+  const data = await apiFetch<{ staff: StaffMember }>("/api/v1/staff/invites/decline", { method: "POST", body: { token }, auth: false });
+  return data.staff;
+}
+
+/** Signs up from the link with the invited address and joins the team (409 account_exists: sign in instead). */
+export async function registerByStaffInvite(input: {
+  token: string;
+  first_name: string;
+  last_name?: string;
+  password: string;
+  locale?: string;
+}): Promise<AuthResponse & { staff: StaffMember }> {
+  const data = await apiFetch<AuthResponse & { staff: StaffMember }>("/api/v1/staff/accept-invite", { method: "POST", body: input, auth: false });
+  setToken(data.token);
+  return data;
+}
+
+/** Open invitations to the signed-in person's address. */
+export async function fetchMyStaffInvites(): Promise<StaffInvite[]> {
+  const data = await apiFetch<{ invites: StaffInvite[] }>("/api/v1/staff/invites");
+  return data.invites ?? [];
+}
+
+export async function acceptStaffInviteById(id: string): Promise<StaffMember> {
+  const data = await apiFetch<{ staff: StaffMember }>(`/api/v1/staff/invites/${encodeURIComponent(id)}/accept`, { method: "POST" });
+  return data.staff;
+}
+
+export async function declineStaffInviteById(id: string): Promise<StaffMember> {
+  const data = await apiFetch<{ staff: StaffMember }>(`/api/v1/staff/invites/${encodeURIComponent(id)}/decline`, { method: "POST" });
+  return data.staff;
+}
+
+/** Asks to join the venue of a scanned shift QR (the owner approves); 400 invalid_qr, 409 qr_expired / already_member. */
+export async function requestStaffJoin(qr: string, name?: string): Promise<StaffMember> {
+  const data = await apiFetch<{ staff: StaffMember }>("/api/v1/staff/request-join", { method: "POST", body: { qr, name } });
   return data.staff;
 }
 
@@ -2481,7 +2588,12 @@ export type NotificationKind =
   | "VENUE_SUSPENDED"
   | "VENUE_RESTORED"
   | "BOOKING_PAUSED_BY_ADMIN"
-  | "BOOKING_RESUMED_BY_ADMIN";
+  | "BOOKING_RESUMED_BY_ADMIN"
+  | "STAFF_INVITED"
+  | "STAFF_INVITE_ACCEPTED"
+  | "STAFF_INVITE_DECLINED"
+  | "STAFF_JOIN_REQUESTED"
+  | "STAFF_JOIN_APPROVED";
 
 /** In-app notification (GET /me/notifications, live via /me/notifications/stream). */
 export type AppNotification = {
@@ -2495,6 +2607,8 @@ export type AppNotification = {
   /** Moderation notifications (BACKEND_TASKS №76): the application and the reason or note. */
   application_id?: string;
   note?: string;
+  /** SHIFT_* and STAFF_*: the person the notification is about. */
+  staff_name?: string;
   at?: string;
   created_at: string;
   read_at?: string;

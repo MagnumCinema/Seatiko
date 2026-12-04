@@ -16,14 +16,17 @@ import { CabinetRolesCard } from "@/components/cabinet-roles";
 import { CabinetReports } from "@/components/cabinet-reports";
 import { SelectMenu } from "@/components/ui/select-menu";
 import {
+  ApiError,
+  approveVenueStaffJoin,
   assignVenueStaffRole,
+  declineVenueStaffJoin,
   deleteVenueWorkShift,
   inviteVenueStaff,
   listVenueRoles,
   listVenueStaff,
   listVenueWorkShifts,
   removeVenueStaff,
-  swapVenueWorkShiftStaff,
+  resendVenueStaffInvite,
   toggleVenueStaffShift,
   type StaffMember,
   type VenueRole,
@@ -36,10 +39,11 @@ import {
   filterTeam,
   inviteProblem,
   findMemberByEmail,
+  inviteExpired,
+  isJoining,
   memberInitials,
   memberName,
   memberStatus,
-  relinkInvite,
   removeMember,
   shiftsToday,
   sortTeam,
@@ -47,6 +51,7 @@ import {
   upcomingShiftsOf,
   type InviteProblem,
   type TeamApi,
+  type TeamCounts,
   type TeamFilters,
   type TeamStatusFilter,
 } from "@/lib/cabinet-team";
@@ -238,7 +243,7 @@ type TeamViewProps = {
   roles: VenueRole[];
   shifts: WorkShift[] | null;
   now: number;
-  counts: { all: number; onShift: number; invited: number };
+  counts: TeamCounts;
   presetNames: Record<string, string>;
   shiftsTabName: string;
   setStaff: (update: (prev: StaffMember[]) => StaffMember[]) => void;
@@ -268,9 +273,7 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
 
   const api: TeamApi = useMemo(
     () => ({
-      invite: (email, name, role) => inviteVenueStaff(venueId, email, name, role),
       remove: (id) => removeVenueStaff(venueId, id),
-      swapShift: (shiftId, staffId) => swapVenueWorkShiftStaff(venueId, shiftId, staffId),
       deleteShift: (shiftId) => deleteVenueWorkShift(venueId, shiftId),
     }),
     [venueId],
@@ -329,21 +332,41 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
     }
   }
 
-  async function recheck(member: StaffMember) {
+  /** «Отправить ещё раз» / «Пригласить снова»: a new link by email (the old one stops working). */
+  async function resend(member: StaffMember) {
     setBusy(member.id, true);
     notify(null);
     try {
-      const ahead = shifts ? upcomingShiftsOf(shifts, member.id, today, nowMin) : [];
-      const result = await relinkInvite(api, member, ahead);
-      if (result.kind === "still_invited") {
-        notify({ kind: "info", text: fill(t.recheckStill, { email: member.email }) });
-        return;
+      const updated = await resendVenueStaffInvite(venueId, member.id, locale);
+      setStaff((prev) => prev.map((m) => (m.id === member.id ? { ...m, ...updated } : m)));
+      notify({ kind: "success", text: fill(t.resent, { email: member.email }) });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "too_soon") {
+        notify({ kind: "info", text: fill(t.tooSoon, { seconds: err.retryAfter ?? 60 }) });
+      } else {
+        notify({ kind: "error", text: t.actionFailed });
+        void reload().catch(() => {});
       }
-      await reload().catch(() => {});
-      const parts = [fill(t.recheckLinked, { email: member.email })];
-      if (result.moved) parts.push(fill(t.recheckMoved, { count: result.moved }));
-      if (result.failed) parts.push(fill(t.recheckMoveFailed, { count: result.failed, shifts: shiftsTabName }));
-      notify({ kind: result.failed ? "error" : "success", text: parts.join(" ") });
+    } finally {
+      setBusy(member.id, false);
+    }
+  }
+
+  /** A request from the shift QR: «Принять» in the role chosen in the row, or «Отклонить». */
+  async function answerRequest(member: StaffMember, approve: boolean) {
+    const name = memberName(member);
+    setBusy(member.id, true);
+    notify(null);
+    try {
+      if (approve) {
+        const joined = await approveVenueStaffJoin(venueId, member.id, member.role);
+        setStaff((prev) => sortTeam(prev.map((m) => (m.id === member.id ? { ...m, ...joined } : m)), roles));
+        notify({ kind: "success", text: fill(t.approved, { name }) });
+      } else {
+        await declineVenueStaffJoin(venueId, member.id);
+        setStaff((prev) => prev.filter((m) => m.id !== member.id));
+        notify({ kind: "success", text: fill(t.requestDeclined, { name }) });
+      }
     } catch {
       notify({ kind: "error", text: t.actionFailed });
       void reload().catch(() => {});
@@ -361,6 +384,7 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
             <span>{fill(t.summaryTeam, { count: counts.all })}</span>
             <span>{fill(t.summaryOnShift, { count: counts.onShift })}</span>
             {counts.invited > 0 && <span>{fill(t.summaryInvited, { count: counts.invited })}</span>}
+            {counts.pending > 0 && <span>{fill(t.summaryPending, { count: counts.pending })}</span>}
           </p>
         </div>
         {!formOpen && staff.length > 0 && (
@@ -378,14 +402,10 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
           presetNames={presetNames}
           onCancel={() => setFormOpen(false)}
           onInvite={async (email, name, role) => {
-            const created = await inviteVenueStaff(venueId, email, name, role);
+            const created = await inviteVenueStaff(venueId, email, name, role, locale);
             setStaff((prev) => sortTeam([...prev, created], roles));
             setFormOpen(false);
-            notify(
-              created.status === "ACTIVE"
-                ? { kind: "success", text: fill(t.addedActive, { name: memberName(created) }) }
-                : { kind: "info", text: fill(t.addedInvited, { email: created.email }) },
-            );
+            notify({ kind: "info", text: fill(t.addedInvited, { email: created.email }) });
           }}
         />
       )}
@@ -432,6 +452,10 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
                 const busy = busyIds.has(member.id);
                 const todays = shifts ? shiftsToday(shifts, member.id, today) : null;
                 const color = roleColor(member.role, roles);
+                const joining = isJoining(status);
+                const expired = inviteExpired(member, now);
+                const sinceRaw = joining ? (status === "pending" ? member.created_at : member.invited_at ?? member.created_at) : "";
+                const since = sinceRaw && Number.isFinite(Date.parse(sinceRaw)) ? dateFormat.format(new Date(sinceRaw)) : "";
                 return (
                   <li key={member.id} className={`cs-row is-${status}`} aria-busy={busy || undefined}>
                     <span className="cs-avatar" style={{ "--role-color": color } as CSSProperties} aria-hidden="true">
@@ -442,9 +466,7 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
                       <a href={`mailto:${member.email}`} title={fill(t.writeTo, { name })}>
                         {member.email}
                       </a>
-                      {status === "invited" && Number.isFinite(Date.parse(member.created_at)) && (
-                        <small>{fill(t.invitedSince, { date: dateFormat.format(new Date(member.created_at)) })}</small>
-                      )}
+                      {since && <small>{fill(status === "pending" ? t.requestedSince : t.invitedSince, { date: since })}</small>}
                     </div>
                     <div className="cs-role">
                       <SelectMenu
@@ -456,49 +478,75 @@ function TeamView({ venueId, staff, roles, shifts, now, counts, presetNames, shi
                         options={roleOptions(member.role)}
                       />
                     </div>
-                    {status === "invited" ? (
-                      <p className="cs-today">
-                        <span className="cs-pill">{t.invitedPill}</span>
-                      </p>
-                    ) : (
-                      <p className="cs-today">
-                        <ClockIcon />
-                        <span>
-                          {todays === null
-                            ? "—"
-                            : todays.length
-                              ? fill(t.todayShift, { time: todays.map((s) => `${s.start_time}–${s.end_time}`).join(", ") })
-                              : t.noShiftToday}
+                    {joining ? (
+                      <div className="cs-answer">
+                        <span className={`cs-pill is-${expired ? "expired" : status}`}>
+                          {expired ? t.expiredPill : status === "declined" ? t.declinedPill : status === "pending" ? t.pendingPill : t.invitedPill}
                         </span>
-                      </p>
+                        <span className="cs-answer-actions">
+                          {status === "pending" ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn--primary btn--sm cs-btn"
+                                disabled={busy}
+                                aria-label={fill(t.approveLabel, { name })}
+                                onClick={() => void answerRequest(member, true)}
+                              >
+                                {t.approve}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--secondary btn--sm cs-btn"
+                                disabled={busy}
+                                aria-label={fill(t.declineRequestLabel, { name })}
+                                onClick={() => void answerRequest(member, false)}
+                              >
+                                {t.declineRequest}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn--secondary btn--sm cs-btn"
+                              disabled={busy}
+                              title={t.resendHint}
+                              aria-label={`${status === "declined" ? t.reinvite : t.resend}: ${name}`}
+                              onClick={() => void resend(member)}
+                            >
+                              {status === "declined" ? t.reinvite : t.resend}
+                            </button>
+                          )}
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="cs-today">
+                          <ClockIcon />
+                          <span>
+                            {todays === null
+                              ? "—"
+                              : todays.length
+                                ? fill(t.todayShift, { time: todays.map((s) => `${s.start_time}–${s.end_time}`).join(", ") })
+                                : t.noShiftToday}
+                          </span>
+                        </p>
+                        <div className="cs-state">
+                          <label className="cabinet-role-switch cs-switch" title={t.onShiftHint}>
+                            <input
+                              type="checkbox"
+                              role="switch"
+                              aria-label={`${t.onShift}: ${name}`}
+                              checked={status === "on_shift"}
+                              disabled={busy}
+                              onChange={(e) => void toggleOnShift(member, e.target.checked)}
+                            />
+                            <span className="cabinet-role-switch-track" aria-hidden="true" />
+                            <span className="cabinet-role-switch-label">{t.onShift}</span>
+                          </label>
+                        </div>
+                      </>
                     )}
-                    <div className="cs-state">
-                      {status === "invited" ? (
-                        <button
-                          type="button"
-                          className="btn btn--secondary btn--sm cs-btn"
-                          disabled={busy}
-                          title={t.recheckHint}
-                          aria-label={`${t.recheck}: ${name}`}
-                          onClick={() => void recheck(member)}
-                        >
-                          {t.recheck}
-                        </button>
-                      ) : (
-                        <label className="cabinet-role-switch cs-switch" title={t.onShiftHint}>
-                          <input
-                            type="checkbox"
-                            role="switch"
-                            aria-label={`${t.onShift}: ${name}`}
-                            checked={status === "on_shift"}
-                            disabled={busy}
-                            onChange={(e) => void toggleOnShift(member, e.target.checked)}
-                          />
-                          <span className="cabinet-role-switch-track" aria-hidden="true" />
-                          <span className="cabinet-role-switch-label">{t.onShift}</span>
-                        </label>
-                      )}
-                    </div>
                     <button
                       type="button"
                       className="btn btn--danger-outline btn--sm btn--icon cs-remove"
@@ -547,7 +595,7 @@ function TeamToolbar({
 }: {
   filters: TeamFilters;
   onFilters: (f: TeamFilters) => void;
-  counts: { all: number; onShift: number; invited: number };
+  counts: TeamCounts;
   roleOptions: { value: string; label: string; color?: string }[];
 }) {
   const { locale } = useLocale();
@@ -557,6 +605,9 @@ function TeamToolbar({
     { id: "on_shift", label: t.filterOnShift, count: counts.onShift },
     ...(counts.invited > 0 || filters.status === "invited"
       ? [{ id: "invited" as const, label: t.filterInvited, count: counts.invited }]
+      : []),
+    ...(counts.pending > 0 || filters.status === "pending"
+      ? [{ id: "pending" as const, label: t.filterPending, count: counts.pending }]
       : []),
   ];
   return (
@@ -635,7 +686,7 @@ function InviteForm({
   const problem: InviteProblem | null = inviteProblem(email, staff);
   // An empty field only complains after a submit; a typed one as soon as it is wrong.
   const shown = touched || (problem !== "empty" && email.includes("@")) ? problem : null;
-  const duplicate = problem === "duplicate" ? findMemberByEmail(staff, email) : undefined;
+  const duplicate = problem === "duplicate" || problem === "declined" ? findMemberByEmail(staff, email) : undefined;
   const errorText =
     shown === "empty"
       ? t.errEmailEmpty
@@ -643,7 +694,9 @@ function InviteForm({
         ? t.errEmailInvalid
         : shown === "duplicate" && duplicate
           ? fill(t.errDuplicate, { name: memberName(duplicate) })
-          : "";
+          : shown === "declined" && duplicate
+            ? fill(t.errDeclined, { name: memberName(duplicate) })
+            : "";
 
   async function submit() {
     setTouched(true);

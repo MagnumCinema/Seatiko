@@ -5,12 +5,13 @@ import {
   fillTemplate,
   filterTeam,
   findMemberByEmail,
+  inviteExpired,
   inviteProblem,
+  isJoining,
   isValidEmail,
   memberInitials,
   memberName,
   memberStatus,
-  relinkInvite,
   removeMember,
   shiftsToday,
   sortTeam,
@@ -107,24 +108,43 @@ describe("isValidEmail / inviteProblem", () => {
     expect(inviteProblem("ION@mail.md", staff)).toBe("duplicate");
     expect(inviteProblem("ana@mail.md", staff)).toBeNull();
   });
+
+  it("sends a declined address to «invite again» in its row instead of a second copy", () => {
+    const staff = [member("a", { email: "ion@mail.md", status: "DECLINED" })];
+    expect(inviteProblem("ion@mail.md", staff)).toBe("declined");
+  });
 });
 
 describe("memberStatus / teamCounts", () => {
-  it("tells invited, on shift and active people apart", () => {
+  it("tells invited, declined, pending, on shift and active people apart", () => {
     expect(memberStatus(member("a", { status: "INVITED", on_shift: true }))).toBe("invited");
+    expect(memberStatus(member("a", { status: "DECLINED" }))).toBe("declined");
+    expect(memberStatus(member("a", { status: "PENDING_APPROVAL" }))).toBe("pending");
     expect(memberStatus(member("a", { on_shift: true }))).toBe("on_shift");
     expect(memberStatus(member("a"))).toBe("active");
     expect(memberStatus(member("a", { status: "REVOKED" }))).toBe("revoked");
+    expect(["invited", "declined", "pending"].every((s) => isJoining(s as never))).toBe(true);
+    expect(isJoining("active") || isJoining("revoked")).toBe(false);
   });
 
-  it("counts the team by status", () => {
+  it("counts the team by status: invitations (open or declined) and requests apart", () => {
     const staff = [
       member("a", { on_shift: true }),
       member("b"),
       member("c", { status: "INVITED" }),
       member("d", { on_shift: true }),
+      member("e", { status: "DECLINED" }),
+      member("f", { status: "PENDING_APPROVAL" }),
     ];
-    expect(teamCounts(staff)).toEqual({ all: 4, onShift: 2, invited: 1 });
+    expect(teamCounts(staff)).toEqual({ all: 6, onShift: 2, invited: 2, pending: 1 });
+  });
+
+  it("knows when an invitation link has run out", () => {
+    const now = Date.parse("2026-12-08T10:00:00Z");
+    expect(inviteExpired(member("a", { status: "INVITED", invite_expires_at: "2026-12-08T10:00:00Z" }), now)).toBe(true);
+    expect(inviteExpired(member("a", { status: "INVITED", invite_expires_at: "2026-12-08T10:00:01Z" }), now)).toBe(false);
+    expect(inviteExpired(member("a", { status: "DECLINED", invite_expires_at: "2026-12-01T10:00:00Z" }), now)).toBe(false);
+    expect(inviteExpired(member("a", { status: "INVITED" }), now)).toBe(false);
   });
 });
 
@@ -133,18 +153,22 @@ describe("filterTeam", () => {
     member("a", { name: "Ioana Ciobanu", email: "ionela@seatiko.md", role: "waiter", on_shift: true }),
     member("b", { name: "Андрей Попа", email: "andrei@seatiko.md", role: "cook" }),
     member("c", { name: "Ștefan Rusu", email: "stefan@seatiko.md", role: "waiter", status: "INVITED" }),
+    member("d", { name: "Vasile", email: "vasile@seatiko.md", role: "cook", status: "DECLINED" }),
+    member("e", { name: "Mihai", email: "mihai@seatiko.md", role: "waiter", status: "PENDING_APPROVAL" }),
   ];
 
   it("matches every word in the name or email, without case or diacritics", () => {
     expect(filterTeam(staff, { query: "stefan", role: "all", status: "all" }).map((m) => m.id)).toEqual(["c"]);
     expect(filterTeam(staff, { query: "андрей попа", role: "all", status: "all" }).map((m) => m.id)).toEqual(["b"]);
-    expect(filterTeam(staff, { query: "SEATIKO.md", role: "all", status: "all" })).toHaveLength(3);
+    expect(filterTeam(staff, { query: "SEATIKO.md", role: "all", status: "all" })).toHaveLength(5);
     expect(filterTeam(staff, { query: "ioana rusu", role: "all", status: "all" })).toHaveLength(0);
   });
 
   it("filters by role and status together", () => {
-    expect(filterTeam(staff, { query: "", role: "waiter", status: "all" }).map((m) => m.id)).toEqual(["a", "c"]);
+    expect(filterTeam(staff, { query: "", role: "waiter", status: "all" }).map((m) => m.id)).toEqual(["a", "c", "e"]);
     expect(filterTeam(staff, { query: "", role: "waiter", status: "invited" }).map((m) => m.id)).toEqual(["c"]);
+    expect(filterTeam(staff, { query: "", role: "all", status: "invited" }).map((m) => m.id)).toEqual(["c", "d"]);
+    expect(filterTeam(staff, { query: "", role: "all", status: "pending" }).map((m) => m.id)).toEqual(["e"]);
     expect(filterTeam(staff, { query: "", role: "all", status: "on_shift" }).map((m) => m.id)).toEqual(["a"]);
   });
 });
@@ -202,21 +226,13 @@ describe("shiftsToday / upcomingShiftsOf", () => {
   });
 });
 
-/** A fake API that records calls, for the invite re-check and removal flows. */
-function fakeApi(created: StaffMember, opts: { failSwap?: string[]; failDelete?: string[]; failRemove?: string[] } = {}) {
+/** A fake API that records calls, for the removal flow. */
+function fakeApi(opts: { failDelete?: string[]; failRemove?: string[] } = {}) {
   const calls: string[] = [];
   const api: TeamApi = {
-    invite: async (email, name, roleKey) => {
-      calls.push(`invite ${email} ${name} ${roleKey}`);
-      return created;
-    },
     remove: async (id) => {
       calls.push(`remove ${id}`);
       if (opts.failRemove?.includes(id)) throw new Error("remove failed");
-    },
-    swapShift: async (shiftId, staffId) => {
-      calls.push(`swap ${shiftId} ${staffId}`);
-      if (opts.failSwap?.includes(shiftId)) throw new Error("overlap");
     },
     deleteShift: async (shiftId) => {
       calls.push(`delete ${shiftId}`);
@@ -226,35 +242,16 @@ function fakeApi(created: StaffMember, opts: { failSwap?: string[]; failDelete?:
   return { api, calls };
 }
 
-describe("relinkInvite", () => {
-  const invited = member("old", { name: "Ion", email: "ion@mail.md", role: "cook", status: "INVITED" });
-  const ahead = [shift("s1", "old", "2026-11-27", "10:00", "18:00"), shift("s2", "old", "2026-11-28", "10:00", "18:00")];
-
-  it("links an invite whose email now has an account and moves its shifts", async () => {
-    const { api, calls } = fakeApi(member("new", { email: "ion@mail.md", role: "cook", status: "ACTIVE" }), { failSwap: ["s2"] });
-    const result = await relinkInvite(api, invited, ahead);
-    expect(result).toEqual({ kind: "linked", member: expect.objectContaining({ id: "new" }), moved: 1, failed: 1 });
-    expect(calls).toEqual(["invite ion@mail.md Ion cook", "swap s1 new", "swap s2 new", "remove old"]);
-  });
-
-  it("drops the duplicate when there is still no account", async () => {
-    const { api, calls } = fakeApi(member("dup", { email: "ion@mail.md", status: "INVITED" }));
-    const result = await relinkInvite(api, invited, ahead);
-    expect(result).toEqual({ kind: "still_invited" });
-    expect(calls).toEqual(["invite ion@mail.md Ion cook", "remove dup"]);
-  });
-});
-
 describe("removeMember", () => {
   it("removes the member first, then the chosen shifts, and counts failures", async () => {
-    const { api, calls } = fakeApi(member("x"), { failDelete: ["s2"] });
+    const { api, calls } = fakeApi({ failDelete: ["s2"] });
     const result = await removeMember(api, member("a"), ["s1", "s2"]);
     expect(result).toEqual({ deletedShifts: 1, failedShifts: 1 });
     expect(calls).toEqual(["remove a", "delete s1", "delete s2"]);
   });
 
   it("keeps the shifts when the member could not be removed", async () => {
-    const { api, calls } = fakeApi(member("x"), { failRemove: ["a"] });
+    const { api, calls } = fakeApi({ failRemove: ["a"] });
     await expect(removeMember(api, member("a"), ["s1"])).rejects.toThrow("remove failed");
     expect(calls).toEqual(["remove a"]);
   });

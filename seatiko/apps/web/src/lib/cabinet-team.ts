@@ -3,9 +3,9 @@ import { normalizeSearch } from "@/lib/cabinet-bookings";
 import { plannerRoles, sortRoles } from "@/lib/venue-roles";
 
 /**
- * Team list of the owner cabinet («Сотрудники»): names, invite checks, filters and the
- * two flows that work around the missing invite acceptance (BACKEND_TASKS №15).
- * Pure functions, no React.
+ * Team list of the owner cabinet («Сотрудники»): names, invite checks, statuses, filters and the
+ * removal flow. People join by accepting an emailed invitation or by a request from the shift QR
+ * the owner approves (BACKEND_TASKS №15). Pure functions, no React.
  */
 
 /** The member's name, else the part of the email before "@". */
@@ -35,46 +35,73 @@ export function findMemberByEmail(staff: StaffMember[], email: string): StaffMem
   return staff.find((m) => normalizeEmail(m.email) === target);
 }
 
-export type InviteProblem = "empty" | "invalid" | "duplicate";
+/** "declined": the address is in the list with a declined invitation — invite again from its row. */
+export type InviteProblem = "empty" | "invalid" | "duplicate" | "declined";
 
-/** Why an invite cannot be sent yet (the API itself would accept a second copy of a teammate). */
+/** Why an invite cannot be sent from the form (the API keeps one membership per address). */
 export function inviteProblem(email: string, staff: StaffMember[]): InviteProblem | null {
   if (!email.trim()) return "empty";
   if (!isValidEmail(email)) return "invalid";
-  if (findMemberByEmail(staff, email)) return "duplicate";
+  const existing = findMemberByEmail(staff, email);
+  if (existing) return existing.status === "DECLINED" ? "declined" : "duplicate";
   return null;
 }
 
-export type MemberStatus = "invited" | "on_shift" | "active" | "revoked";
+/**
+ * invited: the emailed link waits for an answer; declined: the person said no; pending: asked to
+ * join by the shift QR and waits for the owner.
+ */
+export type MemberStatus = "invited" | "declined" | "pending" | "on_shift" | "active" | "revoked";
 
 export function memberStatus(m: Pick<StaffMember, "status" | "on_shift">): MemberStatus {
   if (m.status === "INVITED") return "invited";
+  if (m.status === "DECLINED") return "declined";
+  if (m.status === "PENDING_APPROVAL") return "pending";
   if (m.status === "REVOKED") return "revoked";
   return m.on_shift ? "on_shift" : "active";
 }
 
-export type TeamCounts = { all: number; onShift: number; invited: number };
+/** Not on the team yet: an invitation or a request still to be answered (or declined). */
+export const isJoining = (status: MemberStatus) => status === "invited" || status === "declined" || status === "pending";
+
+/** The invitation link of an INVITED member stopped working (it can be sent again). */
+export function inviteExpired(m: Pick<StaffMember, "status" | "invite_expires_at">, now: number): boolean {
+  if (m.status !== "INVITED" || !m.invite_expires_at) return false;
+  const until = Date.parse(m.invite_expires_at);
+  return Number.isFinite(until) && until <= now;
+}
+
+/** invited counts open and declined invitations; pending the QR requests waiting for the owner. */
+export type TeamCounts = { all: number; onShift: number; invited: number; pending: number };
 
 export function teamCounts(staff: StaffMember[]): TeamCounts {
   let onShift = 0;
   let invited = 0;
+  let pending = 0;
   for (const m of staff) {
     const status = memberStatus(m);
     if (status === "on_shift") onShift++;
-    if (status === "invited") invited++;
+    if (status === "invited" || status === "declined") invited++;
+    if (status === "pending") pending++;
   }
-  return { all: staff.length, onShift, invited };
+  return { all: staff.length, onShift, invited, pending };
 }
 
-export type TeamStatusFilter = "all" | "on_shift" | "invited";
+export type TeamStatusFilter = "all" | "on_shift" | "invited" | "pending";
 export type TeamFilters = { query: string; role: string; status: TeamStatusFilter };
+
+function matchesStatus(m: StaffMember, filter: TeamStatusFilter): boolean {
+  if (filter === "all") return true;
+  const status = memberStatus(m);
+  return filter === "invited" ? status === "invited" || status === "declined" : status === filter;
+}
 
 /** Every word of the query must appear in the name or the email (no case, no diacritics). */
 export function filterTeam(staff: StaffMember[], filters: TeamFilters): StaffMember[] {
   const words = normalizeSearch(filters.query).split(/\s+/).filter(Boolean);
   return staff.filter((m) => {
     if (filters.role !== "all" && m.role !== filters.role) return false;
-    if (filters.status !== "all" && memberStatus(m) !== filters.status) return false;
+    if (!matchesStatus(m, filters.status)) return false;
     if (!words.length) return true;
     const haystack = normalizeSearch(`${m.name ?? ""} ${m.email}`);
     return words.every((w) => haystack.includes(w));
@@ -125,42 +152,11 @@ export function upcomingShiftsOf(shifts: WorkShift[], staffId: string, today: st
     .sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time));
 }
 
-/** The API calls the two flows below need (injected so the flows are testable). */
+/** The API calls the removal needs (injected so the flow is testable). */
 export type TeamApi = {
-  invite: (email: string, name: string, role: string) => Promise<StaffMember>;
   remove: (staffId: string) => Promise<unknown>;
-  swapShift: (shiftId: string, staffId: string) => Promise<unknown>;
   deleteShift: (shiftId: string) => Promise<unknown>;
 };
-
-export type RelinkResult =
-  | { kind: "linked"; member: StaffMember; moved: number; failed: number }
-  | { kind: "still_invited" };
-
-/**
- * Nobody can accept an invite today, so an invited person stays INVITED even after signing
- * up. Inviting the same email again links an existing account at once: then the shifts still
- * ahead move to the new row and the old invite goes. Without an account the copy is dropped.
- */
-export async function relinkInvite(api: TeamApi, invited: StaffMember, shiftsAhead: WorkShift[]): Promise<RelinkResult> {
-  const created = await api.invite(invited.email, invited.name?.trim() ?? "", invited.role);
-  if (created.status !== "ACTIVE") {
-    await api.remove(created.id);
-    return { kind: "still_invited" };
-  }
-  let moved = 0;
-  let failed = 0;
-  for (const s of shiftsAhead) {
-    try {
-      await api.swapShift(s.id, created.id);
-      moved++;
-    } catch {
-      failed++;
-    }
-  }
-  await api.remove(invited.id);
-  return { kind: "linked", member: created, moved, failed };
-}
 
 /** Removes the member, then the shifts the owner chose to drop with them. */
 export async function removeMember(
