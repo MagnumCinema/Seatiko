@@ -596,6 +596,18 @@ html[data-theme="dark"] .panel-page:has(.ad-dashboard) .site-nav-primary.btn.btn
   }
 }
 
+/* Phones up to 500px: the name no longer fits next to language, theme, notifications and the menu button, so the chip is
+   icon-only as on the rest of the site (the name stays in its title and aria-label). */
+@media (max-width: 500px) {
+  .panel-page:has(.ad-dashboard) .site-nav-primary > span.site-nav-user-name {
+    display: none;
+  }
+  .panel-page:has(.ad-dashboard) .site-nav-primary {
+    min-inline-size: var(--nav-control-h, 34px);
+    padding-inline: 10px;
+  }
+}
+
 @media (max-width: 1100px) {
   .ad-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ad-crm-grid { grid-template-columns: 1fr; }

@@ -202,7 +202,7 @@ describe('person card (№80)', () => {
     expect(booked.status, JSON.stringify(booked.body)).toBe(201);
 
     const joined = await joinTeam(venue.venueId, venue.ownerToken, guest, { role: 'waiter' });
-    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    expect(joined.status, JSON.stringify(joined.body)).toBe(201);
 
     const card = await adm(`/people/${guest.user.id}`);
     expect(card.status, JSON.stringify(card.body)).toBe(200);

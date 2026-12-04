@@ -6490,6 +6490,48 @@ paths:
         default:
           $ref: '#/components/responses/APIError'
   /api/v1/admin/people/{id}:
+    get:
+      operationId: AdminGetPerson
+      summary: Admin Get Person
+      tags:
+        - Administration
+      description: Person card (role admin) with the profile, venues where the person is owner or staff, and recent
+        bookings and orders. Errors user_not_found (404).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  person:
+                    $ref: '#/components/schemas/AdminPerson'
+                  venues:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  reservations:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  orders:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        default:
+          $ref: '#/components/responses/APIError'
     patch:
       operationId: AdminUpdatePerson
       summary: Admin Update Person
