@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   CATALOG_SORT_API,
   CATALOG_VIEW_KEY,
+  catalogPageIsStale,
   mergeCatalogPages,
   nextPageCount,
   readCatalogView,
@@ -63,5 +64,10 @@ describe("show more", () => {
     const first = [venue("a"), venue("b")];
     expect(mergeCatalogPages(first, [venue("b"), venue("c")]).map((v) => v.id)).toEqual(["a", "b", "c"]);
     expect(mergeCatalogPages(first, []).map((v) => v.id)).toEqual(["a", "b"]);
+  });
+
+  it("marks a late page stale when the query generation moved on", () => {
+    expect(catalogPageIsStale(1, 1)).toBe(false);
+    expect(catalogPageIsStale(1, 2)).toBe(true);
   });
 });

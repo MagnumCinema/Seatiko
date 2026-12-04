@@ -53,3 +53,11 @@ export function mergeCatalogPages(prev: readonly Venue[], next: readonly Venue[]
   const added = next.filter((venue) => !seen.has(venue.id));
   return added.length === 0 ? [...prev] : [...prev, ...added];
 }
+
+/**
+ * True when a "load more" response belongs to an older filters/search/sort query.
+ * Bump `currentGeneration` when the first page starts so late pages are dropped.
+ */
+export function catalogPageIsStale(startedGeneration: number, currentGeneration: number): boolean {
+  return startedGeneration !== currentGeneration;
+}

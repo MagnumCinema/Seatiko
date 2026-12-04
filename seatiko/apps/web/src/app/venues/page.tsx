@@ -45,6 +45,7 @@ import { useVenueFavorites } from "@/lib/use-venue-favorites";
 import {
   CATALOG_PAGE_SIZE,
   CATALOG_SORT_API,
+  catalogPageIsStale,
   mergeCatalogPages,
   nextPageCount,
   readCatalogView,
@@ -223,6 +224,9 @@ function VenuesCatalogContent() {
   const moreSentinelRef = useRef<HTMLDivElement | null>(null);
   const loadingMoreRef = useRef(false);
   const nextCursorRef = useRef<string | undefined>(undefined);
+  /** Bumped when the first page starts so a late "load more" cannot merge into a new filter. */
+  const queryGenerationRef = useRef(0);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     nextCursorRef.current = nextCursor;
@@ -324,13 +328,18 @@ function VenuesCatalogContent() {
 
   // First page (and quiet reloads): filters / sort / q go to GET /venues with cursor pages.
   useEffect(() => {
+    // Invalidate any in-flight "load more" for the previous query immediately.
+    queryGenerationRef.current += 1;
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    loadingMoreRef.current = false;
+
     let alive = true;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
       setLoadError(false);
       setNextCursor(undefined);
-      loadingMoreRef.current = false;
       setLoadingMore(false);
       void fetchCatalogVenues({
         ...catalogQuery(searchQuery, filters, sortBy),
@@ -364,18 +373,30 @@ function VenuesCatalogContent() {
   const loadMore = useCallback(async () => {
     const cursor = nextCursorRef.current;
     if (!cursor || loadingMoreRef.current) return;
+    const generation = queryGenerationRef.current;
+    const controller = new AbortController();
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = controller;
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const page = await fetchCatalogVenues(catalogQuery(searchQuery, filters, sortBy, cursor));
+      const page = await fetchCatalogVenues({
+        ...catalogQuery(searchQuery, filters, sortBy, cursor),
+        signal: controller.signal,
+      });
+      if (catalogPageIsStale(generation, queryGenerationRef.current)) return;
       setVenues((prev) => mergeCatalogPages(prev, page.venues));
       setTotal(page.total);
       setNextCursor(page.next_cursor);
-    } catch {
+    } catch (error: unknown) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       /* keep the list already shown; the button stays for a retry */
     } finally {
-      loadingMoreRef.current = false;
-      setLoadingMore(false);
+      if (loadMoreAbortRef.current === controller) loadMoreAbortRef.current = null;
+      if (!catalogPageIsStale(generation, queryGenerationRef.current)) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
     }
   }, [catalogQuery, filters, searchQuery, sortBy]);
 
