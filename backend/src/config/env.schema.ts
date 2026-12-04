@@ -61,10 +61,19 @@ export const envSchema = z.object({
   /** Seed demo-state.json automatically on startup only when the users table is empty. */
   SEED_DEMO_ON_EMPTY_DB: z.stringbool().default(false),
 
-  /** Import cafes and restaurants from open data (OSM + Overture) at start and on schedule. */
+  /**
+   * Import cafes and restaurants from open data (OSM + Overture) in the background at
+   * start and on the nightly schedule. Off on Vercel (cold starts); prod uses the
+   * GitHub Actions `open-places` workflow instead.
+   */
   OPEN_PLACES_IMPORT: z.stringbool().default(!process.env.VERCEL),
-  /** City slugs to import, comma separated (balti,chisinau). */
-  OPEN_PLACES_CITIES: z.string().default('balti'),
+  /**
+   * City slugs to import, comma separated. Empty / `all` / `*` = every city in the
+   * `cities` table (BACKEND_TASKS №58). Independent of `cities.available`.
+   */
+  OPEN_PLACES_CITIES: z.string().default(''),
+  /** Pause between cities during import so Overpass / Overture stay within fair use. */
+  OPEN_PLACES_CITY_GAP_MS: z.coerce.number().int().min(0).default(5_000),
   /** Re-import when the last successful import is older than this. */
   OPEN_PLACES_REFRESH_DAYS: z.coerce.number().int().min(1).default(7),
   OVERPASS_URLS: z
