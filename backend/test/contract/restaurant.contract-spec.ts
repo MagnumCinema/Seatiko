@@ -1,4 +1,4 @@
-import { api, DEMO, login, newGuest, newOwner, pngBlob, VENUE_PROFILE as profile } from './client.js';
+import { api, DEMO, joinTeam, login, newGuest, newOwner, pngBlob, VENUE_PROFILE as profile } from './client.js';
 
 // Restaurant onboarding and cabinet, admin moderation and reports.
 
@@ -115,9 +115,9 @@ describe('restaurant onboarding → admin publish → cabinet', () => {
     // Someone else's venue.
     expect((await api('GET', '/api/v1/restaurant/venues/venue-1/analytics', { token: owner.token })).status).toBe(403);
 
-    // Staff: an existing user becomes active at once; a new email is invited, registers and accepts.
+    // Staff: an existing user is invited and joins on accepting; a new email is invited, registers and accepts.
     const existing = await newGuest('waiter');
-    const direct = await api('POST', `/api/v1/restaurant/venues/${venueId}/staff/invite`, { token: owner.token, body: { email: existing.email } });
+    const direct = await joinTeam(venueId, owner.token, existing);
     expect(direct.status).toBe(201);
     expect(direct.body.staff).toMatchObject({ venue_id: venueId, email: existing.email, status: 'ACTIVE' });
 

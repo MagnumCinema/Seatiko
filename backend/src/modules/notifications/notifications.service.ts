@@ -68,8 +68,14 @@ export type NotificationKind =
   | 'SHIFT_REQUEST_WITHDRAWN'
   /** To those who manage the team: someone scanned the shift QR and asks to join (`staff_name`, BACKEND_TASKS №15). */
   | 'STAFF_JOIN_REQUESTED'
-  /** To the invited account: a venue invites them to its team (BACKEND_TASKS №15). */
-  | 'STAFF_INVITED';
+  /** To the invited account: a venue invites them to its team; they accept or decline on /staff/join (BACKEND_TASKS №15). */
+  | 'STAFF_INVITED'
+  /** To those who manage the team: the invited person accepted (`staff_name`). */
+  | 'STAFF_INVITE_ACCEPTED'
+  /** To those who manage the team: the invited person declined (`staff_name`). */
+  | 'STAFF_INVITE_DECLINED'
+  /** To the person who scanned the shift QR: the owner accepted them to the team. */
+  | 'STAFF_JOIN_APPROVED';
 
 export type NotificationRef = {
   venueId?: string;

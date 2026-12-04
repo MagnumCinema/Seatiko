@@ -1,0 +1,109 @@
+/* /staff/join — an invitation to a venue team (BACKEND_TASKS №15). The card, fields, errors and
+   buttons come from the sign-in page (premium.css, login.css); these rules add the invitation facts
+   and the answer buttons. Colours are the auth-card tokens, so both themes follow. */
+
+.sj-card .login-header { margin-bottom: 18px; }
+
+.sj-facts {
+  display: grid;
+  gap: 0;
+  margin: 0 0 16px;
+  padding: 4px 14px;
+  border: 1px solid var(--site-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--auth-card-fg) 3%, transparent);
+}
+.sj-facts > div {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+}
+.sj-facts > div + div { border-top: 1px solid color-mix(in srgb, var(--site-border) 70%, transparent); }
+.sj-facts dt {
+  color: var(--auth-card-muted);
+  font-size: .76rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.sj-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--auth-card-fg);
+  font-size: .86rem;
+  font-weight: 650;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sj-facts .sj-email { font-weight: 550; }
+
+.sj-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 10px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--role-color) 45%, transparent);
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--role-color) 14%, transparent);
+  font-size: .78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sj-role::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--role-color);
+}
+
+.sj-note {
+  margin: 0 0 14px;
+  color: var(--auth-card-muted);
+  font-size: .8rem;
+  line-height: 1.5;
+}
+.sj-warn {
+  padding: 10px 12px;
+  color: var(--auth-card-fg);
+  border: 1px solid color-mix(in srgb, #e3a84a 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, #e3a84a 12%, transparent);
+}
+
+/* «Принять» and «Отклонить» side by side; each label stays on one line. */
+.sj-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.sj-actions .btn { width: 100%; white-space: nowrap; }
+.sj-card .btn--block { white-space: nowrap; }
+
+.sj-secondary {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+.sj-decline-link.btn { white-space: nowrap; }
+
+.sj-form { display: grid; gap: 12px; }
+.sj-form .sj-note { margin-bottom: 2px; }
+.sj-name-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sj-hint { display: block; margin-top: 4px; color: var(--auth-card-muted); font-size: .72rem; }
+
+.sj-list { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.sj-list > li + li { padding-top: 16px; border-top: 1px solid var(--site-border); }
+.sj-list-lead { margin: 0 0 10px; color: var(--auth-card-fg); font-size: .86rem; font-weight: 650; }
+
+@media (max-width: 420px) {
+  .auth-card.login-card.sj-card { padding: 26px 18px 22px; }
+  .sj-facts > div { grid-template-columns: minmax(84px, auto) minmax(0, 1fr); gap: 8px; }
+  .sj-name-row { grid-template-columns: minmax(0, 1fr); }
+}

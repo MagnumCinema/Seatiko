@@ -33,6 +33,11 @@ export const NOTIFICATION_TEXT: Record<string, MessageKey> = {
   VENUE_RESTORED: "notify.venue_restored",
   BOOKING_PAUSED_BY_ADMIN: "notify.booking_paused_by_admin",
   BOOKING_RESUMED_BY_ADMIN: "notify.booking_resumed_by_admin",
+  STAFF_INVITED: "notify.staff_invited",
+  STAFF_INVITE_ACCEPTED: "notify.staff_invite_accepted",
+  STAFF_INVITE_DECLINED: "notify.staff_invite_declined",
+  STAFF_JOIN_REQUESTED: "notify.staff_join_requested",
+  STAFF_JOIN_APPROVED: "notify.staff_join_approved",
 };
 
 /** To the owner: moderation and admin actions on their venue (BACKEND_TASKS №76, №78, №82). */
@@ -53,6 +58,9 @@ const OWNER_ANSWERS = new Set(["OWNERSHIP_TRANSFER_ACCEPTED", "OWNERSHIP_TRANSFE
 
 const STAFF_KINDS = new Set(["PREORDER_CREATED", "PREORDER_UPDATED", "PREORDER_CANCELLED", "RESERVATION_PENDING", "TABLE_RELEASE_DUE"]);
 
+/** To those who manage the team (BACKEND_TASKS №15): answers to invitations and requests to join. */
+const TEAM_KINDS = new Set(["STAFF_INVITE_ACCEPTED", "STAFF_INVITE_DECLINED", "STAFF_JOIN_REQUESTED"]);
+
 export function notificationTextKey(n: Pick<AppNotification, "kind">): MessageKey {
   return NOTIFICATION_TEXT[n.kind] ?? "notify.generic";
 }
@@ -61,6 +69,10 @@ export function notificationTextKey(n: Pick<AppNotification, "kind">): MessageKe
 export function notificationHref(n: Pick<AppNotification, "kind">, role?: string | null): string {
   // Offers of a venue are answered in the account, whatever the role (BACKEND_TASKS №21).
   if (n.kind === "OWNERSHIP_TRANSFER_OFFERED" || n.kind === "OWNERSHIP_TRANSFER_CANCELLED") return "/account#ownership";
+  // An invitation to a team is answered on the join page, whatever the role (BACKEND_TASKS №15).
+  if (n.kind === "STAFF_INVITED") return "/staff/join";
+  if (n.kind === "STAFF_JOIN_APPROVED") return "/staff";
+  if (TEAM_KINDS.has(n.kind) && role === "restaurant") return "/cabinet";
   if (role === "restaurant" && OWNER_ANSWERS.has(n.kind)) return "/cabinet";
   if (MODERATION_KINDS.has(n.kind) && role !== "admin") return "/cabinet";
   if (role === "staff") return "/staff";

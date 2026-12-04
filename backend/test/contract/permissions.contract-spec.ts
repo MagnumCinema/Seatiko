@@ -1,4 +1,4 @@
-import { api, DEMO, localTime, login, newGuest, publishedVenue } from './client.js';
+import { api, DEMO, joinTeam, localTime, login, newGuest, publishedVenue } from './client.js';
 
 // BACKEND_TASKS №20: what a team member may do follows their venue role; №36: GET /me/venues.
 
@@ -20,7 +20,7 @@ async function addRole(name: string, permissions: string[]): Promise<string> {
 /** A fresh account joined to the venue with a role; returns its token. */
 async function member(role: string): Promise<string> {
   const guest = await newGuest(`perm-${role}`);
-  const res = await api('POST', vpath('/staff/invite'), { token: venue.ownerToken, body: { email: guest.email, role: roleKey[role] ?? role } });
+  const res = await joinTeam(venue.venueId, venue.ownerToken, guest, { role: roleKey[role] ?? role });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   return guest.token;
 }
@@ -81,7 +81,7 @@ describe('venue role permissions (№20)', () => {
     const lead = await member(await addRole('Старший смены', ['floor.orders', 'venue.menu_stop', 'venue.staff_manage']));
 
     const cook = await newGuest('perm-hired');
-    const hired = await api('POST', vpath('/staff/invite'), { token: lead, body: { email: cook.email, role: 'cook' } });
+    const hired = await joinTeam(venue.venueId, lead, cook, { role: 'cook' });
     expect(hired.status, JSON.stringify(hired.body)).toBe(201);
     const team = await api('GET', vpath('/staff'), { token: lead });
     expect(team.body.staff.map((m: any) => m.id)).toContain(hired.body.staff.id);

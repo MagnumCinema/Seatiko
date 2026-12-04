@@ -24,7 +24,8 @@ export type PageId =
   | "support"
   | "googleAuth"
   | "resetPassword"
-  | "verifyEmail";
+  | "verifyEmail"
+  | "staffJoin";
 
 type PageCopy = Record<PageId, string> & {
   /** Full title of the home page (no template). */
@@ -54,6 +55,7 @@ export const PAGE_TITLES: Record<Locale, PageCopy> = {
     googleAuth: "Вход через Google",
     resetPassword: "Восстановление пароля",
     verifyEmail: "Подтверждение почты",
+    staffJoin: "Приглашение в команду",
   },
   en: {
     home: "Seatiko — table booking in Bălți",
@@ -74,6 +76,7 @@ export const PAGE_TITLES: Record<Locale, PageCopy> = {
     googleAuth: "Google sign-in",
     resetPassword: "Reset password",
     verifyEmail: "Email confirmation",
+    staffJoin: "Team invitation",
   },
   ro: {
     home: "Seatiko — rezervări de mese în Bălți",
@@ -94,6 +97,7 @@ export const PAGE_TITLES: Record<Locale, PageCopy> = {
     googleAuth: "Autentificare Google",
     resetPassword: "Resetarea parolei",
     verifyEmail: "Confirmarea e-mailului",
+    staffJoin: "Invitație în echipă",
   },
 };
 

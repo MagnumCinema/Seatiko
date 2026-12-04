@@ -58,4 +58,13 @@ describe("notifications", () => {
     expect(notificationHref({ kind: "APPLICATION_PUBLISHED" }, "admin")).toBe("/admin");
     expect(notificationTextKey({ kind: "BOOKING_PAUSED_BY_ADMIN" })).toBe("notify.booking_paused_by_admin");
   });
+
+  it("sends a team invitation to the join page and its answers to who manages the team (№15)", () => {
+    for (const role of ["guest", "staff", "restaurant"]) expect(notificationHref({ kind: "STAFF_INVITED" }, role)).toBe("/staff/join");
+    expect(notificationHref({ kind: "STAFF_JOIN_APPROVED" }, "guest")).toBe("/staff");
+    expect(notificationHref({ kind: "STAFF_INVITE_DECLINED" }, "restaurant")).toBe("/cabinet");
+    expect(notificationHref({ kind: "STAFF_JOIN_REQUESTED" }, "restaurant")).toBe("/cabinet");
+    expect(notificationHref({ kind: "STAFF_INVITE_ACCEPTED" }, "staff")).toBe("/staff");
+    expect(notificationTextKey({ kind: "STAFF_INVITE_DECLINED" })).toBe("notify.staff_invite_declined");
+  });
 });

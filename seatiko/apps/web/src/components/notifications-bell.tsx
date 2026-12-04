@@ -204,6 +204,7 @@ export function NotificationsBell({ token, role }: { token: string; role?: strin
                       {t(notificationTextKey(n), {
                         venue: n.venue_name ? pickLocale(n.venue_name, locale) : "",
                         time: clock(n.at),
+                        name: n.staff_name ?? "",
                       })}
                     </span>
                     <time dateTime={n.created_at}>{when(n.created_at)}</time>

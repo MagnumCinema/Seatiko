@@ -1,4 +1,4 @@
-import { api, BASE_URL, chisinauDate, DEMO, freeSlot, login, newGuest, publishedVenue } from './client.js';
+import { api, BASE_URL, chisinauDate, DEMO, freeSlot, joinTeam, login, newGuest, publishedVenue } from './client.js';
 
 // The staff panel (BACKEND_TASKS №52, №53, №55, №56 and the PR #49 review): orders and calls with
 // tables and stage times, bookings of one day with guest names, the live stream, push, the waitlist
@@ -17,8 +17,8 @@ beforeAll(async () => {
   admin = await login(DEMO.admin.email, DEMO.admin.password);
   waiter = await newGuest('panel-waiter');
   cook = await newGuest('panel-cook');
-  waiterMember = (await api('POST', team('/staff/invite'), { token: venue.ownerToken, body: { email: waiter.email, name: 'Анна', role: 'waiter' } })).body.staff;
-  await api('POST', team('/staff/invite'), { token: venue.ownerToken, body: { email: cook.email, role: 'cook' } });
+  waiterMember = (await joinTeam(venue.venueId, venue.ownerToken, waiter, { name: 'Анна', role: 'waiter' })).body.staff;
+  await joinTeam(venue.venueId, venue.ownerToken, cook, { role: 'cook' });
 });
 
 /** A guest sits at a free table by QR; returns the session and the table. */
@@ -326,12 +326,102 @@ describe('staff onboarding (№15)', () => {
     expect((await api('POST', '/api/v1/staff/accept-invite', { body: { token, password: 'secret123' } })).body.error).toBe('first_name_required');
   });
 
-  it('an existing account joins at once and is told in the app', async () => {
+  /** The newest notification of a kind to a user, waiting a little. */
+  async function told(token: string, match: (n: any) => boolean) {
+    for (let i = 0; i < 20; i++) {
+      const res = await api('GET', '/api/v1/me/notifications', { token });
+      const found = res.body.notifications?.find(match);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return undefined;
+  }
+
+  it('an existing account is asked first: it sees who invites and joins only on «Принять»', async () => {
     const guest = await newGuest('panel-known');
+    const invited = await api('POST', team('/staff/invite'), { token: venue.ownerToken, body: { email: guest.email, role: 'waiter' } });
+    expect(invited.status, JSON.stringify(invited.body)).toBe(201);
+    expect(invited.body.staff).toMatchObject({ status: 'INVITED', name: 'Test Guest', invite_expires_at: expect.any(String) });
+    expect(invited.body.staff.user_id).toBeUndefined();
+    expect(await told(guest.token, (n) => n.kind === 'STAFF_INVITED' && n.venue_id === venue.venueId)).toBeTruthy();
+    // Not on the team yet: no access, and the person is not staff.
+    expect((await api('GET', '/api/v1/staff/waiter-calls', { token: guest.token, query: { venue_id: venue.venueId } })).status).toBe(403);
+    expect((await api('GET', '/api/v1/me', { token: guest.token })).body.user.role).toBe('guest');
+
+    // The app lists the open invitation; the email link shows the same.
+    const mine = await api('GET', '/api/v1/staff/invites', { token: guest.token });
+    expect(mine.status).toBe(200);
+    expect(mine.body.invites).toEqual([
+      expect.objectContaining({ id: invited.body.staff.id, venue_id: venue.venueId, role: 'waiter', invited_by_name: 'Owner Test', account_exists: true, venue_name: { ru: expect.any(String), en: expect.any(String), ro: expect.any(String) } }),
+    ]);
+    const token = await invitationToken(guest.email);
+    const preview = await api('POST', '/api/v1/staff/invites/preview', { body: { token } });
+    expect(preview.body.invite).toMatchObject({ id: invited.body.staff.id, email: guest.email, invited_by_name: 'Owner Test', account_exists: true, expires_at: expect.any(String) });
+
+    const accepted = await api('POST', '/api/v1/staff/invites/accept', { token: guest.token, body: { token } });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    expect(accepted.body.staff).toMatchObject({ status: 'ACTIVE', user_id: guest.user.id, accepted_at: expect.any(String) });
+    expect((await api('GET', '/api/v1/staff/waiter-calls', { token: guest.token, query: { venue_id: venue.venueId } })).status).toBe(200);
+    expect(await told(venue.ownerToken, (n) => n.kind === 'STAFF_INVITE_ACCEPTED' && n.staff_name === 'Test Guest' && n.venue_id === venue.venueId)).toBeTruthy();
+    const audit = await api('GET', '/api/v1/admin/audit', { token: admin, query: { target_type: 'staff_member', target_id: invited.body.staff.id } });
+    expect(audit.body.audit).toEqual([expect.objectContaining({ action: 'staff.invite_accepted', actor_user_id: guest.user.id, after: expect.objectContaining({ status: 'ACTIVE', venue_id: venue.venueId }) })]);
+
+    // A used link says so, whichever way it is opened again.
+    expect((await api('POST', '/api/v1/staff/invites/preview', { body: { token } })).body.error).toBe('invite_used');
+    expect((await api('POST', '/api/v1/staff/invites/accept', { token: guest.token, body: { token } })).body.error).toBe('invite_used');
+    expect((await api('POST', '/api/v1/staff/invites/decline', { body: { token } })).body.error).toBe('invite_used');
+    expect((await api('GET', '/api/v1/staff/invites', { token: guest.token })).body.invites).toEqual([]);
+  });
+
+  it('«Отклонить» by the link: the owner is told, the link says declined, no place on the team', async () => {
+    const guest = await newGuest('panel-no');
+    const invited = await api('POST', team('/staff/invite'), { token: venue.ownerToken, body: { email: guest.email, name: 'Vasile' } });
+    const token = await invitationToken(guest.email);
+
+    // No sign-in needed to say no.
+    const declined = await api('POST', '/api/v1/staff/invites/decline', { body: { token } });
+    expect(declined.status, JSON.stringify(declined.body)).toBe(200);
+    expect(declined.body.staff).toMatchObject({ id: invited.body.staff.id, status: 'DECLINED' });
+    expect(await told(venue.ownerToken, (n) => n.kind === 'STAFF_INVITE_DECLINED' && n.staff_name === 'Vasile')).toBeTruthy();
+    const audit = await api('GET', '/api/v1/admin/audit', { token: admin, query: { target_type: 'staff_member', target_id: invited.body.staff.id } });
+    expect(audit.body.audit).toEqual([expect.objectContaining({ action: 'staff.invite_declined', actor_user_id: guest.user.id })]);
+
+    for (const res of [
+      await api('POST', '/api/v1/staff/invites/preview', { body: { token } }),
+      await api('POST', '/api/v1/staff/invites/accept', { token: guest.token, body: { token } }),
+      await api('POST', `/api/v1/staff/invites/${invited.body.staff.id}/accept`, { token: guest.token }),
+      await api('POST', '/api/v1/staff/invites/decline', { body: { token } }),
+    ]) {
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('invite_declined');
+    }
+    expect((await api('GET', '/api/v1/staff/waiter-calls', { token: guest.token, query: { venue_id: venue.venueId } })).status).toBe(403);
+    const list = await api('GET', team('/staff'), { token: venue.ownerToken });
+    expect(list.body.staff.find((m: any) => m.id === invited.body.staff.id)).toMatchObject({ status: 'DECLINED' });
+    expect((await api('POST', team('/shifts'), { token: venue.ownerToken, body: { staff_id: invited.body.staff.id, date: chisinauDate(6), start_time: '10:00', end_time: '16:00' } })).body.error).toBe('staff_inactive');
+
+    // The owner may ask again, once the minute between emails has passed.
+    const again = await api('POST', team('/staff/invite'), { token: venue.ownerToken, body: { email: guest.email } });
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ error: 'too_soon', retry_after: expect.any(Number) });
+    expect((await api('POST', team(`/staff/${invited.body.staff.id}/resend-invite`), { token: venue.ownerToken, body: {} })).body.error).toBe('too_soon');
+  });
+
+  it('«Отклонить» from the list of one\'s invitations; nobody else can answer for the person', async () => {
+    const guest = await newGuest('panel-list');
+    const stranger = await newGuest('panel-stranger');
     const invited = await api('POST', team('/staff/invite'), { token: venue.ownerToken, body: { email: guest.email } });
-    expect(invited.body.staff).toMatchObject({ status: 'ACTIVE', accepted_at: expect.any(String) });
-    const told = await api('GET', '/api/v1/me/notifications', { token: guest.token });
-    expect(told.body.notifications.some((n: any) => n.kind === 'STAFF_INVITED' && n.venue_id === venue.venueId)).toBe(true);
+    const id = invited.body.staff.id;
+    expect((await api('POST', `/api/v1/staff/invites/${id}/decline`, { token: stranger.token })).body.error).toBe('invite_not_found');
+    expect((await api('POST', `/api/v1/staff/invites/${id}/accept`, { token: stranger.token })).status).toBe(403);
+    expect((await api('GET', '/api/v1/staff/invites', { token: stranger.token })).body.invites).toEqual([]);
+    expect((await api('GET', '/api/v1/staff/invites')).status).toBe(401);
+
+    const declined = await api('POST', `/api/v1/staff/invites/${id}/decline`, { token: guest.token });
+    expect(declined.status, JSON.stringify(declined.body)).toBe(200);
+    expect(declined.body.staff.status).toBe('DECLINED');
+    expect((await api('GET', '/api/v1/staff/invites', { token: guest.token })).body.invites).toEqual([]);
+    expect((await api('POST', `/api/v1/staff/invites/${id}/accept`, { token: guest.token })).body.error).toBe('invite_declined');
   });
 
   it('the shift QR: a request the owner approves in one click', async () => {

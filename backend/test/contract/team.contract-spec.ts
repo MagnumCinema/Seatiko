@@ -1,4 +1,4 @@
-import { api, chisinauDate, newGuest, publishedVenue } from './client.js';
+import { api, chisinauDate, joinTeam, newGuest, publishedVenue } from './client.js';
 
 // BACKEND_TASKS №44: one membership per e-mail, name and phone, deactivation, removal with shifts.
 let venue: Awaited<ReturnType<typeof publishedVenue>>;
@@ -11,7 +11,7 @@ beforeAll(async () => {
 
 async function hire(prefix: string) {
   const person = await newGuest(prefix);
-  const member = (await api('POST', team('/invite'), { token: venue.ownerToken, body: { email: person.email } })).body.staff;
+  const member = (await joinTeam(venue.venueId, venue.ownerToken, person)).body.staff;
   return { person, member };
 }
 
