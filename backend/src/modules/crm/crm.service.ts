@@ -783,11 +783,13 @@ export class CrmService implements OnApplicationBootstrap, OnModuleDestroy {
    * field on another record cannot edit someone else.
    */
   private async isLinked(kind: CrmKind, seatikoId: string, record: TwentyRecord): Promise<boolean> {
+    // Taken before the lookup: the sync may finish while the lookup is still on its way back.
+    const running = this.running;
     let link = await this.repo.link(kind, seatikoId);
     // Twenty can report an edit of a record the running sync has just created and not yet linked:
     // wait for that sync to save its links before judging.
-    if (!link && this.running) {
-      await this.running.catch(() => undefined);
+    if (!link && running) {
+      await running.catch(() => undefined);
       link = await this.repo.link(kind, seatikoId);
     }
     return Boolean(link) && link!.twentyId === record.id;

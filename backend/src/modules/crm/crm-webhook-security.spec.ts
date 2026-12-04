@@ -93,6 +93,20 @@ describe('CRM webhook: login email and rejected edits', () => {
     expect(repo.invalidateLink).toHaveBeenCalledWith('twenty-new');
   });
 
+  it('looks again when the sync finishes while the first lookup is still on its way back', async () => {
+    const { repo, service, post } = setup();
+    Object.assign(service, { running: Promise.resolve() });
+    repo.link.mockImplementationOnce(async () => {
+      Object.assign(service, { running: undefined });
+      return undefined;
+    });
+    repo.link.mockImplementation(async () => ({ twentyId: 'twenty-new', syncedAt: '' }));
+    const result = await post({ eventName: 'person.updated', data: { id: 'twenty-new', seatikoUserId: 'user-new', name: { firstName: 'Ana' } } });
+    expect(result).toEqual({ ok: true, applied: true });
+    expect(repo.link).toHaveBeenCalledTimes(2);
+    expect(repo.updateUserFromCrm).toHaveBeenCalledTimes(1);
+  });
+
   it('still invalidates the CRM link and triggers sync when applyEvent rejects invalid_fields', async () => {
     const { repo, trigger, post } = setup();
     await expect(
