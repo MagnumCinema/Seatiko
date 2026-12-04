@@ -100,7 +100,32 @@ html[data-theme="light"] .sf-dashboard {
   box-shadow: 0 0 0 3px color-mix(in srgb, #2ebd7a 22%, transparent);
 }
 .sf-myshift + .owner-venue-switcher,
-.sf-myshift + .sf-venue-picker { margin-top: 14px; border-top: 1px solid var(--site-border); }
+.sf-myshift + .sf-venue-picker,
+.sf-myshift + .sf-clock { margin-top: 14px; border-top: 1px solid var(--site-border); }
+
+.sf-clock {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding-top: 12px;
+}
+.sf-clock-btn {
+  width: 100%;
+  white-space: nowrap;
+  justify-content: center;
+}
+.sf-clock-late {
+  margin-left: 8px;
+  padding: 2px 8px;
+  color: #e3a84a;
+  border-radius: 99px;
+  background: color-mix(in srgb, #e3a84a 16%, transparent);
+  font-size: .68rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.sf-clock + .owner-venue-switcher,
+.sf-clock + .sf-venue-picker { margin-top: 14px; border-top: 1px solid var(--site-border); }
 
 /* Many venues (an admin sees them all): one dropdown, so the tabs stay on the first screen. */
 .sf-venue-picker { padding: 18px 0 16px; border-bottom: 1px solid var(--site-border); }

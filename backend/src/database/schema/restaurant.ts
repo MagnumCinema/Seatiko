@@ -259,7 +259,13 @@ export const staffMembers = pgTable(
     role: text().notNull().default('waiter'),
     /** INVITED | PENDING_APPROVAL (asked to join by the shift QR) | ACTIVE | REVOKED */
     status: text().notNull(),
+    /**
+     * Denormalised from an open staff_clock_events row (BACKEND_TASKS №44). Owners no longer toggle
+     * this by hand; clock-in / clock-out and the auto-close job keep it in sync.
+     */
     onShift: boolean().notNull().default(false),
+    /** When the open clock session started; null when not on shift. */
+    onShiftSince: ts('on_shift_since'),
     /** The person's work phone for the team list (BACKEND_TASKS №44). */
     phone: text().notNull().default(''),
     createdAt: ts('created_at').notNull().defaultNow(),
@@ -276,6 +282,37 @@ export const staffMembers = pgTable(
     index().on(t.userId),
     uniqueIndex('staff_members_venue_email_idx').on(t.venueId, sql`lower(${t.email})`),
     uniqueIndex('staff_members_invite_token_idx').on(t.inviteTokenHash).where(sql`${t.inviteTokenHash} <> ''`),
+  ],
+);
+
+/**
+ * One clock session per row: staff clock-in / clock-out against a planned work_shifts row
+ * (BACKEND_TASKS №44). An open session has clocked_out_at null; on_shift on staff_members mirrors it.
+ */
+export const staffClockEvents = pgTable(
+  'staff_clock_events',
+  {
+    id: text().primaryKey(),
+    venueId: text().notNull(),
+    staffId: text().notNull(),
+    /** Planned shift this session was opened against. */
+    shiftId: text().notNull(),
+    clockedInAt: ts('clocked_in_at').notNull(),
+    clockedOutAt: ts('clocked_out_at'),
+    /** Clocked in after the planned start. */
+    late: boolean().notNull().default(false),
+    /** Clocked out before the planned end (false when auto-closed after the end). */
+    earlyLeave: boolean().notNull().default(false),
+    /** System closed a forgotten clock-out after grace; clocked_out_at is the planned end. */
+    autoClosed: boolean().notNull().default(false),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('staff_clock_events_venue_id_index').on(t.venueId),
+    index('staff_clock_events_staff_id_index').on(t.staffId),
+    index('staff_clock_events_shift_id_index').on(t.shiftId),
+    // At most one open session per member.
+    uniqueIndex('staff_clock_events_open_staff_idx').on(t.staffId).where(sql`${t.clockedOutAt} is null`),
   ],
 );
 
@@ -297,7 +334,7 @@ export const workShifts = pgTable(
     reason: text().notNull().default(''),
     /** PENDING or CONFIRMED before the person declined or asked for a swap, so they can take it back. */
     statusBeforeRequest: text().notNull().default(''),
-    /** Actual HH:MM the person worked, set by a manager (BACKEND_TASKS №74) until clock-in exists (№75). */
+    /** Actual HH:MM the person worked, set by a manager for payroll; clock sessions live in staff_clock_events (№44). */
     workedStart: text(),
     workedEnd: text(),
     workedAt: ts('worked_at'),

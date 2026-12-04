@@ -16,16 +16,6 @@ beforeAll(async () => {
   memberB = (await joinTeam(venue.venueId, venue.ownerToken, waiterB)).body.staff;
 });
 
-describe('team', () => {
-  it('toggles "on shift" for a staff member', async () => {
-    const on = await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/${memberA.id}/shift`, { token: venue.ownerToken, body: { on_shift: true } });
-    expect(on.status).toBe(200);
-    expect(on.body.staff).toMatchObject({ id: memberA.id, on_shift: true });
-    const off = await api('POST', `/api/v1/restaurant/venues/${venue.venueId}/staff/${memberA.id}/shift`, { token: venue.ownerToken, body: { on_shift: false } });
-    expect(off.body.staff.on_shift).toBe(false);
-  });
-});
-
 describe('shifts', () => {
   it('creates, lists, rejects overlaps, batches and copies a week', async () => {
     const day = chisinauDate(2);
