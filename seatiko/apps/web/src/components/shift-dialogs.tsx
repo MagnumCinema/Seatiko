@@ -2,7 +2,9 @@
 
 import { useMemo, useState, type CSSProperties } from "react";
 import { RoleBadge } from "@/components/cabinet-roles";
+import { DateMenu } from "@/components/ui/date-menu";
 import type { StaffMember, WorkShift } from "@/lib/api";
+import { parseDayKey, startOfDay } from "@/lib/date-picker";
 import {
   checkShift,
   formatTime,
@@ -25,6 +27,7 @@ import type { RoleGroup } from "@/lib/venue-roles";
 import {
   dayLabel,
   fill,
+  formatDate,
   formatDuration,
   formatHours,
   IssueList,
@@ -307,10 +310,18 @@ export function QuickShiftDialog({
         }}
       >
         {editing && <p className="shift-dialog-hint">{p.editHint}</p>}
-        <div className="cabinet-shift-field-group">
-          <label htmlFor="quick-date">{copy.opsScheduleDateLabel}</label>
-          <input id="quick-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} className="cabinet-shift-input" />
-        </div>
+        <DateMenu
+          id="quick-date"
+          label={copy.opsScheduleDateLabel}
+          value={date}
+          onChange={(v) => {
+            if (v) setDate(v);
+          }}
+          locale={locale}
+          placeholder={formatDate(today, locale, { day: "2-digit", month: "2-digit", year: "numeric" })}
+          min={startOfDay(parseDayKey(today) ?? new Date())}
+          required
+        />
 
         {dayShifts.length > 0 && (
           <div className="cabinet-existing-shifts-note">
@@ -469,10 +480,18 @@ export function BatchAssignDialog({
           void onSubmit(plan.accepted.map((a) => a.draft));
         }}
       >
-        <div className="cabinet-shift-field-group">
-          <label htmlFor="batch-date">{copy.opsScheduleDateLabel}</label>
-          <input id="batch-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} className="cabinet-shift-input" />
-        </div>
+        <DateMenu
+          id="batch-date"
+          label={copy.opsScheduleDateLabel}
+          value={date}
+          onChange={(v) => {
+            if (v) setDate(v);
+          }}
+          locale={locale}
+          placeholder={formatDate(today, locale, { day: "2-digit", month: "2-digit", year: "numeric" })}
+          min={startOfDay(parseDayKey(today) ?? new Date())}
+          required
+        />
 
         <IntervalFields idPrefix="batch" date={date} first={first} second={second} onFirst={setFirst} onSecond={setSecond} copy={copy} />
 
