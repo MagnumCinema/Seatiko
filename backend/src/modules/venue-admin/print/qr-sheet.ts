@@ -61,7 +61,16 @@ function tableBox(t: SheetTable): { w: number; h: number } {
 
 let font: Buffer | undefined;
 function dejaVu(): Buffer {
-  font ??= readFileSync(require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf'));
+  if (font) return font;
+  try {
+    // Local nest / Docker: the TTF lives in node_modules.
+    font = readFileSync(require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf'));
+  } catch {
+    // Vercel: scripts/vercel-bundle.cjs inlines the TTF (no node_modules next to dist/main.js).
+    const b64 = (globalThis as { __SEATIKO_DEJAVU_B64__?: string }).__SEATIKO_DEJAVU_B64__;
+    if (!b64) throw new Error('DejaVuSans.ttf is not available');
+    font = Buffer.from(b64, 'base64');
+  }
   return font;
 }
 
@@ -134,8 +143,10 @@ function drawPlan(doc: PDFKit.PDFDocument, input: SheetInput) {
 
 /** A4 PDF: the floor plan first when asked, then QR cards, six per page (2 × 3), cut lines between them. */
 export async function qrSheetPdf(input: SheetInput): Promise<Buffer> {
-  // Loaded on first use: on Vercel pdfkit stays outside the bundle, so a top-level import would stop the whole API from starting.
-  const { default: PDFDocument } = (await import('pdfkit')) as { default: typeof PDFDocumentType };
+  // Lazy load: keeps cold start lighter; on Vercel the VERCEL=1 esbuild step aliases pdfkit to the
+  // standalone build (AFM/ICC inlined) and embeds DejaVu — both used to be missing at runtime.
+  const mod = (await import('pdfkit')) as { default?: typeof PDFDocumentType } & typeof PDFDocumentType;
+  const PDFDocument = (mod.default ?? mod) as typeof PDFDocumentType;
   const doc = new PDFDocument({ size: 'A4', margin: 0, font: dejaVu() as unknown as string, info: { Title: `${input.venueName} — QR`, Producer: 'Seatiko' } });
   const chunks: Buffer[] = [];
   const done = new Promise<Buffer>((resolve, reject) => {

@@ -47,6 +47,12 @@ function sentryPlugins() {
 
 async function main() {
   const plugins = sentryPlugins();
+  // DejaVu Sans for QR print PDFs: there is no node_modules next to the Vercel function, so the
+  // TTF is inlined into the bundle (qr-sheet.ts falls back to globalThis.__SEATIKO_DEJAVU_B64__).
+  const dejavuPath = require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf');
+  const dejavuB64 = require('node:fs').readFileSync(dejavuPath).toString('base64');
+  // pdfkit.standalone has AFM/ICC data inlined (brfs); the regular package reads them from disk.
+  const pdfkitStandalone = require.resolve('pdfkit/js/pdfkit.standalone.js');
   await esbuild.build({
     entryPoints: [path.join(process.cwd(), 'dist/main.js')],
     outfile: path.join(process.cwd(), 'dist/main.js'),
@@ -56,8 +62,13 @@ async function main() {
     format: 'cjs',
     sourcemap: plugins.length > 0,
     plugins,
+    alias: {
+      pdfkit: pdfkitStandalone,
+    },
     banner: {
-      js: 'const __importMetaUrl = require("node:url").pathToFileURL(__filename).href;',
+      js:
+        'const __importMetaUrl = require("node:url").pathToFileURL(__filename).href;' +
+        `globalThis.__SEATIKO_DEJAVU_B64__=${JSON.stringify(dejavuB64)};`,
     },
     define: {
       'import.meta.url': '__importMetaUrl',
@@ -80,13 +91,9 @@ async function main() {
       '@nestjs/typeorm',
       '@nestjs/sequelize',
       'cache-manager',
-      // QR print sheet (BACKEND_TASKS №27): pdfkit reads its font data files and the DejaVu font
-      // from node_modules at run time, so they stay packages there.
-      'pdfkit',
-      'dejavu-fonts-ttf',
     ],
   });
-  console.log('Bundled self-contained dist/main.js for Vercel');
+  console.log('Bundled self-contained dist/main.js for Vercel (pdfkit + DejaVu inlined)');
 }
 
 main().catch((err) => {
