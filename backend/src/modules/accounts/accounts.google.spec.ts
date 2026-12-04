@@ -48,7 +48,7 @@ function setup(account: GoogleAccount = ada) {
   const google = { verify: vi.fn().mockResolvedValue(account), enabled: true, webClientId: 'web' };
   const tokens = { issue: vi.fn().mockResolvedValue('jwt') };
   const clock = { now: () => new Date('2026-11-25T10:00:00Z') };
-  const service = new AccountsService(repo as never, tokens as never, {} as never, {} as never, clock as never, google as never, {} as never, {} as never, {} as never);
+  const service = new AccountsService(repo as never, tokens as never, {} as never, {} as never, clock as never, google as never, {} as never, {} as never, {} as never, { enabled: false } as never, { enabled: false } as never);
   return { service, repo };
 }
 

@@ -132,8 +132,15 @@ describe('Sign in with Google', () => {
   it('GET /auth/providers says whether the Google button is on', async () => {
     const res = await api('GET', '/api/v1/auth/providers');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ google: { enabled: expect.any(Boolean), client_id: expect.any(String) }, demo_login: expect.any(Boolean) });
+    expect(res.body).toEqual({
+      google: { enabled: expect.any(Boolean), client_id: expect.any(String) },
+      apple: { enabled: expect.any(Boolean), client_id: expect.any(String) },
+      telegram: { enabled: expect.any(Boolean), bot_username: expect.any(String), bot_id: expect.any(String) },
+      demo_login: expect.any(Boolean),
+    });
     expect(Boolean(res.body.google.client_id)).toBe(res.body.google.enabled);
+    expect(Boolean(res.body.apple.client_id)).toBe(res.body.apple.enabled);
+    expect(Boolean(res.body.telegram.bot_username)).toBe(res.body.telegram.enabled);
   });
 
   it('POST /auth/google refuses anything but a Google ID token for our client', async () => {
@@ -143,6 +150,24 @@ describe('Sign in with Google', () => {
     expect(bad.body).toEqual({ error: enabled ? 'invalid_google_token' : 'google_signin_disabled' });
     const empty = await api('POST', '/api/v1/auth/google', { body: {} });
     expect(empty.status).toBe(400);
+  });
+
+  it('POST /auth/apple refuses anything but an Apple identity token for our Services ID', async () => {
+    const enabled = (await api('GET', '/api/v1/auth/providers')).body.apple.enabled;
+    const bad = await api('POST', '/api/v1/auth/apple', { body: { credential: 'not-an-apple-token' } });
+    expect(bad.status).toBe(enabled ? 401 : 503);
+    expect(bad.body).toEqual({ error: enabled ? 'invalid_apple_token' : 'apple_signin_disabled' });
+    expect((await api('POST', '/api/v1/auth/apple', { body: {} })).status).toBe(400);
+  });
+
+  it('POST /auth/telegram refuses widget data not signed for our bot', async () => {
+    const enabled = (await api('GET', '/api/v1/auth/providers')).body.telegram.enabled;
+    const authData = { id: 42, first_name: 'Eve', auth_date: Math.floor(Date.now() / 1000), hash: '0'.repeat(64) };
+    const bad = await api('POST', '/api/v1/auth/telegram', { body: { auth_data: authData } });
+    expect(bad.status).toBe(enabled ? 401 : 503);
+    expect(bad.body).toEqual({ error: enabled ? 'invalid_telegram_auth' : 'telegram_signin_disabled' });
+    expect((await api('POST', '/api/v1/auth/telegram', { body: {} })).status).toBe(400);
+    expect((await api('POST', '/api/v1/auth/telegram', { body: { auth_data: { ...authData, __proto__x: 1 } } })).status).toBe(400);
   });
 
   it('a password account has no identities, cannot drop Google and must confirm its password to connect', async () => {

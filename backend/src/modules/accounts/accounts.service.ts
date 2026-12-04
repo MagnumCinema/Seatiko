@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import bcrypt from 'bcryptjs';
 import type { Env } from '../../config/env.schema.js';
-import { badRequest, conflict, forbidden, notFound, pgCode, tooManyRequests, unauthorized } from '../../core/errors/domain-error.js';
+import { badRequest, conflict, forbidden, notFound, pgCode, tooManyRequests, unauthorized, unavailable } from '../../core/errors/domain-error.js';
 import { Mailer } from '../../integrations/messaging/mailer.js';
 import { PlatformAuditService } from '../platform-audit/platform-audit.js';
 import { passwordResetMail, siteLink, verificationMail } from './account-mail.js';
@@ -11,16 +11,38 @@ import { TokenService } from '../../core/auth/token.service.js';
 import { Clock, formatDbTime } from '../../core/time/time.js';
 import { squareJpeg } from '../../integrations/storage/image.js';
 import { type GoogleAccount, GoogleIdTokenVerifier } from '../../integrations/google/google-id-token.verifier.js';
+import { AppleIdTokenVerifier } from '../../integrations/apple/apple-id-token.verifier.js';
+import { type TelegramAuthData, TelegramLoginVerifier } from '../../integrations/telegram/telegram-login.verifier.js';
 import { MediaStorage } from '../../integrations/storage/media-storage.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { presentAdminPerson, presentUser } from './accounts.presenter.js';
+import { hasRealEmail, placeholderEmail } from './no-email.js';
 import { AccountsRepository, type TokenPurpose, type UserRecord } from './accounts.repository.js';
 
 /** bcrypt.DefaultCost in Go; hashes stay interchangeable both ways. */
 const BCRYPT_COST = 10;
 const EMAIL = /^[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+$/;
 
-export type GoogleSignInInput = { credential: string; nonce?: string; role?: string; locale?: string; terms_accepted?: boolean; terms_version?: string };
+/** What a first sign-in with a provider records on the new account. */
+type SignUpChoices = { role?: string; locale?: string; terms_accepted?: boolean; terms_version?: string };
+export type GoogleSignInInput = SignUpChoices & { credential: string; nonce?: string };
+/** first_name / last_name: Apple hands the name to the site only on the first sign-in. */
+export type AppleSignInInput = SignUpChoices & { credential: string; nonce?: string; first_name?: string; last_name?: string };
+export type TelegramSignInInput = SignUpChoices & { auth_data: TelegramAuthData };
+
+/** A provider's account after its proof was verified (Google, Apple or Telegram). */
+type ProviderAccount = {
+  provider: 'google' | 'apple' | 'telegram';
+  subject: string;
+  /** Address the provider reported ('' when none). */
+  email: string;
+  /** Whether the provider confirmed the person owns `email`. */
+  emailVerified: boolean;
+  firstName: string;
+  lastName: string;
+  /** Display name when there is no first or last name (Telegram username). */
+  nickname?: string;
+};
 export type RegisterInput = {
   email: string;
   password: string;
@@ -87,6 +109,8 @@ export class AccountsService {
     private readonly mailer: Mailer,
     private readonly config: ConfigService<Env, true>,
     private readonly audit: PlatformAuditService,
+    private readonly apple: AppleIdTokenVerifier,
+    private readonly telegram: TelegramLoginVerifier,
   ) {}
 
   private now() {
@@ -109,6 +133,8 @@ export class AccountsService {
     // A venue owner signs contracts and gets moderation mail: a real name is required.
     if (role === 'restaurant' && (!first || !last)) throw badRequest('name_required');
     if (Buffer.byteLength(input.password, 'utf8') > PASSWORD_MAX_BYTES) throw badRequest('password_too_long');
+    // The placeholder domain belongs to Telegram / Apple accounts: nobody may take one of their addresses.
+    if (!hasRealEmail(email)) throw badRequest('invalid_email');
     if (await this.repo.emailTaken(email)) throw conflict('email_taken');
     const now = this.now();
     let user: UserRecord;
@@ -161,7 +187,16 @@ export class AccountsService {
 
   /** Sign-in options for the site and the app (which buttons to show). */
   async providers() {
-    return { google: { enabled: this.google.enabled, client_id: this.google.webClientId }, demo_login: await this.demoLogin() };
+    return {
+      google: { enabled: this.google.enabled, client_id: this.google.webClientId },
+      apple: { enabled: this.apple.enabled, client_id: this.apple.enabled ? this.apple.webClientId : '' },
+      telegram: {
+        enabled: this.telegram.enabled,
+        bot_username: this.telegram.enabled ? this.telegram.username : '',
+        bot_id: this.telegram.enabled ? this.telegram.botId : '',
+      },
+      demo_login: await this.demoLogin(),
+    };
   }
 
   /**
@@ -211,7 +246,7 @@ export class AccountsService {
    */
   async forgotPassword(rawEmail: string) {
     const user = await this.repo.byEmail(normalizeEmail(rawEmail));
-    if (user && !user.deletedAt && !user.blockedAt) await this.mailLink(user, 'password_reset');
+    if (user && !user.deletedAt && !user.blockedAt && hasRealEmail(user.email)) await this.mailLink(user, 'password_reset');
     return { status: 'ok' };
   }
 
@@ -255,6 +290,8 @@ export class AccountsService {
     const user = await this.repo.byId(userId);
     if (!user || user.deletedAt) throw notFound('user_not_found');
     if (user.emailVerifiedAt) return { status: 'already_verified', email: user.email };
+    // Signed up with Telegram (or Apple without an email): set an address first.
+    if (!hasRealEmail(user.email)) throw badRequest('email_missing');
     if (!(await this.mailLink(user, 'email_verification'))) throw tooManyRequests('too_many_attempts', RESEND_GAP_MS / 1000);
     return { status: 'sent', email: user.email };
   }
@@ -329,42 +366,86 @@ export class AccountsService {
    */
   async signInWithGoogle(input: GoogleSignInInput) {
     const google = await this.google.verify(input.credential, input.nonce);
+    const account: ProviderAccount = { provider: 'google', ...google, firstName: google.givenName, lastName: google.familyName };
     const linked = await this.repo.byIdentity('google', google.subject);
-    if (linked) return this.googleSession(linked);
+    if (linked) return this.providerSession(linked, 'google');
     if (!google.email || !google.emailVerified) throw forbidden('google_email_unverified');
+    return this.signUpWith(account, input);
+  }
+
+  /**
+   * Sign in (or sign up) with a Sign in with Apple identity token, found by its `sub`.
+   * The email may be missing or a private relay address: a verified one goes on the new
+   * account (409 link_required when an account already has it, as with Google); otherwise
+   * the account has no email until the person adds one. The name comes from the site,
+   * only on the first sign-in.
+   */
+  async signInWithApple(input: AppleSignInInput) {
+    if (!this.apple.enabled) throw unavailable('apple_signin_disabled');
+    const apple = await this.apple.verify(input.credential, input.nonce);
+    const linked = await this.repo.byIdentity('apple', apple.subject);
+    if (linked) return this.providerSession(linked, 'apple');
+    const name = (v?: string) => (v ?? '').trim().slice(0, NAME_MAX);
+    return this.signUpWith({ provider: 'apple', ...apple, firstName: name(input.first_name), lastName: name(input.last_name) }, input);
+  }
+
+  /**
+   * Sign in (or sign up) with the Telegram Login Widget, found by the Telegram user id.
+   * Telegram shares no email: a new account has none until the person adds one.
+   */
+  async signInWithTelegram(input: TelegramSignInInput) {
+    if (!this.telegram.enabled) throw unavailable('telegram_signin_disabled');
+    const tg = this.telegram.verify(input.auth_data, this.clock.now().getTime());
+    const linked = await this.repo.byIdentity('telegram', tg.subject);
+    if (linked) return this.providerSession(linked, 'telegram');
+    const name = (v: string) => v.slice(0, NAME_MAX);
+    return this.signUpWith(
+      { provider: 'telegram', subject: tg.subject, email: '', emailVerified: false, firstName: name(tg.firstName), lastName: name(tg.lastName), nickname: tg.username },
+      input,
+    );
+  }
+
+  /**
+   * A first sign-in with a provider: a new account without a password, linked to the
+   * provider's account. Only a verified address goes on it; never an existing account's
+   * (409 link_required). Without one, the account gets a placeholder that is never mailed.
+   */
+  private async signUpWith(account: ProviderAccount, input: SignUpChoices) {
     const role = input.role || 'guest';
     if (role !== 'guest' && role !== 'restaurant') throw badRequest('invalid_role');
+    const verified = Boolean(account.email) && account.emailVerified;
+    const email = verified ? normalizeEmail(account.email) : placeholderEmail(account.provider, account.subject);
     const now = this.now();
     const created = await this.repo.createWithIdentity(
       {
         id: randomUUID(),
-        email: normalizeEmail(google.email),
+        email,
         passwordHash: '',
-        firstName: google.givenName,
-        lastName: google.familyName,
-        displayName: `${google.givenName} ${google.familyName}`.trim() || google.email,
+        firstName: account.firstName,
+        lastName: account.lastName,
+        displayName: `${account.firstName} ${account.lastName}`.trim() || account.nickname || (verified ? email : ''),
         locale: ['ru', 'en', 'ro'].includes(input.locale ?? '') ? input.locale! : 'ru',
         role,
-        // Only addresses Google verified get this far.
-        emailVerifiedAt: now,
+        // Only addresses the provider verified count as verified.
+        ...(verified ? { emailVerifiedAt: now } : {}),
         ...(input.terms_accepted ? { termsAcceptedAt: now, termsVersion: input.terms_version ?? '' } : {}),
         createdAt: now,
         updatedAt: now,
       },
-      { provider: 'google', subject: google.subject, email: google.email },
+      { provider: account.provider, subject: account.subject, email: account.email },
     );
-    if (created) return { ...(await this.session(created, 'google')), created: true };
-    // The address is taken: a concurrent first sign-in with this Google account may have
+    if (created) return { ...(await this.session(created, account.provider)), created: true };
+    // The address is taken: a concurrent first sign-in with this provider account may have
     // just created the user, and then it is this one.
-    const raced = await this.repo.byIdentity('google', google.subject);
-    if (raced) return this.googleSession(raced);
+    const raced = await this.repo.byIdentity(account.provider, account.subject);
+    if (raced) return this.providerSession(raced, account.provider);
     throw conflict('link_required');
   }
 
-  private async googleSession(user: UserRecord) {
+  private async providerSession(user: UserRecord, provider: ProviderAccount['provider']) {
     if (user.deletedAt) throw unauthorized('invalid_credentials');
     if (user.blockedAt) throw forbidden('account_blocked');
-    return { ...(await this.session(user, 'google')), created: false };
+    return { ...(await this.session(user, provider)), created: false };
   }
 
   async identities(userId: string) {
@@ -438,7 +519,7 @@ export class AccountsService {
 
   async updateEmail(userId: string, raw: string) {
     const email = normalizeEmail(raw);
-    if (!EMAIL.test(email) || email.length > 254) throw badRequest('invalid_email');
+    if (!EMAIL.test(email) || email.length > 254 || !hasRealEmail(email)) throw badRequest('invalid_email');
     if (await this.repo.emailTaken(email, userId)) throw conflict('email_taken');
     const before = await this.user(userId);
     const changed = !sameEmail(before.email, email);

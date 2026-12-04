@@ -10,16 +10,21 @@ import { Button } from "@/components/ui/button";
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from "@/components/ui/modal-shell";
 import {
   ApiError,
+  appleSignIn,
   fetchMe,
   getToken,
   googleSignIn,
   logout,
   register,
   redirectPathForRole,
+  telegramSignIn,
   type User,
 } from "@/lib/api";
 import { GoogleLogo, GoogleSignInButton } from "@/components/google-sign-in-button";
-import { apiErrorKey, googleErrorKey } from "@/lib/api-error-message";
+import { AppleLogo, AppleSignInButton, TelegramLogo, TelegramSignInButton, useSocialProviders } from "@/components/social-sign-in";
+import type { AppleResult } from "@/lib/apple-signin";
+import type { TelegramAuthData } from "@/lib/telegram-login";
+import { apiErrorKey, appleErrorKey, googleErrorKey, socialApiErrorKey, telegramErrorKey } from "@/lib/api-error-message";
 import { getSiteCopy } from "@/lib/site-copy";
 import { usePageTitle } from "@/lib/use-document-title";
 import { LEGAL_DOCS, TERMS_VERSION } from "@/lib/legal-content";
@@ -210,6 +215,8 @@ export default function RegisterPage() {
   const site = getSiteCopy(locale);
   const copy = site.register;
   const [googleOff, setGoogleOff] = useState(false);
+  // Apple / Telegram buttons only when the server has them on.
+  const social = useSocialProviders();
   const [form, setForm] = useState<OwnerForm>({
     email: "",
     password: "",
@@ -317,6 +324,33 @@ export default function RegisterPage() {
       setBusy(false);
     }
   }
+
+  /** A provider's session for the owner sign-up: a new account is a restaurant owner. */
+  async function afterSocial(signIn: () => Promise<{ user: User }>, provider: "apple" | "telegram") {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await signIn();
+      if (res.user.role === "restaurant") {
+        router.replace("/cabinet");
+        return;
+      }
+      // An existing guest / staff / admin account keeps its role: show who is signed in.
+      setLookup({ done: true, user: res.user });
+    } catch (err) {
+      setError({ kind: "text", text: t(socialApiErrorKey(provider, err)) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const onApple = (r: AppleResult) =>
+    afterSocial(
+      () => appleSignIn({ credential: r.credential, nonce: r.nonce, first_name: r.firstName, last_name: r.lastName, locale, role: "restaurant" }),
+      "apple",
+    );
+  const onTelegram = (authData: TelegramAuthData) =>
+    afterSocial(() => telegramSignIn({ auth_data: authData, locale, role: "restaurant" }), "telegram");
 
   const strength = passwordStrength(form.password);
   const userName = currentUser
@@ -475,19 +509,39 @@ export default function RegisterPage() {
               <h2>{copy.connect}</h2>
               <p>{copy.intro}</p>
 
-              {!googleOff && (
+              {(!googleOff || social.apple || social.telegram) && (
                 <>
-                  <GoogleSignInButton
-                    redirect={{ role: "restaurant" }}
-                    onCredential={(credential, nonce) => void onGoogle(credential, nonce)}
-                    onUnavailable={() => setGoogleOff(true)}
-                    onError={(code) => setError({ kind: "text", text: t(googleErrorKey(code)) })}
-                  >
-                    <button type="button" className="btn btn--secondary btn--md btn--block auth-social-btn google auth-social-btn-wide">
-                      <GoogleLogo />
-                      <span>{t("google.continue")}</span>
-                    </button>
-                  </GoogleSignInButton>
+                  <div className="auth-social-stack">
+                    {!googleOff && (
+                      <GoogleSignInButton
+                        redirect={{ role: "restaurant" }}
+                        onCredential={(credential, nonce) => void onGoogle(credential, nonce)}
+                        onUnavailable={() => setGoogleOff(true)}
+                        onError={(code) => setError({ kind: "text", text: t(googleErrorKey(code)) })}
+                      >
+                        <button type="button" className="btn btn--secondary btn--md btn--block auth-social-btn google auth-social-btn-wide">
+                          <GoogleLogo />
+                          <span>{t("google.continue")}</span>
+                        </button>
+                      </GoogleSignInButton>
+                    )}
+                    {social.apple && (
+                      <AppleSignInButton clientId={social.apple.clientId} onResult={(r) => void onApple(r)} onError={(code) => setError({ kind: "text", text: t(appleErrorKey(code)) })}>
+                        <button type="button" className="btn btn--secondary btn--md btn--block auth-social-btn apple auth-social-btn-wide">
+                          <AppleLogo />
+                          <span>{t("apple.continue")}</span>
+                        </button>
+                      </AppleSignInButton>
+                    )}
+                    {social.telegram && (
+                      <TelegramSignInButton botId={social.telegram.botId} onResult={(d) => void onTelegram(d)} onError={() => setError({ kind: "text", text: t(telegramErrorKey()) })}>
+                        <button type="button" className="btn btn--secondary btn--md btn--block auth-social-btn telegram auth-social-btn-wide">
+                          <TelegramLogo />
+                          <span>{t("telegram.continue")}</span>
+                        </button>
+                      </TelegramSignInButton>
+                    )}
+                  </div>
                   <div className="auth-divider">
                     <span>{t("auth.or")}</span>
                   </div>

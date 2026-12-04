@@ -93,6 +93,7 @@ export function AccountProfile({ user, onUserUpdated }: { user: User; onUserUpda
   const [dialog, setDialog] = useState<"email" | "password" | null>(null);
   const avatar = useAvatar(user, onUserUpdated);
   const noPassword = user.has_password === false;
+  const hasEmail = user.has_email !== false && Boolean(user.email);
   const saved = draftOf(user);
   const dirty = (Object.keys(draft) as (keyof Draft)[]).some((k) => draft[k].trim() !== saved[k].trim());
 
@@ -218,10 +219,10 @@ export function AccountProfile({ user, onUserUpdated }: { user: User; onUserUpda
               <strong>
                 <MailIcon /> {copy.emailLabel}
               </strong>
-              <span className="acc-ellipsis">{user.email}</span>
+              <span className="acc-ellipsis">{hasEmail ? user.email : copy.emailNone}</span>
             </div>
             <Button variant="secondary" size="md" leftIcon={<PencilIcon />} onClick={() => setDialog("email")}>
-              {copy.changeEmail}
+              {hasEmail ? copy.changeEmail : copy.addEmail}
             </Button>
           </div>
           <div className="guest-settings-row">
@@ -279,12 +280,14 @@ function EmailDialog({ user, onUserUpdated, onClose }: { user: User; onUserUpdat
   return (
     <ModalShell open onClose={busy ? () => {} : onClose} size="sm" labelledBy={titleId} closeOnBackdrop={false}>
       <form onSubmit={(e) => void submit(e)} noValidate className="acc-dialog-form">
-        <ModalHeader title={copy.emailTitle} titleId={titleId} subtitle={copy.emailLead} onClose={busy ? undefined : onClose} />
+        <ModalHeader title={user.email ? copy.emailTitle : copy.addEmail} titleId={titleId} subtitle={copy.emailLead} onClose={busy ? undefined : onClose} />
         <ModalBody>
           <div className="acc-edit">
-            <p className="acc-hint">
-              {copy.currentEmail}: <strong>{user.email}</strong>
-            </p>
+            {user.email ? (
+              <p className="acc-hint">
+                {copy.currentEmail}: <strong>{user.email}</strong>
+              </p>
+            ) : null}
             <div className="field">
               <label htmlFor={`${titleId}-new`}>{copy.newEmail}</label>
               <input

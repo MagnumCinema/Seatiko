@@ -67,7 +67,7 @@ function setup(env: Record<string, unknown> = {}) {
   const config = { get: (key: string) => values[key] };
   const audit = { record: vi.fn() };
   const google = { enabled: false, webClientId: '' };
-  const service = new AccountsService(repo as never, tokens as never, {} as never, {} as never, clock as never, google as never, mailer as never, config as never, audit as never);
+  const service = new AccountsService(repo as never, tokens as never, {} as never, {} as never, clock as never, google as never, mailer as never, config as never, audit as never, { enabled: false } as never, { enabled: false } as never);
   return { service, repo, mailer, audit, tx };
 }
 
