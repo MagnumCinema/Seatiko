@@ -13,6 +13,9 @@ import { GROQ_PROXY_PATH } from './integrations/groq/groq-proxy.controller.js';
 
 let cachedApp: Promise<NestExpressApplication> | undefined;
 
+/** Cap Nest+DB bootstrap on Vercel so a hung pg socket cannot pin every request on one promise until the 300 s platform kill. */
+const APP_INIT_TIMEOUT_MS = process.env.VERCEL ? 25_000 : 0;
+
 async function createApp(): Promise<NestExpressApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { instrument: ObserveInstrument, rawBody: true, bodyParser: false });
   // The CRM's AI requests (tool definitions, history) outgrow the 100 KB default; only that
@@ -49,7 +52,17 @@ async function createApp(): Promise<NestExpressApplication> {
 
 function getApp(): Promise<NestExpressApplication> {
   if (!cachedApp) {
-    cachedApp = createApp().catch((err) => {
+    const boot = createApp();
+    cachedApp = (
+      APP_INIT_TIMEOUT_MS > 0
+        ? Promise.race([
+            boot,
+            new Promise<never>((_, reject) => {
+              setTimeout(() => reject(new Error(`app_init_timeout after ${APP_INIT_TIMEOUT_MS}ms`)), APP_INIT_TIMEOUT_MS);
+            }),
+          ])
+        : boot
+    ).catch((err) => {
       cachedApp = undefined;
       throw err;
     });
